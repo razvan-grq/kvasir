@@ -73,9 +73,39 @@ func (g *GitAdapter) Head(ctx context.Context, ref string) (model.CommitHash, er
 	return model.CommitHash(strings.TrimSpace(string(out))), nil
 }
 
+// ResolveCommit resolves a revision string to a full 40- or 64-hex commit hash (GR-26).
+func (g *GitAdapter) ResolveCommit(ctx context.Context, rev string) (model.CommitHash, error) {
+	out, err := g.runGit(ctx, g.repoDir, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("resolve commit %q: %w", rev, err)
+	}
+	hex := strings.TrimSpace(string(out))
+	if !isHexCommitHash(hex) {
+		return "", fmt.Errorf("resolve commit %q: unexpected hash %q", rev, hex)
+	}
+	return model.CommitHash(hex), nil
+}
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func isHexCommitHash(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		if !isHexByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // IsAncestor reports whether ancestor is reachable from descendant.
 func (g *GitAdapter) IsAncestor(ctx context.Context, ancestor, descendant model.CommitHash) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", g.repoDir, "merge-base", "--is-ancestor", string(ancestor), string(descendant))
+	cmd := exec.CommandContext(ctx, "git", "-C", g.repoDir, "merge-base", "--is-ancestor", "--end-of-options", string(ancestor), string(descendant))
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	err := cmd.Run()
 	if err == nil {
 		return true, nil
@@ -90,12 +120,12 @@ func (g *GitAdapter) IsAncestor(ctx context.Context, ancestor, descendant model.
 // Diff computes bus-verified KV-17 diff metrics between base and tip.
 // Renames and copies include both old and new paths in TouchedWrite.
 func (g *GitAdapter) Diff(ctx context.Context, base, tip model.CommitHash) (bus.DiffSummary, error) {
-	nsOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--name-status", "-z", "-M", "--find-renames", string(base), string(tip))
+	nsOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--name-status", "-z", "-M", "--find-renames", "--end-of-options", string(base), string(tip))
 	if err != nil {
 		return bus.DiffSummary{}, fmt.Errorf("git diff --name-status: %w", err)
 	}
 	summary := parseNameStatusZ(nsOut)
-	numOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--numstat", "-z", string(base), string(tip))
+	numOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--numstat", "-z", "--end-of-options", string(base), string(tip))
 	if err != nil {
 		return bus.DiffSummary{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
@@ -191,7 +221,10 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 		if other == "" {
 			continue
 		}
-		if _, err := g.runGit(ctx, dir, "-c", "user.name=Kvasir", "-c", "user.email=kvasir@local", "merge", "--no-edit", "--no-ff", string(other)); err != nil {
+		// GR-28: disable user signing & hooks for bus-owned merges; GR-26: --end-of-options.
+		if _, err := g.runGit(ctx, dir, "-c", "user.name=Kvasir", "-c", "user.email=kvasir@local",
+			"-c", "commit.gpgsign=false", "-c", "core.hooksPath="+os.DevNull,
+			"merge", "--no-edit", "--no-ff", "--end-of-options", string(other)); err != nil {
 			unmerged, uErr := g.runGit(ctx, dir, "diff", "--name-only", "--diff-filter=U")
 			_, _ = g.runGit(ctx, dir, "merge", "--abort")
 			if uErr == nil && len(bytes.TrimSpace(unmerged)) > 0 {
@@ -210,7 +243,7 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, base model.CommitHash) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		_, _ = g.runGit(ctx, dir, "merge", "--abort")
-		if _, err := g.runGit(ctx, dir, "checkout", "--force", "--detach", string(base)); err != nil {
+		if _, err := g.runGit(ctx, dir, "-c", "core.hooksPath="+os.DevNull, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
 			return fmt.Errorf("reset integration worktree: %w", err)
 		}
 		if _, err := g.runGit(ctx, dir, "clean", "-fd"); err != nil {
@@ -222,7 +255,7 @@ func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, bas
 		return err
 	}
 	_, _ = g.runGit(ctx, g.repoDir, "worktree", "prune")
-	if _, err := g.runGit(ctx, g.repoDir, "worktree", "add", "--force", "--detach", dir, string(base)); err != nil {
+	if _, err := g.runGit(ctx, g.repoDir, "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "--force", "--detach", "--end-of-options", dir, string(base)); err != nil {
 		return fmt.Errorf("create integration worktree: %w", err)
 	}
 	return nil
@@ -315,6 +348,7 @@ func (g *GitAdapter) runGit(ctx context.Context, dir string, args ...string) ([]
 	full = append(full, "-C", dir)
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -34,6 +34,9 @@ func (r *ExecRunner) Run(ctx context.Context, cmd []string, timeout time.Duratio
 	defer cancel()
 
 	c := exec.CommandContext(runCtx, cmd[0], cmd[1:]...)
+	// GR-27: isolate subprocess group so timeout kills grandchildren too.
+	configureProcessGroup(c)
+	c.WaitDelay = 2 * time.Second
 	if r.dirFn != nil {
 		c.Dir = r.dirFn()
 	}

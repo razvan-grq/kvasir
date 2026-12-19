@@ -235,4 +235,12 @@ func TestGitAdapterMergeConflictDetection(t *testing.T) {
 	if !res.Conflict {
 		t.Fatalf("expected Conflict=true, got %+v", res)
 	}
+	// GR-26: ResolveCommit accepts HEAD -> 40/64 hex and rejects option-like input.
+	resolved, err := ga.ResolveCommit(t.Context(), "HEAD")
+	if err != nil || (len(resolved) != 40 && len(resolved) != 64) {
+		t.Fatalf("ResolveCommit(HEAD) = %q, %v", resolved, err)
+	}
+	if _, err := ga.ResolveCommit(t.Context(), "--all"); err == nil {
+		t.Fatal("expected option-like revision to be rejected")
+	}
 }

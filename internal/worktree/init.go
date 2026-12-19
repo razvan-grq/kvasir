@@ -1,9 +1,11 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -41,10 +43,24 @@ func InitRepo(repoDir, targetBranch string, writeConfig bool) (InitResult, error
 	return res, nil
 }
 
+func resolveExcludePath(repoDir string) (string, error) {
+	cmd := exec.CommandContext(context.Background(), "git", "-C", repoDir, "rev-parse", "--git-path", "info/exclude")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("not a git repository: %w", err)
+	}
+	p := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(repoDir, p)
+	}
+	return p, nil
+}
+
+// ensureGitExclude resolves info/exclude via git rev-parse so linked worktrees and submodules work (GR-33).
 func ensureGitExclude(repoDir string) (bool, error) {
-	excludePath := filepath.Join(repoDir, ".git", "info", "exclude")
-	if _, err := os.Stat(filepath.Join(repoDir, ".git")); err != nil {
-		return false, fmt.Errorf("not a git repository: %w", err)
+	excludePath, err := resolveExcludePath(repoDir)
+	if err != nil {
+		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
 		return false, err
