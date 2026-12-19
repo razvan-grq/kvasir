@@ -82,7 +82,12 @@ func sampleConfig() model.Config {
 	}
 }
 
+type fakeClock struct{ now int64 }
+
+func (c *fakeClock) NowNs() int64 { return c.now }
+
 func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
+	clk := &fakeClock{now: 100 * 1e9}
 	fs := &fakeStore{
 		cfg: sampleConfig(),
 		snap: bus.Snapshot{
@@ -104,7 +109,7 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 		},
 	}
 	fn := &fakeNotifier{}
-	w := watch.New(fs, fn, time.Second)
+	w := watch.New(fs, fn, time.Second, watch.WithClock(clk))
 
 	// At t = 0s: only rank 0 (gemini) wakes.
 	if err := w.Tick(t.Context()); err != nil {
@@ -114,15 +119,13 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 		t.Fatalf("at t=0 want [gemini], got %+v", fn.wakes)
 	}
 
-	// At t = 15s: rank 1 (claude) wakes; gemini is not woken twice.
-	fs.mu.Lock()
-	fs.snap.Bus.LastNowNs = 115 * 1e9
-	fs.mu.Unlock()
+	// GR-19: advance ONLY Watcher's clock (bus.json LastNowNs stays stale at 100s!).
+	clk.now = 115 * 1e9
 	if err := w.Tick(t.Context()); err != nil {
 		t.Fatalf("Tick 15: %v", err)
 	}
 	if len(fn.wakes) != 2 || fn.wakes[1].family != "claude" {
-		t.Fatalf("at t=15 want [gemini, claude], got %+v", fn.wakes)
+		t.Fatalf("GR-19: at t=15 with stale LastNowNs want [gemini, claude], got %+v", fn.wakes)
 	}
 
 	// Incident halt notifies once per halt.Seq.

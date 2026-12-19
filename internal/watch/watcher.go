@@ -64,6 +64,7 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 type Watcher struct {
 	store    Store
 	notifier Notifier
+	clock    bus.Clock
 	interval time.Duration
 
 	lastHaltSeq model.Seq
@@ -72,22 +73,39 @@ type Watcher struct {
 	ownerWoken  map[string]bool
 }
 
+// Option configures optional Watcher dependencies.
+type Option func(*Watcher)
+
+// WithClock overrides the clock used for wake_grace_s and drain/backoff checks (GR-19).
+func WithClock(clk bus.Clock) Option {
+	return func(w *Watcher) {
+		if clk != nil {
+			w.clock = clk
+		}
+	}
+}
+
 // New returns a Watcher polling store every interval (defaults to DefaultPollInterval).
-func New(store Store, notifier Notifier, interval time.Duration) *Watcher {
+func New(store Store, notifier Notifier, interval time.Duration, opts ...Option) *Watcher {
 	if interval <= 0 {
 		interval = DefaultPollInterval
 	}
 	if notifier == nil {
 		notifier = ExecNotifier{}
 	}
-	return &Watcher{
+	w := &Watcher{
 		store:      store,
 		notifier:   notifier,
+		clock:      bus.SystemClock{},
 		interval:   interval,
 		escalated:  make(map[model.StimulusID]bool),
 		woken:      make(map[string]bool),
 		ownerWoken: make(map[string]bool),
 	}
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
 }
 
 // Run ticks immediately, then on every interval until ctx is canceled.
@@ -123,12 +141,13 @@ func (w *Watcher) Tick(ctx context.Context) error {
 		return err
 	}
 	w.notifyAlerts(ctx, snap, cfg)
-	if snap.Bus.Mode == model.ModeIncident || snap.Bus.LastNowNs < snap.Bus.DrainUntilNs {
+	now := max(w.clock.NowNs(), snap.Bus.LastNowNs)
+	if snap.Bus.Mode == model.ModeIncident || now < snap.Bus.DrainUntilNs {
 		return nil
 	}
 	stmByID := indexStimuli(snap.Stimuli)
 	wip := claimedCountByFamily(snap.Handoffs)
-	w.wakeReadyHandoffs(ctx, snap, cfg, stmByID, wip)
+	w.wakeReadyHandoffs(ctx, snap, cfg, stmByID, wip, now)
 	w.wakeOwners(ctx, snap, cfg, stmByID)
 	return nil
 }
@@ -157,8 +176,8 @@ func (w *Watcher) wakeReadyHandoffs(
 	cfg model.Config,
 	stmByID map[model.StimulusID]model.Stimulus,
 	wip map[model.FamilyID]int,
+	now int64,
 ) {
-	now := snap.Bus.LastNowNs
 	graceNs := cfg.Limits.WakeGraceS * 1e9
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
