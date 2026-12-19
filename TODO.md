@@ -42,6 +42,8 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 **Implementation scope for Gemini** — Implement A–C. Track D separately. Follow [AGENTS.md](AGENTS.md) and [KV-02, KV-11–14, KV-17–19](spec/PROTOCOL-V2.md). Start with [the watcher](internal/watch/watcher.go), [CLI wiring](cmd/kvasir/ops.go), [claim selection](internal/bus/lifecycle.go) and [owner failure guards](internal/bus/integrate.go). Keep provider logic outside the bus. Preserve existing CLI, configuration and event schema compatibility.
 
+**Review handoff for Gemini** — After A–C, prepare the two worktrees and the owner's message in E before Step 4. D is independent of this handoff.
+
 ### A. Named sessions and wake adapters
 
 - [x] Change Go dispatch in `internal/watch`. Today synchronous `c.Run()` blocks sweeps, wake errors are ignored and in-memory flags mark wakes sent before success. Bound concurrent execution, apply timeouts and cancellation to wake and alert commands, and keep sweeps and other families responsive. Document shutdown and `watch --once` behavior.
@@ -81,6 +83,24 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 - [ ] GR-42 and GR-43 — Propagate directory synchronization errors and validate event mode against replayed mode across transitions.
 - [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
 - [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
+
+### E. Independent review of the Step 3.5 candidate
+
+- [ ] **Gemini** — Commit the complete candidate including this checklist, record the full pre-implementation base and candidate SHAs, and verify that the proposed diff covers A–C. Keep the candidate fixed for both reviews.
+- [ ] From the primary repository root, set `candidate` to that full commit SHA and run the commands below. Use unused sibling paths if either path is occupied. Preserve existing worktrees and files.
+
+  ```sh
+  git worktree add --detach ../kvasir-review-codex "$candidate"
+  git worktree add --detach ../kvasir-review-claude "$candidate"
+  ```
+
+- [ ] Verify each worktree independently with `git rev-parse HEAD` and `git status --porcelain`. Both must be clean at the same candidate SHA. Record absolute paths. Git-ignored `notes/` stays in the primary checkout. List any necessary shared references by absolute path for read-only access.
+- [ ] **Gemini** — Give the owner one neutral, copy-ready statement to send to both reviewers. Include both SHAs, the reviewer-to-worktree mapping, reference paths, setup and verification commands, checks run or skipped and any environment limitations. Omit implementation rationale and suggested findings. Leave dispatch to the owner.
+- [ ] **Owner** — Send the same statement to fresh Codex and Claude sessions. Include the following instructions in the statement.
+
+  > Work only in your assigned worktree. Verify HEAD against the candidate SHA and review the base-to-candidate diff against AGENTS.md, Step 3.5 A–C and frozen protocol 0.1.2. Run independent checks and add local regression tests or reproducers as needed. Return a separate report to the owner with severity, file and line, evidence, checks run, gaps and verdict. Leave production fixes to Gemini. Do not consult the other review, shared review ledger or implementation rationale before submitting.
+
+- [ ] **After both reports arrive** — Reconcile findings, append the outcome to the primary checkout's review ledger, have Gemini commit confirmed fixes and reverify the revised SHA. Preserve reviewer artifacts until reconciliation is complete.
 
 ## Step 4 — Real-World Multi-Family Trial *(Go / No-Go Gate)*
 
