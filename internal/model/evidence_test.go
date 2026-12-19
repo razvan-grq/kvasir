@@ -4,7 +4,7 @@ import (
 	"encoding/json/v2"
 	"testing"
 
-	"kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 func all16Evidences() [16]model.Evidence {

@@ -16,7 +16,7 @@ import (
 // of OS, filesystem, subprocess, network, syscall, clock, or third-party imports (AGENTS.md §5).
 func TestZeroIOImportDAG(t *testing.T) {
 	t.Parallel()
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-f", "{{range .Imports}}{{.}}\n{{end}}", "kvasir/internal/model")
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-f", "{{range .Imports}}{{.}}\n{{end}}", "github.com/razvan-grq/kvasir/internal/model")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list imports failed: %v\n%s", err, out)

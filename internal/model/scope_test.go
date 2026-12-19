@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 func TestParseScopeEntryValidation(t *testing.T) {

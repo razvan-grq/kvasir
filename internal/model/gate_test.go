@@ -3,7 +3,7 @@ package model_test
 import (
 	"testing"
 
-	"kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 func sampleGateConfig() model.GateConfig {
