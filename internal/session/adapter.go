@@ -93,13 +93,16 @@ func NewWorkerAdapter(
 	provider Provider,
 	runner Runner,
 ) *WorkerAdapter {
-	abs, _ := filepath.Abs(primaryRepo)
+	canon, err := CanonicalRepoPath(primaryRepo)
+	if err != nil {
+		canon, _ = filepath.Abs(primaryRepo)
+	}
 	if runner == nil {
 		runner = OSRunner{}
 	}
 	return &WorkerAdapter{
-		primaryRepo: abs,
-		repoSlug:    filepath.Base(abs),
+		primaryRepo: canon,
+		repoSlug:    filepath.Base(canon),
 		bus:         b,
 		registry:    reg,
 		ctxStore:    ctxStore,
@@ -135,40 +138,51 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	if err != nil {
 		return err
 	}
+	ctxDir, err := a.ctxStore.StimulusDir(ev.Stm)
+	if err != nil {
+		return err
+	}
 	snap, err := a.bus.Status(ctx)
 	if err != nil {
 		return err
 	}
-	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
-	if !ok || stm.Status != model.StimulusActive || stm.Owner != ev.Family {
+	// GR-69: validate exact actionable owner decision (mode, stimulus, handoff, head) before reserving capacity.
+	if _, ok := resolveOwnerDecision(snap, ev, ctxDir); !ok {
 		return nil // stale wake hint — discard
 	}
 	if err := a.preflightBinary(); err != nil {
 		return err
 	}
-	slotID, err := a.reserveFamilySlot(cfg, ev.Family, "owner:"+string(stm.ID))
+	slotID, err := a.reserveFamilySlot(cfg, ev.Family, "owner:"+string(ev.Stm))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = a.registry.ReleaseSlot(slotID) }()
 
-	ctxDir, err := a.ctxStore.StimulusDir(stm.ID)
-	if err != nil {
-		return err
-	}
 	entry, err := a.registry.Acquire(Entry{
-		Key:         Key(a.primaryRepo, ev.Family, stm.ID, RoleOwner, ""),
-		LogicalName: LogicalName(ev.Family, a.repoSlug, stm.ID, RoleOwner, ""),
+		Key:         Key(a.primaryRepo, ev.Family, ev.Stm, RoleOwner, ""),
+		LogicalName: LogicalName(ev.Family, a.repoSlug, ev.Stm, RoleOwner, ""),
 		Family:      ev.Family,
 		Provider:    a.provider.Name(),
 		Role:        RoleOwner,
-		Stm:         stm.ID,
+		Stm:         ev.Stm,
 		WorktreeDir: a.primaryRepo,
+		SlotID:      slotID,
 	})
 	if err != nil {
 		return err
 	}
-	prompt := BuildOwnerPrompt(stm, string(ev.Type), ctxDir, ev.Reason)
+	// GR-69: recheck live bus state after acquiring slot and session lock.
+	freshSnap, err := a.bus.Status(ctx)
+	if err != nil {
+		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
+		return err
+	}
+	prompt, ok := resolveOwnerDecision(freshSnap, ev, ctxDir)
+	if !ok {
+		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
+		return nil
+	}
 	_, err = a.invokeWithRebuild(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil)
 	return err
 }
@@ -203,7 +217,7 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		}
 		return err
 	}
-	return a.runAssigned(ctx, ev.Family, assigned)
+	return a.runAssigned(ctx, ev.Family, slotID, assigned)
 }
 
 func (a *WorkerAdapter) preflightBinary() error {
@@ -244,7 +258,7 @@ func (a *WorkerAdapter) isReadyHintStale(ctx context.Context, ev watch.WakeEvent
 	return false, nil
 }
 
-func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, h model.Handoff) error {
+func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, slotID string, h model.Handoff) error {
 	releaseClaim := func(cause string) {
 		if _, relErr := a.bus.Release(ctx, h.ID, family, h.ClaimEpoch, 5); relErr != nil {
 			_, _ = fmt.Fprintf(a.logger, "session: failed to release unstartable claim %s (epoch %d, cause=%s): %v\n",
@@ -270,6 +284,7 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 		HandoffID:   h.ID,
 		WorktreeDir: wtDir,
 		Epoch:       h.ClaimEpoch,
+		SlotID:      slotID,
 	})
 	if err != nil {
 		// Never queue a claimed task behind a busy session.
@@ -330,9 +345,9 @@ func (a *WorkerAdapter) invokeWithRebuild(
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return false, err
 	}
-	// GR-49: rebuild ONLY on explicit provider session-loss evidence, NEVER on ordinary failure.
+	// GR-49, GR-66, GR-69: rebuild ONLY on explicit provider session-loss evidence, NEVER on ordinary failure.
 	if res.Err != nil && entry.ProviderSessionID != "" && a.provider.IsSessionLost(res) {
-		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev.Family, assigned, prompt); ok {
+		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
 			res, assignedID, err = a.runOnce(ctx, entry, dir, extraEnv, refreshedPrompt)
@@ -350,29 +365,31 @@ func (a *WorkerAdapter) invokeWithRebuild(
 	return res.Started, res.Err
 }
 
-// reverifyBeforeRebuild reloads live bus state before replaying in a fresh session (GR-49).
+// reverifyBeforeRebuild reloads live bus state for BOTH workers (GR-49) and owners (GR-69)
+// before replaying in a fresh session. Obsolete work returns (false, "").
 func (a *WorkerAdapter) reverifyBeforeRebuild(
 	ctx context.Context,
-	family model.FamilyID,
+	ev watch.WakeEvent,
+	ctxDir string,
 	assigned *model.Handoff,
-	fallbackPrompt string,
 ) (bool, string) {
-	if assigned == nil {
-		return true, fallbackPrompt
-	}
 	snap, err := a.bus.Status(ctx)
 	if err != nil {
 		return false, ""
+	}
+	if assigned == nil {
+		prompt, ok := resolveOwnerDecision(snap, ev, ctxDir)
+		return ok, prompt
 	}
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
 		if h.ID != assigned.ID {
 			continue
 		}
-		if h.Status != model.HandoffClaimed || h.ClaimEpoch != assigned.ClaimEpoch || h.ClaimedBy == nil || *h.ClaimedBy != family {
+		if h.Status != model.HandoffClaimed || h.ClaimEpoch != assigned.ClaimEpoch || h.ClaimedBy == nil || *h.ClaimedBy != ev.Family {
 			return false, ""
 		}
-		_, prompt, err := a.prepareWorkerPrompt(family, *h)
+		_, prompt, err := a.prepareWorkerPrompt(ev.Family, *h)
 		if err != nil {
 			return false, ""
 		}
@@ -392,11 +409,146 @@ func (a *WorkerAdapter) runOnce(ctx context.Context, entry Entry, dir string, ex
 		return ExecResult{}, "", err
 	}
 	if pr, ok := a.runner.(PIDCallbackRunner); ok {
-		return pr.RunWithPID(ctx, bin, args, dir, extraEnv, func(pid int) {
-			_ = a.registry.SetChildPID(entry.Key, entry.InvocationID, pid)
-		}), assignedID, nil
+		childCtx, childCancel := context.WithCancel(ctx)
+		defer childCancel()
+		var persistErr error
+		res := pr.RunWithPID(childCtx, bin, args, dir, extraEnv, func(pid int) {
+			if err := a.registry.SetChildPID(entry.Key, entry.InvocationID, pid); err != nil {
+				persistErr = fmt.Errorf("persist child pid %d for %s: %w", pid, entry.LogicalName, err)
+				_, _ = fmt.Fprintf(a.logger, "session: %v — terminating untracked child\n", persistErr)
+				childCancel()
+			}
+		})
+		if persistErr != nil {
+			res.Err = persistErr
+		}
+		return res, assignedID, nil
 	}
 	return a.runner.Run(ctx, bin, args, dir, extraEnv), assignedID, nil
+}
+
+func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	if snap.Bus.Mode != "" && snap.Bus.Mode != model.ModeCruise {
+		return "", false
+	}
+	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
+	if !ok || stm.Status != model.StimulusActive || stm.Owner != ev.Family {
+		return "", false
+	}
+	switch ev.Type {
+	case "":
+		return BuildOwnerPrompt(stm, "", ctxDir, ev.Reason), true
+	case watch.WakeLandReady, watch.WakeFailedLand:
+		return resolveOwnerLandDecision(stm, snap.Handoffs, ev, ctxDir)
+	case watch.WakeDelivered, watch.WakeFailedSettle, watch.WakeDLQ, watch.WakeReviewSettled:
+		return resolveOwnerHandoffDecision(stm, snap.Handoffs, ev, ctxDir)
+	case watch.WakeReady, watch.WakeHalt, watch.WakeEscalated:
+		return "", false
+	default:
+		return "", false
+	}
+}
+
+func resolveOwnerLandDecision(stm model.Stimulus, handoffs []model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	if !ownerReadyToLand(stm, handoffs) {
+		return "", false
+	}
+	failedMatch := stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit
+	if ev.Type == watch.WakeFailedLand {
+		if !failedMatch || (ev.FailedLandCommit != "" && *stm.FailedLandCommit != ev.FailedLandCommit) {
+			return "", false
+		}
+		return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit)), true
+	}
+	if failedMatch {
+		return "", false
+	}
+	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("ready to land %s", stm.ID)), true
+}
+
+func resolveOwnerHandoffDecision(stm model.Stimulus, handoffs []model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	h, ok := findHandoffForStm(handoffs, stm.ID, ev.HandoffID)
+	if !ok || !handoffTupleMatches(h, ev) {
+		return "", false
+	}
+	switch ev.Type {
+	case watch.WakeDelivered:
+		return resolveDeliveredDecision(stm, h, ev, ctxDir)
+	case watch.WakeFailedSettle:
+		return resolveFailedSettleDecision(stm, h, ev, ctxDir)
+	case watch.WakeDLQ:
+		if h.Status != model.HandoffDLQ {
+			return "", false
+		}
+		return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("dlq %s", h.ID)), true
+	case watch.WakeReviewSettled:
+		return resolveOwnerReviewDecision(stm, handoffs, h, ev, ctxDir)
+	case watch.WakeReady, watch.WakeLandReady, watch.WakeFailedLand, watch.WakeHalt, watch.WakeEscalated:
+		return "", false
+	default:
+		return "", false
+	}
+}
+
+func handoffTupleMatches(h model.Handoff, ev watch.WakeEvent) bool {
+	if ev.Round > 0 && h.Round != ev.Round {
+		return false
+	}
+	return ev.Epoch == 0 || h.ClaimEpoch == ev.Epoch
+}
+
+func resolveDeliveredDecision(stm model.Stimulus, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	if h.Status != model.HandoffDelivered || (h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit) {
+		return "", false
+	}
+	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("delivered %s", h.ID)), true
+}
+
+func resolveFailedSettleDecision(stm model.Stimulus, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	if h.Status != model.HandoffDelivered || h.FailedSettleHead == nil || *h.FailedSettleHead != stm.TestedCommit {
+		return "", false
+	}
+	if ev.FailedHead != "" && *h.FailedSettleHead != ev.FailedHead {
+		return "", false
+	}
+	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead)), true
+}
+
+func resolveOwnerReviewDecision(stm model.Stimulus, handoffs []model.Handoff, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	if h.Status != model.HandoffSettled || h.Kind == model.KindImplement || h.ParentID == nil {
+		return "", false
+	}
+	parent, ok := findHandoffForStm(handoffs, stm.ID, *h.ParentID)
+	if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
+		return "", false
+	}
+	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("review settled %s", h.ID)), true
+}
+
+func ownerReadyToLand(stm model.Stimulus, list []model.Handoff) bool {
+	hasSettledImpl := false
+	for i := range list {
+		h := &list[i]
+		if h.Stm != stm.ID {
+			continue
+		}
+		if h.Status.IsActive() {
+			return false
+		}
+		if h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
+			hasSettledImpl = true
+		}
+	}
+	return hasSettledImpl
+}
+
+func findHandoffForStm(list []model.Handoff, stm model.StimulusID, id model.HandoffID) (model.Handoff, bool) {
+	for i := range list {
+		if list[i].Stm == stm && list[i].ID == id {
+			return list[i], true
+		}
+	}
+	return model.Handoff{}, false
 }
 
 func worktreeDir(primaryRepo string, stm model.StimulusID, hid model.HandoffID, epoch model.ClaimEpoch) string {
