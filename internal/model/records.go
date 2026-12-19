@@ -138,6 +138,7 @@ type EventHeader struct {
 	Mode         Mode             `json:"mode"`
 	StmWIP       *int             `json:"stm_wip"`
 	FamilyWIP    map[FamilyID]int `json:"family_wip"`
+	Recovered    bool             `json:"recovered,omitzero"`
 }
 
 // Event models one JSON line in .kvasir/events.jsonl (PROTOCOL-V2.md §7, KV-25).
@@ -160,6 +161,7 @@ type Event struct {
 	Mode         Mode             `json:"mode"`
 	StmWIP       *int             `json:"stm_wip"`
 	FamilyWIP    map[FamilyID]int `json:"family_wip"`
+	Recovered    bool             `json:"recovered,omitzero"`
 
 	// claim-only field
 	ClaimRank *int `json:"claim_rank,omitzero"`
@@ -209,6 +211,7 @@ func (e Event) header() EventHeader {
 		Mode:         e.Mode,
 		StmWIP:       e.StmWIP,
 		FamilyWIP:    e.FamilyWIP,
+		Recovered:    e.Recovered,
 	}
 }
 
