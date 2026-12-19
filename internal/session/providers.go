@@ -50,35 +50,83 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// matchesSessionLostMarkers returns true ONLY on explicit provider evidence that a stored
-// session ID no longer exists (GR-49). Ordinary non-zero exits MUST return false.
-func matchesSessionLostMarkers(res ExecResult) bool {
+// matchesSessionLostMarkers returns true ONLY on explicit provider-reported session-loss
+// lines in stderr or the process error (GR-49, GR-66). Arbitrary stdout/JSON agent transcripts
+// and echoed test/assertion output MUST return false.
+func matchesSessionLostMarkers(res ExecResult, markers []string) bool {
 	if res.Err == nil {
 		return false
 	}
-	combined := strings.ToLower(string(res.Stderr) + "\n" + string(res.Stdout) + "\n" + res.Err.Error())
-	for _, m := range []string{
-		"session not found",
-		"no such session",
-		"unknown session",
-		"invalid session",
-		"conversation not found",
-		"no conversation found",
-		"thread not found",
-		"session expired",
-	} {
-		if strings.Contains(combined, m) {
+	if matchesProviderLossText(res.Err.Error(), markers) {
+		return true
+	}
+	for line := range strings.Lines(string(res.Stderr)) {
+		if matchesProviderLossText(line, markers) {
 			return true
 		}
 	}
 	return false
 }
 
+func matchesProviderLossText(raw string, markers []string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed[0] == '{' {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	if looksLikeTestOrToolLine(low) {
+		return false
+	}
+	for _, m := range markers {
+		if strings.Contains(low, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeTestOrToolLine(low string) bool {
+	return strings.HasPrefix(low, "fail ") ||
+		strings.HasPrefix(low, "fail\t") ||
+		strings.HasPrefix(low, "--- fail") ||
+		strings.HasPrefix(low, "=== run") ||
+		strings.Contains(low, "expected ") ||
+		strings.Contains(low, "assert")
+}
+
+var (
+	codexLossMarkers = []string{
+		"thread not found",
+		"no rollout found for thread",
+		"session not found",
+		"no such session",
+		"unknown session",
+		"session expired",
+	}
+	claudeLossMarkers = []string{
+		"no conversation found",
+		"conversation not found",
+		"session not found",
+		"no such session",
+		"session expired",
+	}
+	geminiLossMarkers = []string{
+		"conversation not found",
+		"no conversation found",
+		"unknown conversation",
+		"session not found",
+		"no such session",
+		"session expired",
+	}
+)
+
 type codexProvider struct{ bin string }
 
-func (p codexProvider) Name() string                      { return "codex" }
-func (p codexProvider) Binary() string                    { return p.bin }
-func (p codexProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
+func (p codexProvider) Name() string   { return "codex" }
+func (p codexProvider) Binary() string { return p.bin }
+func (p codexProvider) IsSessionLost(res ExecResult) bool {
+	return matchesSessionLostMarkers(res, codexLossMarkers)
+}
 
 func (p codexProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	if req.ProviderSessionID != "" {
@@ -94,9 +142,11 @@ func (p codexProvider) ExtractSessionID(stdout []byte) string {
 
 type claudeProvider struct{ bin string }
 
-func (p claudeProvider) Name() string                      { return "claude" }
-func (p claudeProvider) Binary() string                    { return p.bin }
-func (p claudeProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
+func (p claudeProvider) Name() string   { return "claude" }
+func (p claudeProvider) Binary() string { return p.bin }
+func (p claudeProvider) IsSessionLost(res ExecResult) bool {
+	return matchesSessionLostMarkers(res, claudeLossMarkers)
+}
 
 func (p claudeProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	if req.ProviderSessionID != "" {
@@ -116,9 +166,11 @@ func (p claudeProvider) ExtractSessionID(stdout []byte) string {
 
 type geminiProvider struct{ bin string }
 
-func (p geminiProvider) Name() string                      { return "gemini" }
-func (p geminiProvider) Binary() string                    { return p.bin }
-func (p geminiProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
+func (p geminiProvider) Name() string   { return "gemini" }
+func (p geminiProvider) Binary() string { return p.bin }
+func (p geminiProvider) IsSessionLost(res ExecResult) bool {
+	return matchesSessionLostMarkers(res, geminiLossMarkers)
+}
 
 func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	args := []string{"--print", "--output-format", "json"}
