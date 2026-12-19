@@ -15,15 +15,15 @@
 - `go tool -modfile=tools/go.mod golangci-lint run ./...` → **`0 issues.`**
 - `go tool -modfile=tools/go.mod govulncheck ./...` → **`No vulnerabilities found.`** (`go1.27.5 darwin/arm64`)
 - `CGO_ENABLED=0 go build ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` → **`exit 0`**
-- `CGO_ENABLED=0 go test -cover ./...` →
+- `CGO_ENABLED=0 go test -race -cover ./...` →
   - `cmd/kvasir`: `54.5%`
-  - `internal/brief`: `73.0%`
+  - `internal/brief`: `72.3%`
   - `internal/bus`: `69.7%`
   - `internal/model`: `75.0%`
   - `internal/session`: `75.9%`
-  - `internal/watch`: `82.7%`
+  - `internal/watch`: `82.4%`
   - `internal/worktree`: `68.6%`
-- `go test -race ./...` → **`PASS`** (all 7 packages, `0` races)
+- `CGO_ENABLED=0 go test -count=50 -run TestConcurrentSourceAndBriefPublishKeepsAllRevisions ./internal/brief` → **`PASS` (`50/50`)**
 - `sh notes/step35/check-cli.sh` *(local preserved CLI fixture)* → **`exit 0`** (undelegated `match-report` rejected with `REPORT_UNACCEPTED`; worker in changed worktree receives primary `KVASIR_REPO` and executes `kvasir renew` cleanly)
 
 ## 3. Permanent Regression Coverage Matrix (GR-45..GR-63)
