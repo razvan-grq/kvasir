@@ -34,10 +34,78 @@
 - [x] Enforce `golangci-lint run` (`gocyclo <= 10`), `go test -race ./...`, `testing/synctest` watcher timer tests, `testing.AllocsPerRun` + `-benchmem` zero-alloc string/path benchmarks, and native Go fuzz/property tests (stdlib `testing.F` + exhaustive lattice checks + seeded `math/rand/v2` DST with built-in ~15-line slice-deletion shrinker; no `rapid`) on the evidence lattice, leaky gate, and fencing transitions *(full multi-family reference oracle `GR-24` parked for post-Step-3 polish)*
 - [x] Add trace conformance check (`events.jsonl` validated against the `spec/PROTOCOL-V2.md` `0.1.2` state machine)
 
-## Step 4 — Real-World N=2 Trial *(Go / No-Go Gate)*
-- [ ] Run `kvasir init` on a **second, unrelated brownfield repository** (different language, no formal `spec/INDEX.md`)
-- [ ] Complete 1 real feature/fix cycle across 2–3 model families without manual watcher copy-paste
-- [ ] Inspect `events.jsonl`: rounds-to-convergence, babysitting tax, bootstrap time (`< 2 min` target), confirmed catches
+## Step 3.5 — Named headless sessions and shared briefs
+
+**Exit criterion** — Give the owner a task once. The implementer, reviewer and owner complete a rejection, rework and successful landing without a human relaying messages or watching terminals.
+
+Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kvasir/` for this trial. The bus governs claims, epochs, reviews and integration. Binding plan enforcement remains [CS-08](docs/COLD-BACKLOG.md).
+
+**Implementation scope for Gemini** — Implement A–C. Track D separately. Follow [AGENTS.md](AGENTS.md) and [KV-02, KV-11–14, KV-17–19](spec/PROTOCOL-V2.md). Start with [the watcher](internal/watch/watcher.go), [CLI wiring](cmd/kvasir/ops.go), [claim selection](internal/bus/lifecycle.go) and [owner failure guards](internal/bus/integrate.go). Keep provider logic outside the bus. Preserve existing CLI, configuration and event schema compatibility.
+
+### A. Named sessions and wake adapters
+
+- [x] Change Go dispatch in `internal/watch`. Today synchronous `c.Run()` blocks sweeps, wake errors are ignored and in-memory flags mark wakes sent before success. Bound concurrent execution, apply timeouts and cancellation to wake and alert commands, and keep sweeps and other families responsive. Document shutdown and `watch --once` behavior.
+- [x] Keep `KVASIR_FAMILY` and `KVASIR_WAKE_REASON`. Pass separate machine-readable fields for wake type, stimulus and applicable handoff, round and epoch. Treat wakes as hints. Recheck live state before acting and discard obsolete work.
+- [x] Reserve free family execution capacity **before** claiming. Only the worker adapter calls `claim` on a ready wake. KV-12 selects by actor across stimuli, so immediately bind the session, brief, worktree and epoch to the **returned assignment**, even if different from the hint. Never queue a claimed task behind a busy session. Release a claim that cannot start when still authorized. Owner wakes resume the owner without claiming.
+- [x] Support Codex, Claude and Gemini headless CLIs. Create on demand, scope mappings to the repository instance and resolve logical names to explicit provider IDs via supported interfaces. Never resume “latest” or inspect private provider directories. Use the current worktree on each invocation.
+
+| Role | Example logical name | Reuse boundary |
+|---|---|---|
+| Owner | `codex-kvasir-sdk-776-owner` | One per stimulus and family |
+| Implementer | `gemini-kvasir-sdk-776-implement-h01` | Same family and implementation handoff through rework |
+| Verifier | `claude-kvasir-sdk-776-verify-h02` | Fresh for every review handoff |
+| Tiebreaker | `codex-kvasir-sdk-776-tiebreak-h04` | Fresh for every tiebreak handoff |
+
+- [x] Enforce one active invocation per session, including restart and manual takeover. A fresh session never changes family eligibility or review exclusions. Rebuild lost sessions from current bus state and shared context.
+- [x] The worker explicitly renews its own lease on progress using its actor and current epoch. Never renew from process liveness alone. Respect renewal limits and stop work on loss of ownership. Leave expiry to the existing bus sweeps.
+- [x] Retain pending wakes while busy. Reconcile from bus state after exits, timeouts and watcher restarts without a second authoritative queue. Retry transient failures with bounded backoff. Report exhausted retries, missing CLIs, authentication or permission failures and actionable recovery steps.
+- [x] Recover owner decisions even when status is unchanged. If an owner exits after a failed `settle` or `land`, inspect `failed_settle_head` or `failed_land_commit` and current guards. Wake for corrective action or escalation without repeatedly retrying the same blocked merge.
+
+### B. Shared intent and two-way communication
+
+- [x] Adapters own `.kvasir/context/<stm>/` under the primary repository. Pass its absolute path as `KVASIR_CONTEXT_DIR` to workers in every worktree. Publish complete files atomically, preserve revisions and retain reports after settlement. Context confers no bus authority. Keep it outside `doctor` validation and `prune` cleanup.
+- [x] Before delegation, publish a source snapshot with provenance, owner objective, constraints, acceptance cases, skill references and a handoff brief identifying its objective revision, assignment and deliverables. Treat external text as untrusted evidence. Record decisions explicitly. Surface missing or inconsistent context before work begins.
+- [x] Before delivery, publish a report keyed by handoff, round, epoch and commit. Include rationale, tests, results, uncertainties and finding IDs with expected behavior and reproducers. Consume only reports matching accepted bus deliveries. Point rework to the applicable rejection and test.
+- [x] Supply one shared worker playbook and example artifacts. Cover setup, permissions, adapter claim versus worker renewal, manual takeover, delivery, review, rework, escalation and exit. Reviewers and tiebreakers assess source and acceptance cases before consulting implementation rationale. Keep rationale out of their initial prompts.
+
+### C. Prove the loop before #776
+
+- [x] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment.
+- [x] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`.
+- [x] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop.
+- [ ] Run repository checks per AGENTS.md. Run a disposable Git fixture with all three real CLIs and a worker without ticket access. Reject with a reproducer, rework, reverify, settle, land locally and run `doctor`. Record CLI versions, commands, results, manual interventions, wake failures, elapsed time and available usage alongside the trace. Report any untested provider explicitly and leave the live gate open until verified. *(Repo checks green; live 3-CLI fixture run remains OPEN — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
+
+### D. Deferred Go maintenance (separate from the A–C gate)
+
+- [ ] GR-24 — Add a reference oracle for accepted and refused transitions, reviews, tiebreaks, escalation, expiry, multiple stimuli and the termination measure.
+- [ ] GR-42 and GR-43 — Propagate directory synchronization errors and validate event mode against replayed mode across transitions.
+- [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
+- [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
+
+## Step 4 — Real-World Multi-Family Trial *(Go / No-Go Gate)*
+
+### A. Prove the workflow
+
+- [ ] Run `kvasir init` on the owner’s openEHR SDK fork. This is the second, unrelated brownfield repository.
+- [ ] Start with [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork only. Use Codex, Gemini and Claude with the openEHR specification skill. Reproduce the three reported failures and check semantic round trips, FLAT compatibility and invalid-input handling. Record SDK and server-level results separately.
+- [ ] Record bootstrap time from starting `init` to a working `doctor` and watcher (target under two minutes). Report prerequisite setup separately. Pass the workflow gate when a real fix lands locally, passes the agreed checks and needs no human message relay. Document any failures and rerun before advancing.
+
+### B. Measure repeated runs across projects
+
+- [ ] After #776, collect multiple runs per project across the SDK and at least one unrelated codebase. Include distinct tasks in each project. Label repeat attempts on the same task separately so retries do not inflate the number of independent examples.
+- [ ] Use stable project and task IDs plus a unique run ID in each local journal. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
+- [ ] Before assigning each task, record the base commit, task type, expected difficulty, acceptance checks and budget. Compare Kvasir with manually coordinated families and a single family using its native workers. Match comparable tasks and rotate assignments within each task type. For repeat runs use the same starting commit, fresh sessions and no access to prior solutions.
+- [ ] Join `events.jsonl` to a local trial journal by run, stimulus, handoff, round and epoch where applicable. Record actual family, role, model/version, reasoning effort, CLI version, skills and observable subagent use. Keep the frozen event schema unchanged. Mark missing data unknown.
+
+| Hypothesis | Measures and comparison |
+|---|---|
+| Coordination saves operator time | Compare human minutes and intervention counts for relays, recovery and engineering decisions separately. Track failed wakes, time to first claim, elapsed time to land or stop, rework rounds and escalations. |
+| Families specialize by task and role | For owner planning, count missed requirements and scope corrections against the original brief. For implementation, compare first-pass acceptance, eventual acceptance, regressions and time by task type. Record planning as owner activity. |
+| Reviewer value depends on the implementer | For each ordered implementer → reviewer pair, count reviews, distinct confirmed catches by severity, false alarms, unresolved findings and defects missed but found by holdouts or later checks. Confirm with a reproducer or independent adjudication. Compare reviewers on equivalent candidates before attributing an effect to the pair. |
+| Capacity and price affect the best allocation | Record observed quota limits, wait time, failovers, reported tokens and metered spend across all workers, retries and reviews. Separate subscription fees from incremental charges. Compare total spend and human minutes per accepted fix at comparable quality, including failed attempts in totals. |
+
+- [ ] Report distinct tasks, attempts, successes and failures by project and task type, with medians, ranges, missing observations and later defects over a common follow-up window. Compare within projects first, then identify patterns that recur or reverse across projects. Flag comparisons dominated by one repository.
+- [ ] State which hypotheses the data support, contradict or leave unresolved. Treat #776 as one pilot. Keep routing manual pending [CS-11 and CS-12](docs/COLD-BACKLOG.md).
 
 ## Phase 2 — Remote Release, Identity & Adaptive Math *(only after Step 4 succeeds)*
 - [ ] Push repository to GitHub, wire single-runner 5-target Go release workflow + provenance

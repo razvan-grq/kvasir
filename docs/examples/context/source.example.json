@@ -1,0 +1,20 @@
+{
+  "stm": "STM-0001",
+  "revision": 1,
+  "provenance": "local-fixture://example-bug-report",
+  "external_text": "Example issue text treated as untrusted evidence until reproduced locally.",
+  "untrusted_evidence": true,
+  "owner_objective": "Fix signed ISO-8601 duration parsing without changing positive duration behavior.",
+  "constraints": [
+    "Keep changes strictly inside write_scope.",
+    "Preserve existing public API signatures."
+  ],
+  "acceptance_cases": [
+    "Negative duration -PT24H parses cleanly without NumberFormatException.",
+    "Positive duration PT24H continues to return identical bounds."
+  ],
+  "skill_refs": [
+    ".agents/skills/example/SKILL.md"
+  ],
+  "published_at_ns": 1766180000000000000
+}

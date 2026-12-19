@@ -1,0 +1,15 @@
+{
+  "stm": "STM-0001",
+  "handoff_id": "H-0001",
+  "round": 1,
+  "epoch": 1,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "rationale": "Preserved sign multiplier before delegating component parsing.",
+  "tests_run": [
+    "unit test suite for duration parser"
+  ],
+  "results": "All tests passed (0 failures).",
+  "uncertainties": [],
+  "findings": [],
+  "published_at_ns": 1766180001000000000
+}

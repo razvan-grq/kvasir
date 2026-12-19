@@ -1,0 +1,18 @@
+{
+  "stm": "STM-0001",
+  "handoff_id": "H-0001",
+  "round": 1,
+  "version": 1,
+  "objective_revision": 1,
+  "kind": "implement",
+  "assignment": "Support leading '-' on ISO-8601 durations in parser and add unit tests.",
+  "deliverables": [
+    "Updated parser handling leading '-'",
+    "Automated unit test covering -PT24H and PT24H"
+  ],
+  "acceptance_cases": [
+    "Negative duration -PT24H parses cleanly.",
+    "Positive duration PT24H remains unchanged."
+  ],
+  "published_at_ns": 1766180000000000000
+}
