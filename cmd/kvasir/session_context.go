@@ -1,0 +1,288 @@
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/razvan-grq/kvasir/internal/brief"
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/session"
+	"github.com/razvan-grq/kvasir/internal/watch"
+)
+
+func cmdSession(_ context.Context, opts globalOpts, args []string) int {
+	p := newPrinter(opts)
+	if len(args) == 0 {
+		return p.usageErr("session subcommand required (list | clear | reset-id)", "Example: kvasir session list")
+	}
+	reg, err := session.OpenRegistry(opts.repo)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = reg.Close() }()
+	switch args[0] {
+	case "list":
+		return sessionList(p, reg)
+	case "clear":
+		return sessionClear(opts, p, reg, args[1:])
+	case "reset-id":
+		return sessionResetID(opts, p, reg, args[1:])
+	default:
+		return p.usageErr(fmt.Sprintf("unknown session subcommand %q", args[0]), "Use: list | clear | reset-id")
+	}
+}
+
+func sessionList(p printer, reg *session.Registry) int {
+	entries, err := reg.List()
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(entries, fmt.Sprintf("sessions: %d", len(entries)), "")
+}
+
+func sessionClear(opts globalOpts, p printer, reg *session.Registry, args []string) int {
+	var name string
+	var force bool
+	if !parseSubFlags(opts, "session clear", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&name, "name", "", "logical session name")
+		fs.BoolVar(&force, "force", false, "clear even if recorded PID appears alive")
+	}) {
+		return bus.ExitUsage
+	}
+	if name == "" {
+		return p.usageErr("--name is required", "Example: kvasir session clear --name <logical-name>")
+	}
+	if err := reg.Clear(name, force); err != nil {
+		return p.fail(err, "Confirm the worker exited before clearing, or pass --force.")
+	}
+	return p.ok(map[string]any{"cleared": name}, "cleared session "+name, "")
+}
+
+func sessionResetID(opts globalOpts, p printer, reg *session.Registry, args []string) int {
+	var name string
+	if !parseSubFlags(opts, "session reset-id", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&name, "name", "", "logical session name")
+	}) {
+		return bus.ExitUsage
+	}
+	if name == "" {
+		return p.usageErr("--name is required", "")
+	}
+	if err := reg.ResetProviderID(name); err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(map[string]any{"reset": name}, "reset provider ID for session "+name, "")
+}
+
+func cmdContext(_ context.Context, opts globalOpts, args []string) int {
+	p := newPrinter(opts)
+	if len(args) == 0 {
+		return p.usageErr("context subcommand required (publish-source | publish-brief | publish-report | decision | check | match-report)", "")
+	}
+	cs, err := brief.Open(opts.repo)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = cs.Close() }()
+	switch args[0] {
+	case "publish-source":
+		return ctxPublishSource(opts, p, cs, args[1:])
+	case "publish-brief":
+		return ctxPublishBrief(opts, p, cs, args[1:])
+	case "publish-report":
+		return ctxPublishReport(opts, p, cs, args[1:])
+	case "decision":
+		return ctxDecision(opts, p, cs, args[1:])
+	case "check":
+		return ctxCheck(opts, p, cs, args[1:])
+	case "match-report":
+		return ctxMatchReport(opts, p, cs, args[1:])
+	default:
+		return p.usageErr(fmt.Sprintf("unknown context subcommand %q", args[0]), "")
+	}
+}
+
+func ctxPublishSource(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var file string
+	if !parseSubFlags(opts, "context publish-source", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&file, "file", "", "path to source snapshot JSON")
+	}) {
+		return bus.ExitUsage
+	}
+	var src brief.SourceSnapshot
+	if err := readJSONFile(file, &src); err != nil {
+		return p.usageErr(err.Error(), "Pass --file <source.json>")
+	}
+	out, err := cs.PublishSource(src)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(out, fmt.Sprintf("published source %s r%d", out.Stm, out.Revision), "")
+}
+
+func ctxPublishBrief(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var file string
+	if !parseSubFlags(opts, "context publish-brief", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&file, "file", "", "path to brief JSON")
+	}) {
+		return bus.ExitUsage
+	}
+	var b brief.Brief
+	if err := readJSONFile(file, &b); err != nil {
+		return p.usageErr(err.Error(), "Pass --file <brief.json>")
+	}
+	out, err := cs.PublishBrief(b)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(out, fmt.Sprintf("published brief %s r%d v%d", out.HandoffID, out.Round, out.Version), "")
+}
+
+func ctxPublishReport(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var file string
+	if !parseSubFlags(opts, "context publish-report", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&file, "file", "", "path to report JSON")
+	}) {
+		return bus.ExitUsage
+	}
+	var r brief.Report
+	if err := readJSONFile(file, &r); err != nil {
+		return p.usageErr(err.Error(), "Pass --file <report.json>")
+	}
+	out, err := cs.PublishReport(r)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(out, fmt.Sprintf("published report %s r%d e%d %s", out.HandoffID, out.Round, out.Epoch, out.Commit), "")
+}
+
+func ctxDecision(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var stm, actor, summary, ref string
+	if !parseSubFlags(opts, "context decision", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&stm, "stm", "", "stimulus ID")
+		fs.StringVar(&actor, "actor", "", "decision actor")
+		fs.StringVar(&summary, "summary", "", "decision summary")
+		fs.StringVar(&ref, "ref", "", "optional reference")
+	}) {
+		return bus.ExitUsage
+	}
+	d := brief.Decision{Stm: model.StimulusID(stm), Actor: model.Actor(actor), Summary: summary, Ref: ref}
+	if err := cs.AppendDecision(d); err != nil {
+		return p.usageErr(err.Error(), "")
+	}
+	return p.ok(d, "recorded decision for "+stm, "")
+}
+
+func ctxCheck(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var stm, hid string
+	var round int
+	if !parseSubFlags(opts, "context check", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&stm, "stm", "", "stimulus ID")
+		fs.StringVar(&hid, "id", "", "handoff ID")
+		fs.IntVar(&round, "round", 1, "round")
+	}) {
+		return bus.ExitUsage
+	}
+	src, br, err := cs.CheckBriefForWork(model.StimulusID(stm), model.HandoffID(hid), round)
+	if err != nil {
+		return p.fail(err, "Publish matching source.json and brief before starting work.")
+	}
+	return p.ok(map[string]any{"source": src, "brief": br}, fmt.Sprintf("context OK (%s %s r%d obj=%d)", stm, hid, round, br.ObjectiveRevision), "")
+}
+
+func ctxMatchReport(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var stm, hid, commit string
+	var round int
+	var epoch uint64
+	if !parseSubFlags(opts, "context match-report", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&stm, "stm", "", "stimulus ID")
+		fs.StringVar(&hid, "id", "", "handoff ID")
+		fs.IntVar(&round, "round", 1, "round")
+		fs.Uint64Var(&epoch, "epoch", 1, "claim epoch")
+		fs.StringVar(&commit, "commit", "", "delivered commit hash")
+	}) {
+		return bus.ExitUsage
+	}
+	r, err := cs.MatchAcceptedReport(model.StimulusID(stm), model.HandoffID(hid), round, model.ClaimEpoch(epoch), model.CommitHash(commit))
+	if err != nil {
+		return p.fail(err, "Ensure report matches accepted (handoff, round, epoch, commit).")
+	}
+	return p.ok(r, fmt.Sprintf("matched report %s r%d e%d %s", r.HandoffID, r.Round, r.Epoch, r.Commit), "")
+}
+
+func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
+	var provName, binOverride string
+	if !parseSubFlags(opts, "wake-worker", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&provName, "provider", "", "provider override (defaults to KVASIR_FAMILY)")
+		fs.StringVar(&binOverride, "bin", "", "optional provider binary path override")
+	}) {
+		return bus.ExitUsage
+	}
+	p := newPrinter(opts)
+	ev := wakeEventFromEnv()
+	if ev.Family == "" || ev.Type == "" {
+		return p.usageErr("KVASIR_FAMILY and KVASIR_WAKE_TYPE env vars are required", "Invoke via `kvasir watch`.")
+	}
+	if provName == "" {
+		provName = string(ev.Family)
+	}
+	prov, err := session.BuiltinProvider(provName, binOverride)
+	if err != nil {
+		return p.usageErr(err.Error(), "Pass --provider codex|claude|gemini.")
+	}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = b.Close() }()
+	reg, err := session.OpenRegistry(opts.repo)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = reg.Close() }()
+	cs, err := brief.Open(opts.repo)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = cs.Close() }()
+	adapter := session.NewWorkerAdapter(opts.repo, b, reg, cs, prov, session.OSRunner{})
+	if err := adapter.HandleWake(ctx, ev); err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(map[string]any{"handled": ev.Type, "family": ev.Family}, fmt.Sprintf("handled wake %s for %s", ev.Type, ev.Family), "")
+}
+
+func wakeEventFromEnv() watch.WakeEvent {
+	round, _ := strconv.Atoi(os.Getenv("KVASIR_ROUND"))
+	epoch, _ := strconv.ParseUint(os.Getenv("KVASIR_EPOCH"), 10, 64)
+	return watch.WakeEvent{
+		Type:             watch.WakeType(os.Getenv("KVASIR_WAKE_TYPE")),
+		Family:           model.FamilyID(os.Getenv("KVASIR_FAMILY")),
+		Stm:              model.StimulusID(os.Getenv("KVASIR_STM")),
+		HandoffID:        model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
+		Kind:             model.HandoffKind(os.Getenv("KVASIR_HANDOFF_KIND")),
+		Capability:       model.Capability(os.Getenv("KVASIR_CAPABILITY")),
+		Round:            round,
+		Epoch:            model.ClaimEpoch(epoch),
+		FailedHead:       model.CommitHash(os.Getenv("KVASIR_FAILED_HEAD")),
+		FailedLandCommit: model.CommitHash(os.Getenv("KVASIR_FAILED_LAND_COMMIT")),
+		Reason:           os.Getenv("KVASIR_WAKE_REASON"),
+	}
+}
+
+func readJSONFile(path string, dst any) error {
+	if path == "" {
+		return errors.New("--file is required")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, dst)
+}

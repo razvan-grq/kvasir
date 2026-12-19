@@ -66,11 +66,17 @@ func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
-	var interval time.Duration
+	var interval, wakeTimeout, alertTimeout, retryBackoff time.Duration
+	var maxConcurrent, maxRetries int
 	var once bool
 	if !parseSubFlags(opts, "watch", args, func(fs *flag.FlagSet) {
 		fs.DurationVar(&interval, "interval", watch.DefaultPollInterval, "poll interval")
-		fs.BoolVar(&once, "once", false, "run a single sweep-and-notify tick and exit")
+		fs.IntVar(&maxConcurrent, "max-concurrent", watch.DefaultMaxConcurrent, "max concurrent wake/alert subprocesses")
+		fs.DurationVar(&wakeTimeout, "wake-timeout", watch.DefaultWakeTimeout, "per-invocation wake command timeout")
+		fs.DurationVar(&alertTimeout, "alert-timeout", watch.DefaultAlertTimeout, "per-invocation notify_cmd timeout")
+		fs.IntVar(&maxRetries, "max-retries", watch.DefaultMaxRetries, "max attempts per unchanged wake key")
+		fs.DurationVar(&retryBackoff, "retry-backoff", watch.DefaultRetryBackoff, "base exponential retry backoff")
+		fs.BoolVar(&once, "once", false, "run one sweep, dispatch eligible wakes, wait for completion, and exit")
 	}) {
 		return bus.ExitUsage
 	}
@@ -80,14 +86,21 @@ func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	w := watch.New(b, watch.ExecNotifier{Dir: opts.repo}, interval)
+	w := watch.New(b, watch.ExecNotifier{Dir: opts.repo}, interval,
+		watch.WithMaxConcurrent(maxConcurrent),
+		watch.WithWakeTimeout(wakeTimeout),
+		watch.WithAlertTimeout(alertTimeout),
+		watch.WithMaxRetries(maxRetries),
+		watch.WithRetryBackoff(retryBackoff),
+		watch.WithLogger(opts.stderr),
+	)
 	if once {
-		if err := w.Tick(ctx); err != nil {
+		if err := w.TickOnce(ctx); err != nil {
 			return p.fail(err, "")
 		}
 		return p.ok(map[string]bool{"ticked": true}, "watch tick complete", "")
 	}
-	_, _ = fmt.Fprintf(opts.stderr, "watching %s every %s (ctrl-c to stop)\n", opts.repo, interval)
+	_, _ = fmt.Fprintf(opts.stderr, "watching %s every %s (ctrl-c cancels in-flight wakes and waits)\n", opts.repo, interval)
 	if err := w.Run(ctx); err != nil {
 		return p.fail(err, "")
 	}

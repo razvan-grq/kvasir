@@ -69,25 +69,28 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func commandRegistry() map[string]cmdHandler {
 	return map[string]cmdHandler{
-		"init":     cmdInit,
-		"status":   cmdStatus,
-		"watch":    cmdWatch,
-		"doctor":   cmdDoctor,
-		"prune":    cmdPrune,
-		"open":     cmdOpen,
-		"delegate": cmdDelegate,
-		"claim":    cmdClaim,
-		"renew":    cmdRenew,
-		"deliver":  cmdDeliver,
-		"release":  cmdRelease,
-		"fail":     cmdFail,
-		"rework":   cmdRework,
-		"settle":   cmdSettle,
-		"land":     cmdLand,
-		"escalate": cmdEscalate,
-		"halt":     cmdHalt,
-		"resume":   cmdResume,
-		"reset":    cmdReset,
+		"init":        cmdInit,
+		"status":      cmdStatus,
+		"watch":       cmdWatch,
+		"doctor":      cmdDoctor,
+		"prune":       cmdPrune,
+		"session":     cmdSession,
+		"context":     cmdContext,
+		"wake-worker": cmdWakeWorker,
+		"open":        cmdOpen,
+		"delegate":    cmdDelegate,
+		"claim":       cmdClaim,
+		"renew":       cmdRenew,
+		"deliver":     cmdDeliver,
+		"release":     cmdRelease,
+		"fail":        cmdFail,
+		"rework":      cmdRework,
+		"settle":      cmdSettle,
+		"land":        cmdLand,
+		"escalate":    cmdEscalate,
+		"halt":        cmdHalt,
+		"resume":      cmdResume,
+		"reset":       cmdReset,
 	}
 }
 
@@ -172,7 +175,7 @@ GLOBAL FLAGS
   --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)
 
 OPERATIONAL COMMANDS
-  init, status, watch, doctor, prune, version, help
+  init, status, watch, doctor, prune, session, context, wake-worker, version, help
 
 PROTOCOL VERBS (0.1.2)
   open, delegate, claim, renew, deliver, release, fail, rework,

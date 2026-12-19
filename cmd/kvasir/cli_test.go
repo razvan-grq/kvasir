@@ -148,3 +148,32 @@ func assertUsageErrors(t *testing.T, base []string) {
 		t.Fatalf("bad flag with --json exit=%d out=%q", code, out)
 	}
 }
+
+func TestCLIContextSurvivesDoctorAndPrune(t *testing.T) {
+	dir := setupGitRepo(t)
+	base := []string{"--repo", dir, "--json"}
+	mustRunOK(t, base, "init", "--branch", "main")
+	mustRunOK(t, base, "open", "--stm", "STM-CTX", "--actor", "claude")
+
+	srcFile := filepath.Join(t.TempDir(), "source.json")
+	srcJSON := `{"stm":"STM-CTX","provenance":"local://test","owner_objective":"obj","acceptance_cases":["pass"]}`
+	if err := os.WriteFile(srcFile, []byte(srcJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	brFile := filepath.Join(t.TempDir(), "brief.json")
+	brJSON := `{"stm":"STM-CTX","handoff_id":"H-CTX","round":1,"objective_revision":1,"kind":"implement","assignment":"do it"}`
+	if err := os.WriteFile(brFile, []byte(brJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertJSONOK(t, mustRunOK(t, base, "context", "publish-source", "--file", srcFile))
+	assertJSONOK(t, mustRunOK(t, base, "context", "publish-brief", "--file", brFile))
+	assertJSONOK(t, mustRunOK(t, base, "context", "check", "--stm", "STM-CTX", "--id", "H-CTX", "--round", "1"))
+	assertJSONOK(t, mustRunOK(t, base, "doctor"))
+	assertJSONOK(t, mustRunOK(t, base, "prune"))
+	assertJSONOK(t, mustRunOK(t, base, "session", "list"))
+
+	// Context survives both doctor and prune untouched.
+	if _, err := os.Stat(filepath.Join(dir, ".kvasir", "context", "STM-CTX", "source.json")); err != nil {
+		t.Fatalf("expected source.json to survive doctor/prune: %v", err)
+	}
+}
