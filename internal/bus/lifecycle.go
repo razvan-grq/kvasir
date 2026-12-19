@@ -182,7 +182,7 @@ func (b *Bus) executeDelegate(
 	if len(baseEligible(cfg, req.Capability, req.Kind, req.ExcludeFamilies)) == 0 {
 		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s)", req.Capability, req.Kind)
 	}
-	h, parent, err := b.buildDelegatedHandoff(ctx, state, stm, cfg, all, req)
+	h, parent, err := b.buildDelegatedHandoff(ctx, stm, cfg, all, req)
 	if err != nil {
 		return model.Handoff{}, err
 	}
@@ -210,7 +210,6 @@ func (b *Bus) executeDelegate(
 
 func (b *Bus) buildDelegatedHandoff(
 	ctx context.Context,
-	state *model.Bus,
 	stm *model.Stimulus,
 	cfg model.Config,
 	all []model.Handoff,

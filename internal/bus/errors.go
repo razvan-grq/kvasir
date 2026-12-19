@@ -23,6 +23,7 @@ const (
 // Kind classifies a bus error for deterministic CLI exit codes.
 type Kind int
 
+// Error kind values mapped to deterministic CLI exit codes.
 const (
 	KindInternal Kind = iota
 	KindNotFound

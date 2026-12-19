@@ -139,6 +139,64 @@ func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 	return snap, err
 }
 
+// SweepExpired runs KV-12 lease expiry under bus.lock so watch keeps expire live (KV-24).
+func (b *Bus) SweepExpired(ctx context.Context) error {
+	return b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		return b.sweepExpiredClaims(&state, cfg, all)
+	})
+}
+
+// LoadConfig reads bus.json's target branch and loads/validates kvasir.toml (KV-06).
+func (b *Bus) LoadConfig(ctx context.Context) (model.Config, error) {
+	var cfg model.Config
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err = b.loadConfig(ctx, state.TargetBranch)
+		return err
+	})
+	return cfg, err
+}
+
+// ValidateTraceFile validates .kvasir/events.jsonl against Protocol 0.1.2 (KV-25).
+func (b *Bus) ValidateTraceFile(ctx context.Context) (int, error) {
+	var count int
+	err := b.withBusLock(ctx, func() error {
+		f, err := b.store.root.Open(eventsFileName)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		if err := ValidateTrace(f); err != nil {
+			return err
+		}
+		events, err := b.store.readEvents()
+		if err != nil {
+			return err
+		}
+		count = len(events)
+		return nil
+	})
+	return count, err
+}
+
 // loadConfig loads and validates kvasir.toml via ConfigLoader (KV-06).
 func (b *Bus) loadConfig(ctx context.Context, targetBranch string) (model.Config, error) {
 	if b.configs == nil {
