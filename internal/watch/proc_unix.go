@@ -21,3 +21,5 @@ func configureProcessGroup(cmd *exec.Cmd) {
 		return err
 	}
 }
+
+func platformWatchWarning() string { return "" }

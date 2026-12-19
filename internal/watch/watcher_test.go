@@ -177,11 +177,13 @@ func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
 		snap: bus.Snapshot{
 			Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
 			Stimuli: []model.Stimulus{
-				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, FailedLandCommit: &land},
+				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: head},
+				{ID: "STM-2", Owner: "claude", Status: model.StimulusActive, TestedCommit: land, FailedLandCommit: &land},
 			},
 			Handoffs: []model.Handoff{
 				{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffReady, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9},
 				{ID: "H-2", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1, FailedSettleHead: &head},
+				{ID: "H-3", Stm: "STM-2", Kind: model.KindImplement, Capability: "core", Status: model.HandoffSettled, Round: 1},
 			},
 		},
 	}
@@ -218,7 +220,7 @@ func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
 	// Retry exhaustion logs actionable message.
 	sf2 := &structuredFake{failErr: errors.New("auth login required")}
 	fs.snap.Handoffs = fs.snap.Handoffs[:1]
-	fs.snap.Stimuli[0].FailedLandCommit = nil
+	fs.snap.Stimuli = fs.snap.Stimuli[:1]
 	w2 := watch.New(fs, sf2, time.Second,
 		watch.WithClock(clk), watch.WithMaxRetries(2), watch.WithRetryBackoff(5*time.Second), watch.WithLogger(&logs),
 	)

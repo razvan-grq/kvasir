@@ -1,10 +1,11 @@
 // Package watch implements Kvasir's zero-LLM polling daemon that sweeps expired
 // leases (KV-12, KV-24), dispatches wake_grace_s family wake hooks asynchronously
-// with bounded concurrency, timeouts, and retry backoff, and fires notify_cmd alerts
-// on halt and stimulus escalation (KV-08).
+// with bounded concurrency, independent execution deadlines, busy retention, and
+// retry backoff, and fires notify_cmd alerts on halt and stimulus escalation (KV-08).
 package watch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 )
 
 // Default timing and concurrency bounds for the watcher dispatcher.
+// DefaultWakeTimeout bounds a single CLI execution independently of bus lease renewal (GR-61).
 const (
 	DefaultPollInterval   = 2 * time.Second
 	DefaultMaxConcurrent  = 8
@@ -31,7 +33,12 @@ const (
 	DefaultRetryBackoff   = 10 * time.Second
 	defaultWaitDelay      = 2 * time.Second
 	maxRetryBackoffFactor = 16
+	maxCapturedStderr     = 1024
 )
+
+// ErrBusy marks a transient busy session or full family capacity slot.
+// Busy wakes remain pending and do NOT consume retry attempts (GR-60).
+var ErrBusy = errors.New("busy")
 
 // WakeType classifies a machine-readable wake hint dispatched by the watcher.
 type WakeType string
@@ -120,7 +127,7 @@ type StructuredNotifier interface {
 }
 
 // ExecNotifier executes wake_cmd and notify_cmd subprocesses directly (no shell)
-// with process-group isolation for clean timeout cancellation.
+// with process-group isolation and bounded stderr capture for error classification (GR-57).
 type ExecNotifier struct {
 	Dir string
 }
@@ -157,14 +164,45 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 		c.Dir = n.Dir
 	}
 	c.Env = append(os.Environ(), extraEnv...)
+	var stderrBuf tailBuffer
 	c.Stdout = os.Stderr
-	c.Stderr = os.Stderr
-	return c.Run()
+	c.Stderr = io.MultiWriter(os.Stderr, &stderrBuf)
+	err := c.Run()
+	if err == nil {
+		return nil
+	}
+	detail := strings.TrimSpace(stderrBuf.String())
+	if detail == "" {
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, detail)
 }
+
+type tailBuffer struct {
+	buf bytes.Buffer
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if n >= maxCapturedStderr {
+		t.buf.Reset()
+		t.buf.Write(p[n-maxCapturedStderr:])
+		return n, nil
+	}
+	if t.buf.Len()+n > maxCapturedStderr {
+		drop := t.buf.Len() + n - maxCapturedStderr
+		t.buf.Next(drop)
+	}
+	t.buf.Write(p)
+	return n, nil
+}
+
+func (t *tailBuffer) String() string { return t.buf.String() }
 
 type wakeState struct {
 	inFlight    bool
 	succeeded   bool
+	readySig    string
 	attempts    int
 	exhausted   bool
 	nextRetryNs int64
@@ -172,9 +210,10 @@ type wakeState struct {
 }
 
 type dispatchJob struct {
-	ev      WakeEvent
-	cmd     []string
-	isAlert bool
+	ev       WakeEvent
+	cmd      []string
+	isAlert  bool
+	readySig string
 }
 
 // Option configures optional Watcher dependencies and dispatch bounds.
@@ -189,7 +228,7 @@ func WithClock(clk bus.Clock) Option {
 	}
 }
 
-// WithMaxConcurrent caps total concurrent wake and alert subprocesses across families.
+// WithMaxConcurrent caps total concurrent worker/owner wake subprocesses (alerts run independently, GR-61).
 func WithMaxConcurrent(n int) Option {
 	return func(w *Watcher) {
 		if n > 0 {
@@ -198,7 +237,7 @@ func WithMaxConcurrent(n int) Option {
 	}
 }
 
-// WithFamilyConcurrency caps concurrent wake invocations per family (default 1; or cfg MaxWIP).
+// WithFamilyConcurrency caps concurrent wake invocations per family (default: cfg MaxWIP).
 func WithFamilyConcurrency(n int) Option {
 	return func(w *Watcher) {
 		if n > 0 {
@@ -207,7 +246,7 @@ func WithFamilyConcurrency(n int) Option {
 	}
 }
 
-// WithWakeTimeout sets the per-invocation timeout for worker/owner wake commands.
+// WithWakeTimeout sets the per-invocation execution deadline (independent of bus lease renewal, GR-61).
 func WithWakeTimeout(d time.Duration) Option {
 	return func(w *Watcher) {
 		if d > 0 {
@@ -225,7 +264,7 @@ func WithAlertTimeout(d time.Duration) Option {
 	}
 }
 
-// WithMaxRetries sets the maximum attempts per unchanged wake key before marking exhausted.
+// WithMaxRetries sets the maximum non-busy failure attempts per unchanged wake key.
 func WithMaxRetries(n int) Option {
 	return func(w *Watcher) {
 		if n > 0 {
@@ -234,7 +273,7 @@ func WithMaxRetries(n int) Option {
 	}
 }
 
-// WithRetryBackoff sets the base exponential backoff between failed wake retries.
+// WithRetryBackoff sets the base exponential backoff between failed or busy wake retries.
 func WithRetryBackoff(d time.Duration) Option {
 	return func(w *Watcher) {
 		if d > 0 {
@@ -271,7 +310,7 @@ type Watcher struct {
 	states        map[string]*wakeState
 	inFlightTotal int
 	inFlightFam   map[model.FamilyID]int
-	lastHaltSeq   model.Seq
+	warnedOS      bool
 }
 
 // New returns a Watcher polling store every interval (defaults to DefaultPollInterval).
@@ -288,7 +327,6 @@ func New(store Store, notifier Notifier, interval time.Duration, opts ...Option)
 		clock:         bus.SystemClock{},
 		interval:      interval,
 		maxConcurrent: DefaultMaxConcurrent,
-		maxPerFamily:  0,
 		wakeTimeout:   DefaultWakeTimeout,
 		alertTimeout:  DefaultAlertTimeout,
 		maxRetries:    DefaultMaxRetries,
@@ -327,6 +365,10 @@ func (w *Watcher) Run(ctx context.Context) error {
 		cancel()
 		w.Wait()
 	}()
+	if msg := platformWatchWarning(); msg != "" && !w.warnedOS {
+		w.warnedOS = true
+		w.logf("%s\n", msg)
+	}
 	if err := w.Tick(runCtx); err != nil && runCtx.Err() == nil {
 		return err
 	}
@@ -354,7 +396,7 @@ func (w *Watcher) TickOnce(ctx context.Context) error {
 
 // Tick executes one non-blocking sweep-and-dispatch pass.
 // Slow or hung wake commands run asynchronously under bounded concurrency and timeouts
-// so subsequent sweeps and other families stay responsive.
+// so subsequent sweeps, alerts, and other families stay responsive.
 func (w *Watcher) Tick(ctx context.Context) error {
 	if err := w.store.SweepExpired(ctx); err != nil {
 		return err
@@ -371,14 +413,34 @@ func (w *Watcher) Tick(ctx context.Context) error {
 	jobs := w.collectAlerts(snap, cfg)
 	if snap.Bus.Mode != model.ModeIncident && now >= snap.Bus.DrainUntilNs {
 		stmByID := indexStimuli(snap.Stimuli)
+		hByID := indexHandoffs(snap.Handoffs)
 		wip := claimedCountByFamily(snap.Handoffs)
-		jobs = append(jobs, w.collectReadyWakes(snap, cfg, stmByID, wip, now)...)
-		jobs = append(jobs, w.collectOwnerWakes(snap, cfg, stmByID)...)
+		readySig := computeReadySignature(snap.Handoffs)
+		jobs = append(jobs, w.collectReadyWakes(snap, cfg, stmByID, wip, now, readySig)...)
+		jobs = append(jobs, w.collectOwnerWakes(snap, cfg, stmByID, hByID)...)
 	}
+	w.pruneObsoleteStates(jobs)
 	for _, job := range jobs {
 		w.tryDispatch(ctx, cfg, job, now)
 	}
 	return nil
+}
+
+func (w *Watcher) pruneObsoleteStates(jobs []dispatchJob) {
+	live := make(map[string]struct{}, len(jobs))
+	for _, j := range jobs {
+		live[j.ev.Key] = struct{}{}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for key, st := range w.states {
+		if st.inFlight {
+			continue
+		}
+		if _, ok := live[key]; !ok {
+			delete(w.states, key)
+		}
+	}
 }
 
 func (w *Watcher) collectAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJob {
@@ -386,7 +448,7 @@ func (w *Watcher) collectAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJ
 		return nil
 	}
 	var jobs []dispatchJob
-	if snap.Bus.Mode == model.ModeIncident && snap.Bus.Halt != nil && snap.Bus.Halt.Seq > w.lastHaltSeq {
+	if snap.Bus.Mode == model.ModeIncident && snap.Bus.Halt != nil {
 		ev := WakeEvent{
 			Type:   WakeHalt,
 			Stm:    derefStm(snap.Bus.Halt.Stm),
@@ -416,6 +478,7 @@ func (w *Watcher) collectReadyWakes(
 	stmByID map[model.StimulusID]model.Stimulus,
 	wip map[model.FamilyID]int,
 	now int64,
+	readySig string,
 ) []dispatchJob {
 	graceNs := cfg.Limits.WakeGraceS * 1e9
 	var jobs []dispatchJob
@@ -432,6 +495,7 @@ func (w *Watcher) collectReadyWakes(
 			if waitedNs < int64(k)*graceNs {
 				continue
 			}
+			// GR-62: key omits volatile rank k so rank changes do not churn duplicate wakes.
 			ev := WakeEvent{
 				Type:       WakeReady,
 				Family:     fam,
@@ -442,9 +506,9 @@ func (w *Watcher) collectReadyWakes(
 				Round:      h.Round,
 				Epoch:      h.ClaimEpoch,
 				Reason:     fmt.Sprintf("ready %s %s (%s)", h.Kind, h.ID, h.Capability),
-				Key:        fmt.Sprintf("ready:%s:e%d:r%d:o%d:%s", h.ID, h.ClaimEpoch, h.ReofferCount, k, fam),
+				Key:        fmt.Sprintf("ready:%s:e%d:r%d:o%d:%s", h.ID, h.ClaimEpoch, h.Round, h.ReofferCount, fam),
 			}
-			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.Families[fam].WakeCmd})
+			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.Families[fam].WakeCmd, readySig: readySig})
 		}
 	}
 	return jobs
@@ -454,6 +518,7 @@ func (w *Watcher) collectOwnerWakes(
 	snap bus.Snapshot,
 	cfg model.Config,
 	stmByID map[model.StimulusID]model.Stimulus,
+	hByID map[model.HandoffID]model.Handoff,
 ) []dispatchJob {
 	var jobs []dispatchJob
 	for i := range snap.Handoffs {
@@ -462,7 +527,7 @@ func (w *Watcher) collectOwnerWakes(
 		if !ok || stm.Status != model.StimulusActive {
 			continue
 		}
-		if job, ok := buildOwnerHandoffJob(stm, *h, cfg); ok {
+		if job, ok := buildOwnerHandoffJob(stm, *h, hByID, cfg); ok {
 			jobs = append(jobs, job)
 		}
 	}
@@ -471,108 +536,120 @@ func (w *Watcher) collectOwnerWakes(
 		if stm.Status != model.StimulusActive {
 			continue
 		}
-		if stm.FailedLandCommit != nil {
-			ev := WakeEvent{
+		if job, ok := buildOwnerLandJob(*stm, snap.Handoffs, cfg); ok {
+			jobs = append(jobs, job)
+		}
+	}
+	return jobs
+}
+
+// buildOwnerLandJob compares FailedLandCommit against current TestedCommit so a new
+// corrective settled commit re-enables WakeLandReady instead of staying hidden (GR-47).
+func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.Config) (dispatchJob, bool) {
+	if !readyToLand(stm, handoffs) {
+		return dispatchJob{}, false
+	}
+	cmd := cfg.Families[stm.Owner].WakeCmd
+	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
+		return dispatchJob{
+			ev: WakeEvent{
 				Type:             WakeFailedLand,
 				Family:           stm.Owner,
 				Stm:              stm.ID,
 				FailedLandCommit: *stm.FailedLandCommit,
 				Reason:           fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit),
 				Key:              fmt.Sprintf("failed_land:%s:%s", stm.ID, *stm.FailedLandCommit),
-			}
-			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.Families[stm.Owner].WakeCmd})
-			continue
-		}
-		if readyToLand(*stm, snap.Handoffs) {
-			ev := WakeEvent{
-				Type:   WakeLandReady,
-				Family: stm.Owner,
-				Stm:    stm.ID,
-				Reason: fmt.Sprintf("ready to land %s", stm.ID),
-				Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
-			}
-			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.Families[stm.Owner].WakeCmd})
-		}
-	}
-	return jobs
-}
-
-func buildOwnerHandoffJob(stm model.Stimulus, h model.Handoff, cfg model.Config) (dispatchJob, bool) {
-	cmd := cfg.Families[stm.Owner].WakeCmd
-	switch h.Status {
-	case model.HandoffDelivered:
-		if h.FailedSettleHead != nil {
-			return dispatchJob{
-				ev: WakeEvent{
-					Type:       WakeFailedSettle,
-					Family:     stm.Owner,
-					Stm:        stm.ID,
-					HandoffID:  h.ID,
-					Kind:       h.Kind,
-					Capability: h.Capability,
-					Round:      h.Round,
-					Epoch:      h.ClaimEpoch,
-					FailedHead: *h.FailedSettleHead,
-					Reason:     fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead),
-					Key:        fmt.Sprintf("failed_settle:%s:r%d:%s", h.ID, h.Round, *h.FailedSettleHead),
-				},
-				cmd: cmd,
-			}, true
-		}
-		return dispatchJob{
-			ev: WakeEvent{
-				Type:       WakeDelivered,
-				Family:     stm.Owner,
-				Stm:        stm.ID,
-				HandoffID:  h.ID,
-				Kind:       h.Kind,
-				Capability: h.Capability,
-				Round:      h.Round,
-				Epoch:      h.ClaimEpoch,
-				Reason:     fmt.Sprintf("delivered %s", h.ID),
-				Key:        fmt.Sprintf("deliv:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),
 			},
 			cmd: cmd,
 		}, true
+	}
+	return dispatchJob{
+		ev: WakeEvent{
+			Type:   WakeLandReady,
+			Family: stm.Owner,
+			Stm:    stm.ID,
+			Reason: fmt.Sprintf("ready to land %s", stm.ID),
+			Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
+		},
+		cmd: cmd,
+	}, true
+}
+
+func buildOwnerHandoffJob(
+	stm model.Stimulus,
+	h model.Handoff,
+	hByID map[model.HandoffID]model.Handoff,
+	cfg model.Config,
+) (dispatchJob, bool) {
+	cmd := cfg.Families[stm.Owner].WakeCmd
+	switch h.Status {
+	case model.HandoffDelivered:
+		return buildDeliveredOwnerJob(stm, h, cmd), true
 	case model.HandoffDLQ:
 		return dispatchJob{
 			ev: WakeEvent{
-				Type:       WakeDLQ,
-				Family:     stm.Owner,
-				Stm:        stm.ID,
-				HandoffID:  h.ID,
-				Kind:       h.Kind,
-				Capability: h.Capability,
-				Round:      h.Round,
-				Epoch:      h.ClaimEpoch,
-				Reason:     fmt.Sprintf("dlq %s", h.ID),
-				Key:        fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount),
+				Type: WakeDLQ, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
+				Reason: fmt.Sprintf("dlq %s", h.ID), Key: fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount),
 			},
 			cmd: cmd,
 		}, true
 	case model.HandoffSettled:
-		if h.Kind == model.KindImplement {
-			return dispatchJob{}, false
-		}
-		return dispatchJob{
-			ev: WakeEvent{
-				Type:       WakeReviewSettled,
-				Family:     stm.Owner,
-				Stm:        stm.ID,
-				HandoffID:  h.ID,
-				Kind:       h.Kind,
-				Capability: h.Capability,
-				Round:      h.Round,
-				Epoch:      h.ClaimEpoch,
-				Reason:     fmt.Sprintf("review settled %s", h.ID),
-				Key:        fmt.Sprintf("rev:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),
-			},
-			cmd: cmd,
-		}, true
+		return buildSettledReviewOwnerJob(stm, h, hByID, cmd)
 	case model.HandoffReady, model.HandoffClaimed, model.HandoffEscalated:
 		return dispatchJob{}, false
 	}
 	return dispatchJob{}, false
+}
+
+// buildDeliveredOwnerJob compares FailedSettleHead against current TestedCommit so moving
+// integration head produces a fresh actionable WakeDelivered key (GR-47).
+func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) dispatchJob {
+	if h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit {
+		return dispatchJob{
+			ev: WakeEvent{
+				Type: WakeFailedSettle, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch, FailedHead: *h.FailedSettleHead,
+				Reason: fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead),
+				Key:    fmt.Sprintf("failed_settle:%s:r%d:%s", h.ID, h.Round, *h.FailedSettleHead),
+			},
+			cmd: cmd,
+		}
+	}
+	return dispatchJob{
+		ev: WakeEvent{
+			Type: WakeDelivered, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
+			Reason: fmt.Sprintf("delivered %s", h.ID),
+			Key:    fmt.Sprintf("deliv:%s:r%d:e%d:%s", h.ID, h.Round, h.ClaimEpoch, stm.TestedCommit),
+		},
+		cmd: cmd,
+	}
+}
+
+// buildSettledReviewOwnerJob skips historical reviews of already-settled parents (GR-62).
+func buildSettledReviewOwnerJob(
+	stm model.Stimulus,
+	h model.Handoff,
+	hByID map[model.HandoffID]model.Handoff,
+	cmd []string,
+) (dispatchJob, bool) {
+	if h.Kind == model.KindImplement || h.ParentID == nil {
+		return dispatchJob{}, false
+	}
+	parent, ok := hByID[*h.ParentID]
+	if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
+		return dispatchJob{}, false
+	}
+	return dispatchJob{
+		ev: WakeEvent{
+			Type: WakeReviewSettled, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
+			Reason: fmt.Sprintf("review settled %s", h.ID),
+			Key:    fmt.Sprintf("rev:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),
+		},
+		cmd: cmd,
+	}, true
 }
 
 func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatchJob, now int64) {
@@ -586,8 +663,8 @@ func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatc
 	}
 	st := w.getOrCreateStateLocked(job.ev.Key)
 	st.inFlight = true
-	w.inFlightTotal++
 	if !job.isAlert {
+		w.inFlightTotal++
 		w.inFlightFam[job.ev.Family]++
 	}
 	w.wg.Add(1)
@@ -597,10 +674,11 @@ func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatc
 }
 
 func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64) bool {
-	if w.inFlightTotal >= w.maxConcurrent {
-		return false
-	}
+	// GR-61: alerts bypass worker slot saturation so halt/escalation notifications fire promptly.
 	if !job.isAlert {
+		if w.inFlightTotal >= w.maxConcurrent {
+			return false
+		}
 		famLimit := w.maxPerFamily
 		if famLimit <= 0 {
 			famLimit = max(cfg.Families[job.ev.Family].MaxWIP, 1)
@@ -613,8 +691,12 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 	if !ok {
 		return true
 	}
-	if st.inFlight || st.succeeded || st.exhausted {
+	if st.inFlight || st.exhausted {
 		return false
+	}
+	// GR-46: re-dispatch still-ready hints whenever the ready set changes (e.g. B claimed/settled).
+	if st.succeeded {
+		return job.ev.Type == WakeReady && job.readySig != st.readySig
 	}
 	return now >= st.nextRetryNs
 }
@@ -658,19 +740,26 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 	now := w.clock.NowNs()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.inFlightTotal--
 	if !job.isAlert {
+		w.inFlightTotal--
 		w.inFlightFam[job.ev.Family]--
 	}
 	st := w.getOrCreateStateLocked(job.ev.Key)
 	st.inFlight = false
 	if err == nil {
 		st.succeeded = true
+		st.readySig = job.readySig
 		st.lastErr = ""
 		return
 	}
-	st.attempts++
 	st.lastErr = err.Error()
+	// GR-60: busy sessions/capacity stay pending without consuming retry budget.
+	if isBusyError(err) {
+		st.nextRetryNs = now + int64(w.retryBackoff)
+		w.logf("watch: %s deferred (busy); keeping pending without consuming retries: %s\n", job.ev.Key, err)
+		return
+	}
+	st.attempts++
 	if st.attempts >= w.maxRetries {
 		st.exhausted = true
 		w.logf("watch: exhausted %d/%d attempts for %s (%s): %s\n",
@@ -688,6 +777,21 @@ func (w *Watcher) logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(w.logger, format, args...)
 }
 
+func isBusyError(err error) bool {
+	if errors.Is(err, ErrBusy) {
+		return true
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == bus.ExitLockBusy {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "session_busy") ||
+		strings.Contains(msg, "capacity_full") ||
+		strings.Contains(msg, "already has an active invocation") ||
+		strings.Contains(msg, "no free execution capacity")
+}
+
 func classifyWakeError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout — inspect hung command or raise --wake-timeout"
@@ -696,10 +800,27 @@ func classifyWakeError(err error) string {
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	}
 	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "permission") || strings.Contains(msg, "auth") || strings.Contains(msg, "login") {
+	switch {
+	case strings.Contains(msg, "missing_cli") || strings.Contains(msg, "not found"):
+		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
+	case strings.Contains(msg, "context_missing"):
+		return "missing/stale context — publish matching source.json and brief before delegating"
+	case strings.Contains(msg, "auth_failure") || strings.Contains(msg, "permission") || strings.Contains(msg, "auth") || strings.Contains(msg, "login"):
 		return "auth/permission failure — re-authenticate provider CLI or check permissions"
+	default:
+		return "transient failure"
 	}
-	return "transient failure"
+}
+
+func computeReadySignature(list []model.Handoff) string {
+	parts := make([]string, 0, len(list))
+	for i := range list {
+		if list[i].Status == model.HandoffReady {
+			parts = append(parts, fmt.Sprintf("%s:%d:%d", list[i].ID, list[i].ClaimEpoch, list[i].ReofferCount))
+		}
+	}
+	slices.Sort(parts)
+	return strings.Join(parts, ",")
 }
 
 func derefStm(p *model.StimulusID) model.StimulusID {
@@ -732,6 +853,14 @@ func eligibleUnderWIP(h model.Handoff, cfg model.Config, wip map[model.FamilyID]
 
 func indexStimuli(list []model.Stimulus) map[model.StimulusID]model.Stimulus {
 	m := make(map[model.StimulusID]model.Stimulus, len(list))
+	for i := range list {
+		m[list[i].ID] = list[i]
+	}
+	return m
+}
+
+func indexHandoffs(list []model.Handoff) map[model.HandoffID]model.Handoff {
+	m := make(map[model.HandoffID]model.Handoff, len(list))
 	for i := range list {
 		m[list[i].ID] = list[i]
 	}
