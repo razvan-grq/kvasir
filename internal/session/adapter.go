@@ -44,19 +44,32 @@ type PIDCallbackRunner interface {
 	RunWithPID(ctx context.Context, bin string, args []string, dir string, extraEnv []string, onStart func(pid int)) ExecResult
 }
 
+// GuardedRunner is an optional extension passing an inherited slot-lock fd to the child
+// subprocess so wrapper death before SetChildPID cannot free family capacity (GR-71).
+type GuardedRunner interface {
+	RunWithGuard(ctx context.Context, bin string, args []string, dir string, extraEnv []string, extraFiles []*os.File, onStart func(pid int)) ExecResult
+}
+
 // OSRunner invokes provider binaries directly (no shell), recording child PID on Start.
 type OSRunner struct{}
 
 // Run executes bin with args inside dir.
 func (r OSRunner) Run(ctx context.Context, bin string, args []string, dir string, extraEnv []string) ExecResult {
-	return r.RunWithPID(ctx, bin, args, dir, extraEnv, nil)
+	return r.RunWithGuard(ctx, bin, args, dir, extraEnv, nil, nil)
 }
 
 // RunWithPID starts bin directly and invokes onStart(pid) immediately after Start succeeds.
-func (OSRunner) RunWithPID(ctx context.Context, bin string, args []string, dir string, extraEnv []string, onStart func(int)) ExecResult {
+func (r OSRunner) RunWithPID(ctx context.Context, bin string, args []string, dir string, extraEnv []string, onStart func(int)) ExecResult {
+	return r.RunWithGuard(ctx, bin, args, dir, extraEnv, nil, onStart)
+}
+
+// RunWithGuard starts bin directly with optional extraFiles inherited across exec so a kernel
+// slot flock stays held by the child from fork until exit (GR-71).
+func (OSRunner) RunWithGuard(ctx context.Context, bin string, args []string, dir string, extraEnv []string, extraFiles []*os.File, onStart func(int)) ExecResult {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.ExtraFiles = extraFiles
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
@@ -345,8 +358,9 @@ func (a *WorkerAdapter) invokeWithRebuild(
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return false, err
 	}
-	// GR-49, GR-66, GR-69: rebuild ONLY on explicit provider session-loss evidence, NEVER on ordinary failure.
-	if res.Err != nil && entry.ProviderSessionID != "" && a.provider.IsSessionLost(res) {
+	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
+	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
+	if res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res) {
 		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
@@ -398,6 +412,13 @@ func (a *WorkerAdapter) reverifyBeforeRebuild(
 	return false, ""
 }
 
+func isSessionLostForEntry(p Provider, sessionID string, res ExecResult) bool {
+	if m, ok := p.(LossMatcher); ok {
+		return m.IsSessionLostFor(sessionID, res)
+	}
+	return p.IsSessionLost(res)
+}
+
 func (a *WorkerAdapter) runOnce(ctx context.Context, entry Entry, dir string, extraEnv []string, prompt string) (ExecResult, string, error) {
 	bin, args, assignedID, err := a.provider.BuildInvocation(InvocationRequest{
 		LogicalName:       entry.LogicalName,
@@ -408,27 +429,83 @@ func (a *WorkerAdapter) runOnce(ctx context.Context, entry Entry, dir string, ex
 	if err != nil {
 		return ExecResult{}, "", err
 	}
+	if gr, ok := a.runner.(GuardedRunner); ok {
+		return a.runGuarded(ctx, gr, entry, bin, args, dir, extraEnv, assignedID)
+	}
 	if pr, ok := a.runner.(PIDCallbackRunner); ok {
-		childCtx, childCancel := context.WithCancel(ctx)
-		defer childCancel()
-		var persistErr error
-		res := pr.RunWithPID(childCtx, bin, args, dir, extraEnv, func(pid int) {
-			if err := a.registry.SetChildPID(entry.Key, entry.InvocationID, pid); err != nil {
-				persistErr = fmt.Errorf("persist child pid %d for %s: %w", pid, entry.LogicalName, err)
-				_, _ = fmt.Fprintf(a.logger, "session: %v — terminating untracked child\n", persistErr)
-				childCancel()
-			}
-		})
-		if persistErr != nil {
-			res.Err = persistErr
-		}
-		return res, assignedID, nil
+		return a.runWithPIDCallback(ctx, pr, entry, bin, args, dir, extraEnv, assignedID)
 	}
 	return a.runner.Run(ctx, bin, args, dir, extraEnv), assignedID, nil
 }
 
+func (a *WorkerAdapter) runGuarded(
+	ctx context.Context,
+	gr GuardedRunner,
+	entry Entry,
+	bin string,
+	args []string,
+	dir string,
+	extraEnv []string,
+	assignedID string,
+) (ExecResult, string, error) {
+	var guard *SlotGuard
+	if entry.SlotID != "" {
+		var err error
+		guard, err = a.registry.AcquireSlotLock(entry.SlotID)
+		if err != nil {
+			return ExecResult{}, "", err
+		}
+		defer func() { _ = guard.Close() }()
+	}
+	childCtx, childCancel := context.WithCancel(ctx)
+	defer childCancel()
+	var persistErr error
+	onStart := a.makeChildPIDCallback(entry, &persistErr, childCancel)
+	res := gr.RunWithGuard(childCtx, bin, args, dir, extraEnv, extraFilesForGuard(guard.File()), onStart)
+	if persistErr != nil {
+		res.Err = persistErr
+	}
+	return res, assignedID, nil
+}
+
+func (a *WorkerAdapter) runWithPIDCallback(
+	ctx context.Context,
+	pr PIDCallbackRunner,
+	entry Entry,
+	bin string,
+	args []string,
+	dir string,
+	extraEnv []string,
+	assignedID string,
+) (ExecResult, string, error) {
+	childCtx, childCancel := context.WithCancel(ctx)
+	defer childCancel()
+	var persistErr error
+	onStart := a.makeChildPIDCallback(entry, &persistErr, childCancel)
+	res := pr.RunWithPID(childCtx, bin, args, dir, extraEnv, onStart)
+	if persistErr != nil {
+		res.Err = persistErr
+	}
+	return res, assignedID, nil
+}
+
+func (a *WorkerAdapter) makeChildPIDCallback(entry Entry, persistErr *error, childCancel context.CancelFunc) func(int) {
+	return func(pid int) {
+		if err := a.registry.SetChildPID(entry.Key, entry.InvocationID, pid); err != nil {
+			*persistErr = fmt.Errorf("persist child pid %d for %s: %w", pid, entry.LogicalName, err)
+			_, _ = fmt.Fprintf(a.logger, "session: %v — terminating untracked child\n", *persistErr)
+			childCancel()
+		}
+	}
+}
+
+func isActionableOwnerMode(mode model.Mode) bool {
+	return mode == "" || mode == model.ModeCruise || mode == model.ModeStrict
+}
+
 func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
-	if snap.Bus.Mode != "" && snap.Bus.Mode != model.ModeCruise {
+	// GR-74: both cruise and strict are actionable operating modes (KV-07/KV-08); suppress incident/unknown.
+	if !isActionableOwnerMode(snap.Bus.Mode) {
 		return "", false
 	}
 	stm, ok := findStimulus(snap.Stimuli, ev.Stm)

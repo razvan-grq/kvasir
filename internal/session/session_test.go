@@ -247,8 +247,8 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 		claimRet: model.Handoff{ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Capability: "core", Round: 1, ClaimEpoch: 1, BaseCommit: "c1"},
 	}
 	fr := &fakeRunner{results: []ExecResult{
-		{Err: errors.New("session expired")},
-		{Stdout: []byte(`{"session_id":"sid-rebuilt"}`)},
+		{Started: true, Stderr: []byte("Error: No conversation found with session ID: stale-old-id\n"), Err: errors.New("exit status 1")},
+		{Started: true, Stdout: []byte(`{"session_id":"sid-rebuilt"}`)},
 	}}
 	ad, _, reg := setupAdapter(t, fb, fr, "claude")
 	key := Key(ad.primaryRepo, "claude", "STM-1", RoleVerify, "H-REV")
