@@ -72,9 +72,9 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 ### C. Prove the loop before #776
 
-- [x] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment.
-- [x] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`.
-- [x] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop.
+- [x] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment. *(Unit/fake coverage + real Unix `ExecNotifier` timeout test + real CLI worktree/renew check; dedicated hang `Renew==0` test and live-subprocess exit-code matrix noted in `docs/STEP-3.5-VERIFICATION.md` §4.)*
+- [x] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`. *(Parallel publication, swapped briefs, report immutability, live-bus `match-report`, and `doctor`/`prune` covered; archive-to-current crash injection and live `IsSessionLost` strings still untested — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
+- [x] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop. *(Watcher-level `failed_settle`/`failed_land` head-comparison recovery tested in `internal/watch/regressions_test.go`; multi-process live-repo owner crash test still open — see §4.)*
 - [ ] Run repository checks per AGENTS.md. Run a disposable Git fixture with all three real CLIs and a worker without ticket access. Reject with a reproducer, rework, reverify, settle, land locally and run `doctor`. Record CLI versions, commands, results, manual interventions, wake failures, elapsed time and available usage alongside the trace. Report any untested provider explicitly and leave the live gate open until verified. *(Repo checks green; live 3-CLI fixture run remains OPEN — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
 
 ### D. Deferred Go maintenance (separate from the A–C gate)
@@ -112,6 +112,8 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 ### B. Measure repeated runs across projects
 
+- [x] Record S4-001 in the local journal `notes/STEP-4-TRIALS.md` as a manually coordinated baseline for the Step 3.5 review. Keep #776 as the first live workflow trial.
+- [ ] After Gemini replies to GR-45–63, record the response, evidence-based verdict and independent fix verification separately per ID. Preserve original attribution and report confirmed, rejected and unresolved counts by reviewer overlap. Count the coverage gap separately.
 - [ ] After #776, collect multiple runs per project across the SDK and at least one unrelated codebase. Include distinct tasks in each project. Label repeat attempts on the same task separately so retries do not inflate the number of independent examples.
 - [ ] Use stable project and task IDs plus a unique run ID in each local journal. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
 - [ ] Before assigning each task, record the base commit, task type, expected difficulty, acceptance checks and budget. Compare Kvasir with manually coordinated families and a single family using its native workers. Match comparable tasks and rotate assignments within each task type. For repeat runs use the same starting commit, fresh sessions and no access to prior solutions.

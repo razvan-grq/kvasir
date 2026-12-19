@@ -36,7 +36,16 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
    - Any test file you add MUST be status `A` (added) under `verify.test_paths` (`KV-17`).
    - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject`.
 
-## 5. Manual Takeover, Escalation & Exit
-- **Manual takeover:** Run `kvasir session list` to confirm no active PID holds the session; release a stale session record only after confirming the process exited (`kvasir session clear --name <logical-name>`), then invoke commands with explicit `--actor` and `--epoch`.
+## 5. Least-Privilege Headless Setup & Preflight (`GR-58`)
+Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-permissions`) in unattended runs. Before running the live 3-CLI fixture, grant each provider only the minimum permissions needed for:
+1. Reading/editing files inside its assigned worktree (`.kvasir/worktrees/...`).
+2. Reading/writing Git metadata required for commits on its worktree branch.
+3. Accessing the primary bus (`KVASIR_REPO`, exported automatically by `kvasir wake-worker`) and shared context (`KVASIR_CONTEXT_DIR`).
+4. Running `kvasir` commands (`status`, `renew`, `deliver`, `context publish-report`, `escalate`) and the repo's test commands.
+
+Verify both a fresh turn and a resumed turn on each installed CLI before starting Step 4.
+
+## 6. Manual Takeover, Escalation & Exit
+- **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
