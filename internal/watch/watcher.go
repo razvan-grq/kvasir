@@ -200,13 +200,14 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 func (t *tailBuffer) String() string { return t.buf.String() }
 
 type wakeState struct {
-	inFlight    bool
-	succeeded   bool
-	readySig    string
-	attempts    int
-	exhausted   bool
-	nextRetryNs int64
-	lastErr     string
+	inFlight      bool
+	succeeded     bool
+	readySig      string
+	attempts      int
+	deferredCount int
+	exhausted     bool
+	nextRetryNs   int64
+	lastErr       string
 }
 
 type dispatchJob struct {
@@ -749,6 +750,8 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 	if err == nil {
 		st.succeeded = true
 		st.readySig = job.readySig
+		st.attempts = 0
+		st.deferredCount = 0
 		st.lastErr = ""
 		return
 	}
@@ -757,6 +760,18 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 	if isBusyError(err) {
 		st.nextRetryNs = now + int64(w.retryBackoff)
 		w.logf("watch: %s deferred (busy); keeping pending without consuming retries: %s\n", job.ev.Key, err)
+		return
+	}
+	// GR-64: pre-claim missing context stays pending with capped exponential backoff
+	// so late-published briefs recover without watcher restart or premature claim.
+	if isContextMissingError(err) {
+		st.deferredCount++
+		shift := min(st.deferredCount-1, 4)
+		factor := min(1<<shift, maxRetryBackoffFactor)
+		backoff := w.retryBackoff * time.Duration(factor)
+		st.nextRetryNs = now + int64(backoff)
+		w.logf("watch: %s deferred (context_missing); publish matching source/brief; retry in %s: %s\n",
+			job.ev.Key, backoff, err)
 		return
 	}
 	st.attempts++
@@ -790,6 +805,12 @@ func isBusyError(err error) bool {
 		strings.Contains(msg, "capacity_full") ||
 		strings.Contains(msg, "already has an active invocation") ||
 		strings.Contains(msg, "no free execution capacity")
+}
+
+func isContextMissingError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "context_missing") ||
+		strings.Contains(msg, "required source or brief missing")
 }
 
 func classifyWakeError(err error) string {

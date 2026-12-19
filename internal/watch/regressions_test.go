@@ -172,3 +172,44 @@ func TestRealExecNotifierTimeoutKillsSubprocess(t *testing.T) {
 		t.Fatalf("GR-63: ExecNotifier timeout did not terminate promptly (%s)", elapsed)
 	}
 }
+
+func TestContextMissingReadyWakeRecoversAfterBriefPublished(t *testing.T) {
+	clk := &fakeClock{}
+	clk.now.Store(100 * 1e9)
+	cfg := sampleConfig()
+	cfg.Roles.Implement = []model.FamilyID{"gemini"}
+	fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
+		Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+		Stimuli: []model.Stimulus{{ID: "S", Owner: "claude", Status: model.StimulusActive, TestedCommit: "t"}},
+		Handoffs: []model.Handoff{{
+			ID: "A", Stm: "S", Kind: model.KindImplement, Capability: "core",
+			Status: model.HandoffReady, Round: 1, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9,
+		}},
+	}}
+	sf := &structuredFake{failErr: errors.New("exit status 5: CONTEXT_MISSING: required source or brief missing")}
+	w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithLogger(io.Discard))
+
+	// Three+ missing-brief refusals must NOT exhaust A permanently, and backoff stays bounded.
+	for _, s := range []int64{100, 105, 111, 132, 200} {
+		clk.now.Store(s * 1e9)
+		_ = w.TickOnce(t.Context())
+	}
+	sf.mu.Lock()
+	attemptsWhileMissing := len(sf.events)
+	sf.mu.Unlock()
+	if attemptsWhileMissing < 3 || attemptsWhileMissing >= 5 {
+		t.Fatalf("GR-64: expected bounded backoff retries (3-4 attempts), got %d", attemptsWhileMissing)
+	}
+	sf.mu.Lock()
+	sf.failErr = nil // brief now published
+	before := len(sf.events)
+	sf.mu.Unlock()
+	clk.now.Store(3600 * 1e9)
+	_ = w.TickOnce(t.Context())
+	sf.mu.Lock()
+	after := len(sf.events)
+	sf.mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("GR-64: expected pending handoff A to wake once after brief published (before=%d after=%d)", before, after)
+	}
+}
