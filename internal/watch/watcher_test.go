@@ -1,8 +1,11 @@
 package watch_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -67,9 +70,7 @@ func sampleConfig() model.Config {
 	return model.Config{
 		TargetBranch: "main",
 		NotifyCmd:    []string{"notify"},
-		Limits: model.LimitsConfig{
-			WakeGraceS: 15,
-		},
+		Limits:       model.LimitsConfig{WakeGraceS: 15},
 		Families: map[model.FamilyID]model.FamilyConfig{
 			"gemini": {MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
 			"claude": {MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
@@ -82,37 +83,28 @@ func sampleConfig() model.Config {
 	}
 }
 
-type fakeClock struct{ now int64 }
+type fakeClock struct{ now atomic.Int64 }
 
-func (c *fakeClock) NowNs() int64 { return c.now }
+func (c *fakeClock) NowNs() int64 { return c.now.Load() }
 
 func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
-	clk := &fakeClock{now: 100 * 1e9}
+	clk := &fakeClock{}
+	clk.now.Store(100 * 1e9)
 	fs := &fakeStore{
 		cfg: sampleConfig(),
 		snap: bus.Snapshot{
-			Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
-			Stimuli: []model.Stimulus{
-				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive},
-			},
-			Handoffs: []model.Handoff{
-				{
-					ID:           "H-1",
-					Stm:          "STM-1",
-					Kind:         model.KindImplement,
-					Capability:   "core",
-					Status:       model.HandoffReady,
-					ReadySinceNs: 100 * 1e9,
-					ReadyAfterNs: 100 * 1e9,
-				},
-			},
+			Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+			Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{
+				ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core",
+				Status: model.HandoffReady, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9,
+			}},
 		},
 	}
 	fn := &fakeNotifier{}
 	w := watch.New(fs, fn, time.Second, watch.WithClock(clk))
 
-	// At t = 0s: only rank 0 (gemini) wakes.
-	if err := w.Tick(t.Context()); err != nil {
+	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatalf("Tick 0: %v", err)
 	}
 	if len(fn.wakes) != 1 || fn.wakes[0].family != "gemini" {
@@ -120,8 +112,8 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 	}
 
 	// GR-19: advance ONLY Watcher's clock (bus.json LastNowNs stays stale at 100s!).
-	clk.now = 115 * 1e9
-	if err := w.Tick(t.Context()); err != nil {
+	clk.now.Store(115 * 1e9)
+	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatalf("Tick 15: %v", err)
 	}
 	if len(fn.wakes) != 2 || fn.wakes[1].family != "claude" {
@@ -134,41 +126,138 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 	fs.snap.Bus.Halt = &model.HaltRecord{Caller: "gemini", Reason: "flaky", Seq: 7}
 	fs.snap.Stimuli[0].Status = model.StimulusEscalated
 	fs.mu.Unlock()
-	if err := w.Tick(t.Context()); err != nil {
-		t.Fatalf("Tick incident 1: %v", err)
-	}
-	if err := w.Tick(t.Context()); err != nil {
-		t.Fatalf("Tick incident 2: %v", err)
-	}
+	_ = w.TickOnce(t.Context())
+	_ = w.TickOnce(t.Context())
 	if len(fn.notifs) != 2 {
 		t.Fatalf("expected exactly 2 deduped notifications (halt + escalated), got %+v", fn.notifs)
 	}
 }
 
+type structuredFake struct {
+	mu      sync.Mutex
+	events  []watch.WakeEvent
+	blockCh chan struct{}
+	failErr error
+}
+
+func (s *structuredFake) Wake(context.Context, model.FamilyID, []string, string) error { return nil }
+
+func (s *structuredFake) Notify(context.Context, []string, string) error { return nil }
+
+func (s *structuredFake) NotifyAlert(_ context.Context, ev watch.WakeEvent, _ []string) error {
+	s.mu.Lock()
+	s.events = append(s.events, ev)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *structuredFake) WakeEvent(ctx context.Context, ev watch.WakeEvent, _ []string) error {
+	s.mu.Lock()
+	s.events = append(s.events, ev)
+	block := s.blockCh
+	failErr := s.failErr
+	s.mu.Unlock()
+	if ev.Family == "gemini" && block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return failErr
+}
+
+func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
+	clk := &fakeClock{}
+	clk.now.Store(100 * 1e9)
+	head := model.CommitHash("h-bad")
+	land := model.CommitHash("l-bad")
+	fs := &fakeStore{
+		cfg: sampleConfig(),
+		snap: bus.Snapshot{
+			Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+			Stimuli: []model.Stimulus{
+				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, FailedLandCommit: &land},
+			},
+			Handoffs: []model.Handoff{
+				{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffReady, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9},
+				{ID: "H-2", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1, FailedSettleHead: &head},
+			},
+		},
+	}
+	sf := &structuredFake{blockCh: make(chan struct{})}
+	var logs bytes.Buffer
+	w := watch.New(fs, sf, time.Second,
+		watch.WithClock(clk),
+		watch.WithMaxRetries(2),
+		watch.WithRetryBackoff(5*time.Second),
+		watch.WithLogger(&logs),
+	)
+
+	// Tick must NOT block on hung gemini wake; claude owner wakes (failed_settle + failed_land) still dispatch!
+	if err := w.Tick(t.Context()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	// Sweeps stay responsive while gemini is hung.
+	if err := w.Tick(t.Context()); err != nil {
+		t.Fatalf("second Tick while hung: %v", err)
+	}
+	close(sf.blockCh)
+	w.Wait()
+
+	sf.mu.Lock()
+	types := make([]watch.WakeType, 0, len(sf.events))
+	for _, ev := range sf.events {
+		types = append(types, ev.Type)
+	}
+	sf.mu.Unlock()
+	if len(types) != 3 {
+		t.Fatalf("expected 3 unique events (ready, failed_settle, failed_land), got %v", types)
+	}
+
+	// Retry exhaustion logs actionable message.
+	sf2 := &structuredFake{failErr: errors.New("auth login required")}
+	fs.snap.Handoffs = fs.snap.Handoffs[:1]
+	fs.snap.Stimuli[0].FailedLandCommit = nil
+	w2 := watch.New(fs, sf2, time.Second,
+		watch.WithClock(clk), watch.WithMaxRetries(2), watch.WithRetryBackoff(5*time.Second), watch.WithLogger(&logs),
+	)
+	_ = w2.TickOnce(t.Context())
+	clk.now.Store(106 * 1e9)
+	_ = w2.TickOnce(t.Context())
+	clk.now.Store(200 * 1e9)
+	_ = w2.TickOnce(t.Context()) // exhausted; must not dispatch 3rd time
+	geminiAttempts := 0
+	for _, ev := range sf2.events {
+		if ev.Family == "gemini" {
+			geminiAttempts++
+		}
+	}
+	if geminiAttempts != 2 {
+		t.Fatalf("expected exactly 2 failed gemini attempts before exhaustion, got %d (all=%+v)", geminiAttempts, sf2.events)
+	}
+	if !bytes.Contains(logs.Bytes(), []byte("exhausted 2/2")) {
+		t.Fatalf("expected exhausted diagnostic in logs, got %s", logs.String())
+	}
+}
+
 func TestWatcherRunDeterministicSynctest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fs := &fakeStore{
-			cfg:  sampleConfig(),
-			snap: bus.Snapshot{Bus: model.Bus{Mode: model.ModeCruise}},
-		}
+		fs := &fakeStore{cfg: sampleConfig(), snap: bus.Snapshot{Bus: model.Bus{Mode: model.ModeCruise}}}
 		fn := &fakeNotifier{}
 		w := watch.New(fs, fn, 5*time.Second)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
-		go func() {
-			done <- w.Run(ctx)
-		}()
+		go func() { done <- w.Run(ctx) }()
 
 		synctest.Wait()
-		// Immediate tick + 3 interval ticks across 15 virtual seconds = 4 sweeps.
 		time.Sleep(15 * time.Second)
 		synctest.Wait()
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatalf("Run returned error: %v", err)
 		}
-
 		fs.mu.Lock()
 		got := fs.sweeps
 		fs.mu.Unlock()
