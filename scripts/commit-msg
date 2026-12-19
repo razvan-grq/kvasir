@@ -1,0 +1,39 @@
+#!/bin/sh
+# Kvasir Conventional Commits 1.0.0 commit-msg hook (POSIX sh, zero dependencies).
+# Allows Commit #1 (when HEAD does not exist yet) and git-generated Merge commits;
+# enforces <type>[(<scope>)][!]: <summary> (<= 72 chars, no trailing period) thereafter.
+set -eu
+
+MSG_FILE="${1:?missing commit-msg file path}"
+HEADER="$(sed -n '/^[[:space:]]*#/d; /^[[:space:]]*$/d; p; q;' "$MSG_FILE")"
+
+if [ -z "$HEADER" ]; then
+  echo "commit-msg: empty commit message" >&2
+  exit 1
+fi
+
+# Allow Commit #1 (unborn HEAD) and standard git Merge commits.
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+case "$HEADER" in
+  "Merge "*) exit 0 ;;
+esac
+
+LEN="$(printf '%s' "$HEADER" | wc -c | tr -d ' ')"
+if [ "$LEN" -gt 72 ]; then
+  echo "commit-msg: header exceeds 72 chars ($LEN): $HEADER" >&2
+  exit 1
+fi
+
+PATTERN='^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert)(\((model|bus|worktree|watch|cli|spec|tla|docs|skills|build|ci)\))?!?: [a-z0-9].*[^.[:space:]]$'
+if ! printf '%s\n' "$HEADER" | grep -Eq "$PATTERN"; then
+  cat >&2 <<EOF
+commit-msg: header violates Kvasir Conventional Commits 1.0.0:
+  got:      $HEADER
+  expected: <type>(<scope>): <lower-case imperative summary, no trailing period>
+  types:    feat|fix|refactor|perf|test|docs|build|ci|chore|revert
+  scopes:   model|bus|worktree|watch|cli|spec|tla|docs|skills|build|ci
+EOF
+  exit 1
+fi

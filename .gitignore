@@ -1,0 +1,48 @@
+# OS & Editor metadata
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Kvasir runtime bus & Vendor-isolated agent state (KV-02)
+.kvasir/
+.claude/
+.gemini/
+.codex/
+.cursor/
+.aider*
+/CLAUDE.md
+
+# Local-only workspace notes (reviews, Change Cards, skill scratchpad, logo drafts, jkscli-seed)
+# Evergreen upstream documentation lives in /docs/
+/notes/
+
+# TLA+ / TLC downloaded JAR binary (fetched via .agents/skills/tla-plus/scripts/setup.sh) & transient outputs
+.agents/skills/tla-plus/lib/*.jar
+spec/tla/states/
+spec/tla/.tlacache/
+spec/tla/*.dot
+spec/tla/*.dump
+spec/tla/*_TTrace_*
+
+# Go (CGO_ENABLED=0) binaries, build artifacts & profiling/coverage outputs
+/kvasir
+/kvasir.exe
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+cpu.prof
+mem.prof
+go.work
+go.work.sum
