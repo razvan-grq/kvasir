@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -43,23 +44,27 @@ func sessionList(p printer, reg *session.Registry) int {
 	if err != nil {
 		return p.fail(err, "")
 	}
-	return p.ok(entries, fmt.Sprintf("sessions: %d", len(entries)), "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "sessions: %d", len(entries))
+	for _, e := range entries {
+		fmt.Fprintf(&b, "\n  %s role=%s family=%s active_pid=%d child_pid=%d provider_id=%s",
+			e.LogicalName, e.Role, e.Family, e.ActivePID, e.ChildPID, e.ProviderSessionID)
+	}
+	return p.ok(entries, b.String(), "")
 }
 
 func sessionClear(opts globalOpts, p printer, reg *session.Registry, args []string) int {
 	var name string
-	var force bool
 	if !parseSubFlags(opts, "session clear", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&name, "name", "", "logical session name")
-		fs.BoolVar(&force, "force", false, "clear even if recorded PID appears alive")
+		fs.StringVar(&name, "name", "", "logical session name or exact session key")
 	}) {
 		return bus.ExitUsage
 	}
 	if name == "" {
 		return p.usageErr("--name is required", "Example: kvasir session clear --name <logical-name>")
 	}
-	if err := reg.Clear(name, force); err != nil {
-		return p.fail(err, "Confirm the worker exited before clearing, or pass --force.")
+	if err := reg.Clear(name); err != nil {
+		return failSessionErr(p, err, "Stop the running active_pid/child_pid shown in `kvasir session list` before clearing.")
 	}
 	return p.ok(map[string]any{"cleared": name}, "cleared session "+name, "")
 }
@@ -67,20 +72,20 @@ func sessionClear(opts globalOpts, p printer, reg *session.Registry, args []stri
 func sessionResetID(opts globalOpts, p printer, reg *session.Registry, args []string) int {
 	var name string
 	if !parseSubFlags(opts, "session reset-id", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&name, "name", "", "logical session name")
+		fs.StringVar(&name, "name", "", "logical session name or exact session key")
 	}) {
 		return bus.ExitUsage
 	}
 	if name == "" {
 		return p.usageErr("--name is required", "")
 	}
-	if err := reg.ResetProviderID(name); err != nil {
-		return p.fail(err, "")
+	if err := reg.ResetProviderID(name, ""); err != nil {
+		return failSessionErr(p, err, "Stop any active invocation before resetting provider ID.")
 	}
 	return p.ok(map[string]any{"reset": name}, "reset provider ID for session "+name, "")
 }
 
-func cmdContext(_ context.Context, opts globalOpts, args []string) int {
+func cmdContext(ctx context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
 	if len(args) == 0 {
 		return p.usageErr("context subcommand required (publish-source | publish-brief | publish-report | decision | check | match-report)", "")
@@ -102,7 +107,7 @@ func cmdContext(_ context.Context, opts globalOpts, args []string) int {
 	case "check":
 		return ctxCheck(opts, p, cs, args[1:])
 	case "match-report":
-		return ctxMatchReport(opts, p, cs, args[1:])
+		return ctxMatchReport(ctx, opts, p, cs, args[1:])
 	default:
 		return p.usageErr(fmt.Sprintf("unknown context subcommand %q", args[0]), "")
 	}
@@ -157,6 +162,10 @@ func ctxPublishReport(opts globalOpts, p printer, cs *brief.Store, args []string
 	}
 	out, err := cs.PublishReport(r)
 	if err != nil {
+		if errors.Is(err, brief.ErrReportConflict) {
+			return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "REPORT_CONFLICT", Msg: err.Error()},
+				"Do not overwrite an existing delivery report with different content.")
+		}
 		return p.fail(err, "")
 	}
 	return p.ok(out, fmt.Sprintf("published report %s r%d e%d %s", out.HandoffID, out.Round, out.Epoch, out.Commit), "")
@@ -180,34 +189,58 @@ func ctxDecision(opts globalOpts, p printer, cs *brief.Store, args []string) int
 }
 
 func ctxCheck(opts globalOpts, p printer, cs *brief.Store, args []string) int {
-	var stm, hid string
+	var stm, hid, kind string
 	var round int
 	if !parseSubFlags(opts, "context check", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&stm, "stm", "", "stimulus ID")
 		fs.StringVar(&hid, "id", "", "handoff ID")
 		fs.IntVar(&round, "round", 1, "round")
+		fs.StringVar(&kind, "kind", "", "optional expected handoff kind (implement|verify|tiebreak)")
 	}) {
 		return bus.ExitUsage
 	}
-	src, br, err := cs.CheckBriefForWork(model.StimulusID(stm), model.HandoffID(hid), round)
+	var src brief.SourceSnapshot
+	var br brief.Brief
+	var err error
+	if kind != "" {
+		src, br, err = cs.CheckBriefForAssignment(model.StimulusID(stm), model.HandoffID(hid), round, model.HandoffKind(kind))
+	} else {
+		src, br, err = cs.CheckBriefForWork(model.StimulusID(stm), model.HandoffID(hid), round)
+	}
 	if err != nil {
 		return p.fail(err, "Publish matching source.json and brief before starting work.")
 	}
 	return p.ok(map[string]any{"source": src, "brief": br}, fmt.Sprintf("context OK (%s %s r%d obj=%d)", stm, hid, round, br.ObjectiveRevision), "")
 }
 
-func ctxMatchReport(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+// ctxMatchReport verifies the tuple against the live bus delivery before returning the report (GR-48).
+func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.Store, args []string) int {
 	var stm, hid, commit string
 	var round int
 	var epoch uint64
+	var allowPriorRejection bool
 	if !parseSubFlags(opts, "context match-report", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&stm, "stm", "", "stimulus ID")
 		fs.StringVar(&hid, "id", "", "handoff ID")
 		fs.IntVar(&round, "round", 1, "round")
 		fs.Uint64Var(&epoch, "epoch", 1, "claim epoch")
 		fs.StringVar(&commit, "commit", "", "delivered commit hash")
+		fs.BoolVar(&allowPriorRejection, "allow-prior-rejection", false, "allow settled rejecting review report for rework")
 	}) {
 		return bus.ExitUsage
+	}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "Run from primary repo or set KVASIR_REPO.")
+	}
+	defer func() { _ = b.Close() }()
+	snap, err := b.Status(ctx)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	if err := brief.VerifyReportAgainstBus(snap, model.StimulusID(stm), model.HandoffID(hid), round, model.ClaimEpoch(epoch), model.CommitHash(commit), allowPriorRejection); err != nil {
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "REPORT_UNACCEPTED", Msg: err.Error()},
+			"Only reports matching accepted bus deliveries may be consumed.")
 	}
 	r, err := cs.MatchAcceptedReport(model.StimulusID(stm), model.HandoffID(hid), round, model.ClaimEpoch(epoch), model.CommitHash(commit))
 	if err != nil {
@@ -253,9 +286,26 @@ func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	defer func() { _ = cs.Close() }()
 	adapter := session.NewWorkerAdapter(opts.repo, b, reg, cs, prov, session.OSRunner{})
 	if err := adapter.HandleWake(ctx, ev); err != nil {
-		return p.fail(err, "")
+		return failSessionErr(p, err, "")
 	}
 	return p.ok(map[string]any{"handled": ev.Type, "family": ev.Family}, fmt.Sprintf("handled wake %s for %s", ev.Type, ev.Family), "")
+}
+
+func failSessionErr(p printer, err error, fix string) int {
+	switch {
+	case errors.Is(err, session.ErrSessionBusy):
+		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "SESSION_BUSY", Msg: err.Error()}, fix)
+	case errors.Is(err, session.ErrCapacityFull):
+		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "CAPACITY_FULL", Msg: err.Error()}, "Wait for an active worker slot to free.")
+	case errors.Is(err, session.ErrMissingCLI):
+		return p.fail(&bus.Error{Kind: bus.KindConfig, Rule: "MISSING_CLI", Msg: err.Error()}, "Install provider CLI or pass --bin <path>.")
+	case errors.Is(err, session.ErrContextMissing):
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "CONTEXT_MISSING", Msg: err.Error()}, "Publish matching source.json and brief before delegating.")
+	case errors.Is(err, session.ErrAuthFailure):
+		return p.fail(&bus.Error{Kind: bus.KindForbidden, Rule: "AUTH_FAILURE", Msg: err.Error()}, "Re-authenticate the provider CLI.")
+	default:
+		return p.fail(err, fix)
+	}
 }
 
 func wakeEventFromEnv() watch.WakeEvent {
