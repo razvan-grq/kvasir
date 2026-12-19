@@ -1,0 +1,212 @@
+package worktree_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/worktree"
+)
+
+func initTestRepo(t *testing.T) (string, *worktree.GitAdapter, model.CommitHash) {
+	t.Helper()
+	dir := t.TempDir()
+	runGitCmd(t, dir, "init", "-b", "main")
+	runGitCmd(t, dir, "config", "user.email", "test@kvasir.local")
+	runGitCmd(t, dir, "config", "user.name", "Kvasir Test")
+
+	writeFile(t, filepath.Join(dir, "kvasir.toml"), worktree.DefaultStarterConfigTOML("main"))
+	writeFile(t, filepath.Join(dir, "a.txt"), "hello\n")
+	runGitCmd(t, dir, "add", ".")
+	runGitCmd(t, dir, "commit", "-m", "initial")
+
+	ga := worktree.NewGitAdapter(dir, "main")
+	head, err := ga.Head(t.Context(), "refs/heads/main")
+	if err != nil {
+		t.Fatalf("Head: %v", err)
+	}
+	return dir, ga, head
+}
+
+func runGitCmd(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	full := append([]string{"-C", dir}, args...)
+	cmd := exec.CommandContext(t.Context(), "git", full...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func TestInitRepoIdempotent(t *testing.T) {
+	dir, _, _ := initTestRepo(t)
+	res1, err := worktree.InitRepo(dir, "main", true)
+	if err != nil {
+		t.Fatalf("InitRepo 1: %v", err)
+	}
+	if !res1.ExcludeUpdated || res1.ConfigCreated {
+		t.Fatalf("unexpected res1: %+v", res1)
+	}
+	res2, err := worktree.InitRepo(dir, "main", true)
+	if err != nil {
+		t.Fatalf("InitRepo 2: %v", err)
+	}
+	if res2.ExcludeUpdated || res2.ConfigCreated {
+		t.Fatalf("second InitRepo must be idempotent, got %+v", res2)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude"))
+	if err != nil {
+		t.Fatalf("read exclude: %v", err)
+	}
+	if strings.Count(string(raw), ".kvasir/") != 1 {
+		t.Fatalf("expected exactly one .kvasir/ entry, got:\n%s", raw)
+	}
+}
+
+func TestDecodeConfigGuards(t *testing.T) {
+	base := worktree.DefaultStarterConfigTOML("main")
+	cfg, err := worktree.DecodeConfig(base, "main")
+	if err != nil {
+		t.Fatalf("valid starter config rejected: %v", err)
+	}
+	if cfg.TargetBranch != "main" {
+		t.Fatalf("target_branch = %q, want main", cfg.TargetBranch)
+	}
+
+	// CS-08 unknown-key tolerance.
+	if _, err := worktree.DecodeConfig("future_flag = true\n"+base, "main"); err != nil {
+		t.Fatalf("unknown key should be tolerated: %v", err)
+	}
+
+	// GR-06: holdout_cmd MUST NOT appear at top level of kvasir.toml.
+	if _, err := worktree.DecodeConfig("holdout_cmd = [\"true\"]\n"+base, "main"); err == nil {
+		t.Fatal("expected holdout_cmd in kvasir.toml to be rejected")
+	}
+
+	// GR-13: explicitly empty capability role override MUST be rejected.
+	emptyOv := base + "\n[capabilities.core]\nverify = []\n"
+	if _, err := worktree.DecodeConfig(emptyOv, "main"); err == nil {
+		t.Fatal("expected explicitly empty capabilities.core.verify to be rejected")
+	}
+}
+
+func TestTOMLConfigLoaderReadsTargetHeadNotWorkingTree(t *testing.T) {
+	dir, ga, _ := initTestRepo(t)
+	// Corrupt working-tree kvasir.toml without committing it.
+	writeFile(t, filepath.Join(dir, "kvasir.toml"), "invalid = [[\n")
+	loader := worktree.NewTOMLConfigLoader(ga)
+	cfg, err := loader.Load(t.Context(), "main")
+	if err != nil {
+		t.Fatalf("Loader should read committed refs/heads/main, not dirty worktree: %v", err)
+	}
+	if cfg.TargetBranch != "main" {
+		t.Fatalf("target_branch = %q", cfg.TargetBranch)
+	}
+}
+
+func TestHoldoutFileProvider(t *testing.T) {
+	dir, _, _ := initTestRepo(t)
+	canon, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	hPath := filepath.Join(t.TempDir(), "holdouts.toml")
+	content := "[repos." + `"` + canon + `"` + "]\nholdout_cmd = [\"go\", \"test\", \"-tags=holdout\"]\n"
+	writeFile(t, hPath, content)
+
+	prov, err := worktree.LoadHoldoutProviderFromFile(hPath, dir)
+	if err != nil {
+		t.Fatalf("LoadHoldoutProviderFromFile: %v", err)
+	}
+	cmd, ok := prov.HoldoutCmd()
+	if !ok || !slices.Equal(cmd, []string{"go", "test", "-tags=holdout"}) {
+		t.Fatalf("unexpected holdout cmd: %v, ok=%v", cmd, ok)
+	}
+
+	missing, err := worktree.LoadHoldoutProviderFromFile(filepath.Join(t.TempDir(), "missing.toml"), dir)
+	if err != nil {
+		t.Fatalf("missing file should not error: %v", err)
+	}
+	if _, ok := missing.HoldoutCmd(); ok {
+		t.Fatal("missing holdout file should report ok=false")
+	}
+}
+
+func TestGitAdapterDiffRenameAndMerge(t *testing.T) {
+	dir, ga, base := initTestRepo(t)
+	tip1 := commitRenameAndAdd(t, dir, ga)
+	assertRenameDiff(t, ga, base, tip1)
+	assertMergeCASAndRunner(t, dir, ga, base, tip1)
+}
+
+func commitRenameAndAdd(t *testing.T, dir string, ga *worktree.GitAdapter) model.CommitHash {
+	t.Helper()
+	runGitCmd(t, dir, "checkout", "-b", "kvasir/STM-1/H-1/e1")
+	runGitCmd(t, dir, "mv", "a.txt", "b.txt")
+	writeFile(t, filepath.Join(dir, "new file.txt"), "line1\nline2\n")
+	runGitCmd(t, dir, "add", ".")
+	runGitCmd(t, dir, "commit", "-m", "rename and add")
+	tip1, err := ga.Head(t.Context(), "HEAD")
+	if err != nil {
+		t.Fatalf("Head tip1: %v", err)
+	}
+	return tip1
+}
+
+func assertRenameDiff(t *testing.T, ga *worktree.GitAdapter, base, tip1 model.CommitHash) {
+	t.Helper()
+	diff, err := ga.Diff(t.Context(), base, tip1)
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	if diff.AddedOnly {
+		t.Fatal("rename must make AddedOnly=false")
+	}
+	if !slices.Contains(diff.TouchedWrite, "a.txt") || !slices.Contains(diff.TouchedWrite, "b.txt") {
+		t.Fatalf("rename must report both old and new paths, got %v", diff.TouchedWrite)
+	}
+	if !slices.Contains(diff.TouchedWrite, "new file.txt") || diff.SliceLOC < 2 {
+		t.Fatalf("unexpected diff summary: %+v", diff)
+	}
+}
+
+func assertMergeCASAndRunner(t *testing.T, dir string, ga *worktree.GitAdapter, base, tip1 model.CommitHash) {
+	t.Helper()
+	runGitCmd(t, dir, "checkout", "main")
+	anc, err := ga.IsAncestor(t.Context(), base, tip1)
+	if err != nil || !anc {
+		t.Fatalf("IsAncestor = %v, %v; want true", anc, err)
+	}
+	res, err := ga.MergeInWorktree(t.Context(), base, []model.CommitHash{tip1})
+	if err != nil || res.Conflict || res.Commit == "" {
+		t.Fatalf("MergeInWorktree = %+v, %v", res, err)
+	}
+	if err := ga.UpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base); err != nil {
+		t.Fatalf("UpdateRef: %v", err)
+	}
+	if err := ga.CASUpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base, res.Commit); err != nil {
+		t.Fatalf("CASUpdateRef: %v", err)
+	}
+	if err := ga.CASUpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base, res.Commit); err == nil {
+		t.Fatal("expected stale CASUpdateRef to fail")
+	}
+	runner := worktree.NewExecRunner(ga.IntegrationWorktreeDir)
+	if err := runner.Run(t.Context(), []string{"test", "-f", "b.txt"}, 5*time.Second, true); err != nil {
+		t.Fatalf("ExecRunner failed inside integration worktree: %v", err)
+	}
+}
