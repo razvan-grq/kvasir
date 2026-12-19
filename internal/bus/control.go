@@ -9,17 +9,17 @@ import (
 
 // Release returns a claimed handoff to ready (with backoff) or moves it to dlq (KV-13, KV-15).
 func (b *Bus) Release(ctx context.Context, id model.HandoffID, actor model.FamilyID, epoch model.ClaimEpoch, retryAfterS int64) (model.Handoff, error) {
-	return b.releaseOrFail(ctx, "release", id, actor, epoch, retryAfterS)
+	return b.releaseOrFail(ctx, model.VerbRelease, id, actor, epoch, retryAfterS)
 }
 
 // Fail reports execution failure on a claimed handoff, rotating or quarantining to dlq (KV-13, KV-15).
 func (b *Bus) Fail(ctx context.Context, id model.HandoffID, actor model.FamilyID, epoch model.ClaimEpoch) (model.Handoff, error) {
-	return b.releaseOrFail(ctx, "fail", id, actor, epoch, 0)
+	return b.releaseOrFail(ctx, model.VerbFail, id, actor, epoch, 0)
 }
 
 func (b *Bus) releaseOrFail(
 	ctx context.Context,
-	verb string,
+	verb model.Verb,
 	id model.HandoffID,
 	actor model.FamilyID,
 	epoch model.ClaimEpoch,
@@ -45,7 +45,7 @@ func (b *Bus) releaseOrFail(
 		if err := b.reofferOrDLQ(&state, cfg, &h, verb, model.FamilyActor(actor), retryAfterS); err != nil {
 			return err
 		}
-		if verb == "fail" {
+		if verb == model.VerbFail {
 			if err := b.maybeAutoDrain(&state, cfg); err != nil {
 				return err
 			}
@@ -70,7 +70,7 @@ func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model
 		if state.LastNowNs < *h.LeaseExpiresAtNs {
 			continue
 		}
-		if err := b.reofferOrDLQ(state, cfg, h, "expire", model.ActorBus, 0); err != nil {
+		if err := b.reofferOrDLQ(state, cfg, h, model.VerbExpire, model.ActorBus, 0); err != nil {
 			return err
 		}
 		swept = true
@@ -88,7 +88,7 @@ func (b *Bus) reofferOrDLQ(
 	state *model.Bus,
 	cfg model.Config,
 	h *model.Handoff,
-	verb string,
+	verb model.Verb,
 	actor model.Actor,
 	retryAfterS int64,
 ) error {
@@ -110,7 +110,7 @@ func (b *Bus) reofferOrDLQ(
 	}
 	replaceInSlice(all, *h)
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, verb, actor, &h.Stm, h, strPtr(string(model.HandoffClaimed)), strPtr(string(toStatus)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, verb, actor, &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
 	if toStatus == model.HandoffDLQ {
 		ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
 		ev.BranchAgeS = int64Ptr(max(ageS, 0))
@@ -216,7 +216,7 @@ func (b *Bus) commitRework(state *model.Bus, h *model.Handoff, actor model.Famil
 	h.TriedFamilies = nil
 
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, "rework", model.FamilyActor(actor), &h.Stm, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffReady)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbRework, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
 	if err := b.store.saveHandoff(*h); err != nil {
@@ -327,7 +327,7 @@ func (b *Bus) cascadeEscalate(
 		return err
 	}
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, "escalate", actor, &stm.ID, targetH, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusEscalated)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbEscalate, actor, &stm.ID, targetH, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusEscalated)), intPtr(wip), famWIP)
 	ev.BranchAgeS = int64Ptr(0)
 	if err := b.store.saveBus(*state); err != nil {
 		return err
@@ -360,8 +360,8 @@ func (b *Bus) Halt(ctx context.Context, actor model.FamilyID, stmID *model.Stimu
 			return err
 		}
 		_, famWIP := computeWIP("", all)
-		ev := b.baseEvent(&state, "halt", model.FamilyActor(actor), stmID, nil, strPtr(from), strPtr(string(model.ModeIncident)), nil, famWIP)
-		ev.Reason = strPtr(reason)
+		ev := b.baseEvent(&state, model.VerbHalt, model.FamilyActor(actor), stmID, nil, evStatus(from), evStatus(string(model.ModeIncident)), nil, famWIP)
+		ev.Reason = &reason
 		// L9: second halt during incident overwrites bus.halt while events.jsonl keeps both.
 		state.Halt = &model.HaltRecord{Caller: actor, Stm: stmID, Reason: reason, Seq: ev.Seq}
 		if err := b.store.saveBus(state); err != nil {
@@ -400,10 +400,10 @@ func (b *Bus) Resume(ctx context.Context, actor model.Actor, mode model.Mode, ha
 			return err
 		}
 		_, famWIP := computeWIP("", all)
-		ev := b.baseEvent(&state, "resume", actor, nil, nil, strPtr(string(model.ModeIncident)), strPtr(string(mode)), nil, famWIP)
+		ev := b.baseEvent(&state, model.VerbResume, actor, nil, nil, evStatus(string(model.ModeIncident)), evStatus(string(mode)), nil, famWIP)
 		state.ResumedAtNs = ev.TsNs
 		ev.HaltConfirmed = boolPtr(haltConfirmed)
-		ev.Reason = strPtr(reason)
+		ev.Reason = &reason
 		if err := b.store.saveBus(state); err != nil {
 			return err
 		}
@@ -447,7 +447,7 @@ func (b *Bus) Reset(ctx context.Context, actor model.Actor) (model.Bus, error) {
 		ev := model.Event{
 			Seq:       state.Seq,
 			TsNs:      clampedTs,
-			Verb:      "reset",
+			Verb:      model.VerbReset,
 			Actor:     actor,
 			Mode:      state.Mode,
 			FamilyWIP: famWIP,
@@ -487,7 +487,7 @@ func (b *Bus) maybeAutoDrain(state *model.Bus, cfg model.Config) error {
 	cutoff := state.LastNowNs - cfg.Limits.DefaultClaimTTLS*1e9
 	count := 0
 	for i := range events {
-		if events[i].TsNs >= cutoff && (events[i].Verb == "expire" || events[i].Verb == "fail") {
+		if events[i].TsNs >= cutoff && (events[i].Verb == model.VerbExpire || events[i].Verb == model.VerbFail) {
 			count++
 		}
 	}
@@ -495,7 +495,7 @@ func (b *Bus) maybeAutoDrain(state *model.Bus, cfg model.Config) error {
 		return nil
 	}
 	state.DrainUntilNs = state.LastNowNs + cfg.Limits.DefaultClaimTTLS*1e9
-	ev := b.baseEvent(state, "reset", model.ActorBus, nil, nil, nil, nil, nil, map[model.FamilyID]int{})
+	ev := b.baseEvent(state, model.VerbReset, model.ActorBus, nil, nil, nil, nil, nil, map[model.FamilyID]int{})
 	return b.store.appendEvent(ev)
 }
 

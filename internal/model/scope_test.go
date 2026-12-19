@@ -17,6 +17,10 @@ func TestParseScopeEntryValidation(t *testing.T) {
 		{"kvasir.toml", false},
 		{"internal/bus/**", true},
 		{"tests/**", true},
+		{"internal/aux.go", false},
+		{"pkg/con.go", false},
+		{"docs/a:b.md", false},
+		{"x/nul", false},
 		{"COM10/ok.go", false},
 	}
 	for _, tc := range valid {
@@ -38,14 +42,9 @@ func TestParseScopeEntryValidation(t *testing.T) {
 		"a/../b.go",
 		"..",
 		"a/*.go",
+		"a/?.go",
+		"a/[x].go",
 		"**/*_test.go",
-		`a\b.go`,
-		"a:b.go",
-		"CON",
-		"con.txt",
-		"dir/LPT1.log",
-		"dir/com9",
-		"a/\x00b",
 	}
 	for _, bad := range invalid {
 		if _, err := model.ParseScopeEntry(bad); err == nil {
@@ -75,6 +74,17 @@ func TestScopeOverlapContainmentAndTestPaths(t *testing.T) {
 	}
 	if busDir.Overlaps(sibling) {
 		t.Fatal("internal/bus/** must not overlap internal/busy/x.go")
+	}
+	// GR-04: fail closed on unparseable paths in OverlapsPath.
+	if !busDir.OverlapsPath("../escape.go") {
+		t.Fatal("GR-04: OverlapsPath must fail closed (true) on invalid path")
+	}
+	// GR-05: ASCII-only folding keeps file-vs-file and dir-prefix consistent on Unicode long s.
+	longS := model.MustParseScopeEntry("ſrc")
+	srcFile := model.MustParseScopeEntry("src")
+	srcDir := model.MustParseScopeEntry("src/**")
+	if srcFile.Overlaps(longS) != srcDir.Overlaps(longS) {
+		t.Fatal("GR-05: file and dir/** must agree on non-ASCII case folding")
 	}
 
 	verifyTestPathRules(t)
@@ -175,15 +185,66 @@ func FuzzScopeOverlapAndContainment(f *testing.F) {
 		if ea.Overlaps(eb) != eb.Overlaps(ea) {
 			t.Fatalf("asymmetric Overlaps(%q, %q)", rawA, rawB)
 		}
-		upperA, errUA := model.ParseScopeEntry(strings.ToUpper(rawA))
-		lowerB, errLB := model.ParseScopeEntry(strings.ToLower(rawB))
+		upperA, errUA := model.ParseScopeEntry(refASCIIUpper(rawA))
+		lowerB, errLB := model.ParseScopeEntry(refASCIIFold(rawB))
 		if errUA == nil && errLB == nil && ea.Overlaps(eb) != upperA.Overlaps(lowerB) {
 			t.Fatalf("case-folding drift on Overlaps(%q, %q)", rawA, rawB)
 		}
 		if ea.ContainsFile(filePath) && !ea.OverlapsPath(filePath) {
 			t.Fatalf("ContainsFile(%q) true but OverlapsPath false on %q", filePath, rawA)
 		}
+		// GR-07: literal KV-10 reference oracle (ASCII-folded).
+		want := refKV10Overlap(rawA, rawB)
+		if ea.Overlaps(eb) != want {
+			t.Fatalf("Overlaps(%q, %q) = %v, reference oracle = %v", rawA, rawB, ea.Overlaps(eb), want)
+		}
 	})
+}
+
+func refKV10Overlap(a, b string) bool {
+	fa, fb := refASCIIFold(a), refASCIIFold(b)
+	if fa == fb {
+		return true
+	}
+	da, isDirA := strings.CutSuffix(fa, "/**")
+	db, isDirB := strings.CutSuffix(fb, "/**")
+	if isDirA && refDirCovers(da, fb) {
+		return true
+	}
+	if isDirB && refDirCovers(db, fa) {
+		return true
+	}
+	return isDirA && isDirB && (refDirCovers(da, db) || refDirCovers(db, da))
+}
+
+func refDirCovers(dir, other string) bool {
+	return other == dir || strings.HasPrefix(other, dir+"/")
+}
+
+func refASCIIFold(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func refASCIIUpper(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 func BenchmarkParseScopeEntry(b *testing.B) {

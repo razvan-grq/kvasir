@@ -260,11 +260,11 @@ func (b *Bus) nextClock(state *model.Bus) (model.Seq, int64) {
 
 func (b *Bus) baseEvent(
 	state *model.Bus,
-	verb string,
+	verb model.Verb,
 	actor model.Actor,
 	stmID *model.StimulusID,
 	h *model.Handoff,
-	fromStatus, toStatus *string,
+	fromStatus, toStatus *model.EventStatus,
 	stmWIP *int,
 	familyWIP map[model.FamilyID]int,
 ) model.Event {
@@ -313,7 +313,10 @@ func computeWIP(stmID model.StimulusID, all []model.Handoff) (int, map[model.Fam
 	return stmWIP, famWIP
 }
 
-func strPtr(s string) *string { return &s }
+func evStatus(s string) *model.EventStatus {
+	v := model.EventStatus(s)
+	return &v
+}
 
 func intPtr(i int) *int { return &i }
 

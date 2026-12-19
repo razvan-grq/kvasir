@@ -50,7 +50,7 @@ func (ts *traceState) checkEvent(ev model.Event) error {
 	if ev.Seq != ts.nextSeq {
 		return fmt.Errorf("KV-25: non-contiguous seq: got %d, want %d", ev.Seq, ts.nextSeq)
 	}
-	if !isKnownVerb(ev.Verb) {
+	if !ev.Verb.Valid() {
 		return fmt.Errorf("KV-25: seq %d unknown verb %q", ev.Seq, ev.Verb)
 	}
 	if !ev.Mode.Valid() {
@@ -64,7 +64,7 @@ func (ts *traceState) checkEvent(ev model.Event) error {
 	}
 	ts.nextSeq++
 	ts.lastTsNs = ev.TsNs
-	ts.prevHumanRs = ev.Verb == "reset" && ev.Actor == model.ActorHuman
+	ts.prevHumanRs = ev.Verb == model.VerbReset && ev.Actor == model.ActorHuman
 	return nil
 }
 
@@ -76,19 +76,9 @@ func (ts *traceState) checkEpoch(ev model.Event) error {
 	if ok && *ev.ClaimEpoch < prev {
 		return fmt.Errorf("KV-25: seq %d handoff %s claim_epoch regressed (%d < %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
 	}
-	if ev.Verb == "claim" && ok && *ev.ClaimEpoch <= prev {
+	if ev.Verb == model.VerbClaim && ok && *ev.ClaimEpoch <= prev {
 		return fmt.Errorf("KV-25: seq %d handoff %s claim did not increment claim_epoch (%d <= %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
 	}
 	ts.epochs[*ev.HandoffID] = *ev.ClaimEpoch
 	return nil
-}
-
-func isKnownVerb(v string) bool {
-	switch v {
-	case "open", "delegate", "claim", "renew", "deliver", "release", "fail",
-		"expire", "rework", "settle", "land", "escalate", "halt", "resume", "reset":
-		return true
-	default:
-		return false
-	}
 }

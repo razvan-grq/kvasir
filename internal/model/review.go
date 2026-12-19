@@ -26,14 +26,7 @@ func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 		return false
 	}
 	verify, tiebreak := findSettledReviews(impl, candidates)
-	governing := verify
-	if tiebreak != nil {
-		governing = tiebreak
-	}
-	if governing == nil || governing.Verdict == nil || *governing.Verdict != VerdictApprove {
-		return false
-	}
-	return !isReadTiebreakOverridden(verify, tiebreak)
+	return isReviewApproved(verify, tiebreak)
 }
 
 // ApprovingReviewCommits returns the non-null delivered_commit hashes of all settled approving
@@ -57,6 +50,7 @@ func ApprovingReviewCommits(impl Handoff, candidates []Handoff) []CommitHash {
 // RejectingReproducerCommit computes h.reproducer_commit on rework(impl) under KV-18:
 // when the review gate is unsatisfied after a settled review for (impl.ID, impl.Round, impl.DeliveredCommit),
 // returns the governing rejecting review's delivered_commit when its touched_write is non-empty (else nil).
+// When both verify and tiebreak reject, tiebreak takes precedence (GR-15).
 func RejectingReproducerCommit(impl Handoff, candidates []Handoff) *CommitHash {
 	if impl.DeliveredCommit == nil {
 		return nil
@@ -89,10 +83,12 @@ func findSettledReviews(impl Handoff, candidates []Handoff) (verify, tiebreak *H
 		if !isSettledCommitReview(impl, r) {
 			continue
 		}
-		if r.Kind == KindVerify {
+		switch r.Kind {
+		case KindVerify:
 			verify = r
-		} else if r.Kind == KindTiebreak {
+		case KindTiebreak:
 			tiebreak = r
+		case KindImplement:
 		}
 	}
 	return verify, tiebreak

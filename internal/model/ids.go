@@ -6,7 +6,8 @@ package model
 import "fmt"
 
 // Distinct defined identifier types (Poka-Yoke Rung 1 Contact control:
-// transposing a StimulusID, HandoffID, FamilyID, or Capability fails to compile).
+// transposing typed StimulusID, HandoffID, FamilyID, or Capability values fails to compile;
+// untyped string literals remain assignable in Go).
 type (
 	// StimulusID identifies a stimulus thread (e.g. "STM-0001").
 	StimulusID string
@@ -44,6 +45,7 @@ func FamilyActor(f FamilyID) Actor {
 // Mode represents the bus-wide operating mode (KV-07).
 type Mode string
 
+// Valid bus operating modes (KV-07).
 const (
 	ModeCruise   Mode = "cruise"
 	ModeStrict   Mode = "strict"
@@ -60,6 +62,14 @@ func (m Mode) Valid() bool {
 	}
 }
 
+// MarshalText rejects invalid Mode values before JSON/TOML encoding (GR-03).
+func (m Mode) MarshalText() ([]byte, error) {
+	if !m.Valid() {
+		return nil, fmt.Errorf("invalid mode %q", m)
+	}
+	return []byte(m), nil
+}
+
 // UnmarshalText validates Mode at JSON/TOML decode boundaries.
 func (m *Mode) UnmarshalText(text []byte) error {
 	v := Mode(text)
@@ -73,6 +83,7 @@ func (m *Mode) UnmarshalText(text []byte) error {
 // StimulusStatus represents the lifecycle state of a Stimulus (PROTOCOL-V2.md §3, §4.2).
 type StimulusStatus string
 
+// Valid stimulus lifecycle statuses (PROTOCOL-V2.md §3, §4.2).
 const (
 	StimulusActive    StimulusStatus = "active"
 	StimulusSettled   StimulusStatus = "settled"
@@ -94,6 +105,14 @@ func (s StimulusStatus) IsTerminal() bool {
 	return s == StimulusSettled || s == StimulusEscalated
 }
 
+// MarshalText rejects invalid StimulusStatus values before encoding (GR-03).
+func (s StimulusStatus) MarshalText() ([]byte, error) {
+	if !s.Valid() {
+		return nil, fmt.Errorf("invalid stimulus status %q", s)
+	}
+	return []byte(s), nil
+}
+
 // UnmarshalText validates StimulusStatus at decode boundaries.
 func (s *StimulusStatus) UnmarshalText(text []byte) error {
 	v := StimulusStatus(text)
@@ -107,6 +126,7 @@ func (s *StimulusStatus) UnmarshalText(text []byte) error {
 // HandoffStatus represents the lifecycle state of a Handoff (PROTOCOL-V2.md §3, §4.1).
 type HandoffStatus string
 
+// Valid handoff lifecycle statuses (PROTOCOL-V2.md §3, §4.1).
 const (
 	HandoffReady     HandoffStatus = "ready"
 	HandoffClaimed   HandoffStatus = "claimed"
@@ -150,6 +170,14 @@ func (s HandoffStatus) PhaseRank() int {
 	}
 }
 
+// MarshalText rejects invalid HandoffStatus values before encoding (GR-03).
+func (s HandoffStatus) MarshalText() ([]byte, error) {
+	if !s.Valid() {
+		return nil, fmt.Errorf("invalid handoff status %q", s)
+	}
+	return []byte(s), nil
+}
+
 // UnmarshalText validates HandoffStatus at decode boundaries.
 func (s *HandoffStatus) UnmarshalText(text []byte) error {
 	v := HandoffStatus(text)
@@ -163,6 +191,7 @@ func (s *HandoffStatus) UnmarshalText(text []byte) error {
 // HandoffKind classifies root implementation slices vs child review handoffs (KV-11).
 type HandoffKind string
 
+// Valid handoff kinds (KV-11).
 const (
 	KindImplement HandoffKind = "implement"
 	KindVerify    HandoffKind = "verify"
@@ -198,6 +227,14 @@ func (k HandoffKind) StageRank() int {
 	}
 }
 
+// MarshalText rejects invalid HandoffKind values before encoding (GR-03).
+func (k HandoffKind) MarshalText() ([]byte, error) {
+	if !k.Valid() {
+		return nil, fmt.Errorf("invalid handoff kind %q", k)
+	}
+	return []byte(k), nil
+}
+
 // UnmarshalText validates HandoffKind at decode boundaries.
 func (k *HandoffKind) UnmarshalText(text []byte) error {
 	v := HandoffKind(text)
@@ -211,6 +248,7 @@ func (k *HandoffKind) UnmarshalText(text []byte) error {
 // Verdict represents a review handoff's decision (KV-17, KV-18).
 type Verdict string
 
+// Valid review verdicts (KV-17, KV-18).
 const (
 	VerdictApprove Verdict = "approve"
 	VerdictReject  Verdict = "reject"
@@ -219,6 +257,14 @@ const (
 // Valid reports whether v is a legal review verdict.
 func (v Verdict) Valid() bool {
 	return v == VerdictApprove || v == VerdictReject
+}
+
+// MarshalText rejects invalid Verdict values before encoding (GR-03).
+func (v Verdict) MarshalText() ([]byte, error) {
+	if !v.Valid() {
+		return nil, fmt.Errorf("invalid verdict %q", v)
+	}
+	return []byte(v), nil
 }
 
 // UnmarshalText validates Verdict at decode boundaries.
@@ -234,6 +280,7 @@ func (v *Verdict) UnmarshalText(text []byte) error {
 // Severity classifies a Finding's impact weight for the KV-07 escalation gate.
 type Severity string
 
+// Valid finding severities (KV-07).
 const (
 	SeverityLow    Severity = "low"
 	SeverityMedium Severity = "medium"
@@ -250,11 +297,97 @@ func (s Severity) Valid() bool {
 	}
 }
 
+// MarshalText rejects invalid Severity values before encoding (GR-03).
+func (s Severity) MarshalText() ([]byte, error) {
+	if !s.Valid() {
+		return nil, fmt.Errorf("invalid severity %q", s)
+	}
+	return []byte(s), nil
+}
+
 // UnmarshalText validates Severity at decode boundaries.
 func (s *Severity) UnmarshalText(text []byte) error {
 	parsed := Severity(text)
 	if !parsed.Valid() {
 		return fmt.Errorf("invalid severity %q", text)
+	}
+	*s = parsed
+	return nil
+}
+
+// Verb names one of the 15 state-mutating protocol verbs logged in events.jsonl (KV-25, GR-08).
+type Verb string
+
+// Valid KV-25 protocol verbs recorded in events.jsonl.
+const (
+	VerbOpen     Verb = "open"
+	VerbDelegate Verb = "delegate"
+	VerbClaim    Verb = "claim"
+	VerbRenew    Verb = "renew"
+	VerbDeliver  Verb = "deliver"
+	VerbRelease  Verb = "release"
+	VerbFail     Verb = "fail"
+	VerbExpire   Verb = "expire"
+	VerbRework   Verb = "rework"
+	VerbSettle   Verb = "settle"
+	VerbLand     Verb = "land"
+	VerbEscalate Verb = "escalate"
+	VerbHalt     Verb = "halt"
+	VerbResume   Verb = "resume"
+	VerbReset    Verb = "reset"
+)
+
+// Valid reports whether v is one of the 15 KV-25 verbs.
+func (v Verb) Valid() bool {
+	switch v {
+	case VerbOpen, VerbDelegate, VerbClaim, VerbRenew, VerbDeliver,
+		VerbRelease, VerbFail, VerbExpire, VerbRework, VerbSettle,
+		VerbLand, VerbEscalate, VerbHalt, VerbResume, VerbReset:
+		return true
+	default:
+		return false
+	}
+}
+
+// MarshalText rejects invalid Verb values before encoding (GR-03, GR-08).
+func (v Verb) MarshalText() ([]byte, error) {
+	if !v.Valid() {
+		return nil, fmt.Errorf("invalid verb %q", v)
+	}
+	return []byte(v), nil
+}
+
+// UnmarshalText validates Verb at decode boundaries (GR-08).
+func (v *Verb) UnmarshalText(text []byte) error {
+	parsed := Verb(text)
+	if !parsed.Valid() {
+		return fmt.Errorf("invalid verb %q", text)
+	}
+	*v = parsed
+	return nil
+}
+
+// EventStatus represents the union of valid handoff, stimulus, and mode statuses in Event (GR-08).
+type EventStatus string
+
+// Valid reports whether s is a valid status literal for Event.FromStatus/ToStatus.
+func (s EventStatus) Valid() bool {
+	return HandoffStatus(s).Valid() || StimulusStatus(s).Valid() || Mode(s).Valid()
+}
+
+// MarshalText rejects invalid EventStatus values before encoding (GR-03, GR-08).
+func (s EventStatus) MarshalText() ([]byte, error) {
+	if !s.Valid() {
+		return nil, fmt.Errorf("invalid event status %q", s)
+	}
+	return []byte(s), nil
+}
+
+// UnmarshalText validates EventStatus at decode boundaries (GR-08).
+func (s *EventStatus) UnmarshalText(text []byte) error {
+	parsed := EventStatus(text)
+	if !parsed.Valid() {
+		return fmt.Errorf("invalid event status %q", text)
 	}
 	*s = parsed
 	return nil

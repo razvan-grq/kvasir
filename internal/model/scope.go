@@ -10,7 +10,7 @@ var (
 	ErrEmptyScopePath = errors.New("scope path must not be empty")
 	// ErrAbsoluteOrTrailingSlash indicates a leading or trailing '/' in a repo-relative path.
 	ErrAbsoluteOrTrailingSlash = errors.New("scope path must not start or end with '/'")
-	// ErrInvalidScopeSegment indicates an empty '//', '.', '..', wildcard, control char, or reserved device segment.
+	// ErrInvalidScopeSegment indicates an empty '//', '.', '..', or wildcard ('*', '?', '[', ']') segment.
 	ErrInvalidScopeSegment = errors.New("scope path contains an invalid segment")
 	// ErrInvalidTestSuffix indicates an invalid **/*<suffix> pattern in verify.test_paths.
 	ErrInvalidTestSuffix = errors.New("test path suffix must be non-empty without '/' or wildcards")
@@ -89,14 +89,14 @@ func (e *ScopeEntry) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// Overlaps reports whether e and other overlap under KV-10 (case-folded, zero allocations):
+// Overlaps reports whether e and other overlap under KV-10 (ASCII case-folded, zero allocations):
 // "two entries overlap iff, after case folding, they are equal or one is d/** and the other equals d or begins with d/".
 func (e ScopeEntry) Overlaps(other ScopeEntry) bool {
 	if !e.Valid() || !other.Valid() {
 		return false
 	}
 	if !e.isDirPrefix && !other.isDirPrefix {
-		return strings.EqualFold(e.raw, other.raw)
+		return asciiEqualFold(e.raw, other.raw)
 	}
 	if e.isDirPrefix && other.isDirPrefix {
 		d1, d2 := e.dirPath(), other.dirPath()
@@ -109,18 +109,22 @@ func (e ScopeEntry) Overlaps(other ScopeEntry) bool {
 }
 
 // OverlapsPath reports whether e overlaps a normalized repo-relative file path (zero allocations).
+// Fails closed (returns true) on an unparseable repoRelPath so risk-path checks never silently miss (GR-04).
 func (e ScopeEntry) OverlapsPath(repoRelPath string) bool {
-	if !e.Valid() || ValidateRepoRelPath(repoRelPath) != nil {
+	if !e.Valid() {
 		return false
+	}
+	if ValidateRepoRelPath(repoRelPath) != nil {
+		return true
 	}
 	if e.isDirPrefix {
 		return hasDirOrEqualFold(repoRelPath, e.dirPath())
 	}
-	return strings.EqualFold(e.raw, repoRelPath)
+	return asciiEqualFold(e.raw, repoRelPath)
 }
 
 // ContainsFile reports whether a normalized repo-relative file path falls within e for KV-17 containment
-// (exact case-folded match for a file entry, or strictly inside "dir/" for a "dir/**" entry).
+// (exact ASCII case-folded match for a file entry, or strictly inside "dir/" for a "dir/**" entry).
 func (e ScopeEntry) ContainsFile(repoRelPath string) bool {
 	if !e.Valid() || ValidateRepoRelPath(repoRelPath) != nil {
 		return false
@@ -128,7 +132,7 @@ func (e ScopeEntry) ContainsFile(repoRelPath string) bool {
 	if e.isDirPrefix {
 		return hasStrictDirPrefixFold(repoRelPath, e.dirPath())
 	}
-	return strings.EqualFold(e.raw, repoRelPath)
+	return asciiEqualFold(e.raw, repoRelPath)
 }
 
 // ScopesOverlap reports whether any entry of a overlaps any entry of b (KV-10 independence negation).
@@ -185,7 +189,7 @@ func TouchesKvasirConfig(writeScope []ScopeEntry, touchedWrite []string) bool {
 		}
 	}
 	for i := range touchedWrite {
-		if strings.EqualFold(touchedWrite[i], "kvasir.toml") {
+		if asciiEqualFold(touchedWrite[i], "kvasir.toml") {
 			return true
 		}
 	}
@@ -252,7 +256,7 @@ func (p *TestPathPattern) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// MatchesFile reports whether a normalized repo-relative file path matches p case-folded (KV-10, KV-17).
+// MatchesFile reports whether a normalized repo-relative file path matches p (ASCII case-folded, KV-10, KV-17).
 func (p TestPathPattern) MatchesFile(repoRelPath string) bool {
 	if !p.Valid() || ValidateRepoRelPath(repoRelPath) != nil {
 		return false
@@ -262,7 +266,7 @@ func (p TestPathPattern) MatchesFile(repoRelPath string) bool {
 	}
 	base := lastPathSegment(repoRelPath)
 	suf := p.suffix()
-	return len(base) >= len(suf) && strings.EqualFold(base[len(base)-len(suf):], suf)
+	return len(base) >= len(suf) && asciiEqualFold(base[len(base)-len(suf):], suf)
 }
 
 // ContainsScopeEntry reports whether every possible file in e is matched by p (KV-10 review write_scope).
@@ -320,8 +324,9 @@ func testPathsMatchOneFile(testPaths []TestPathPattern, path string) bool {
 	return false
 }
 
-// ValidateRepoRelPath checks that p is a normalized repo-relative slash path without wildcards,
-// empty segments, '.' or '..', backslashes, control characters, or Windows reserved device names (0 allocs).
+// ValidateRepoRelPath checks KV-10 literally (GO-REVIEW §2, GR-04):
+// rejects empty paths, leading/trailing '/', empty '//', '.', '..', and glob wildcards
+// ('*', '?', '[', ']'). Valid OS filenames such as "aux.go", "con.go", and "a:b.md" are allowed.
 func ValidateRepoRelPath(p string) error {
 	if p == "" {
 		return ErrEmptyScopePath
@@ -341,71 +346,49 @@ func isValidSegment(seg string) bool {
 	if seg == "" || seg == "." || seg == ".." {
 		return false
 	}
-	if hasForbiddenByte(seg) {
-		return false
-	}
-	return !isWindowsReservedDevice(seg)
+	return !hasWildcardByte(seg)
 }
 
 func isValidSuffix(suf string) bool {
 	if suf == "" || strings.IndexByte(suf, '/') >= 0 {
 		return false
 	}
-	return !hasForbiddenByte(suf)
+	return !hasWildcardByte(suf)
 }
 
-func hasForbiddenByte(s string) bool {
+func hasWildcardByte(s string) bool {
 	for i := 0; i < len(s); i++ {
-		if isForbiddenPathByte(s[i]) {
+		switch s[i] {
+		case '*', '?', '[', ']':
 			return true
 		}
 	}
 	return false
 }
 
-func isForbiddenPathByte(b byte) bool {
-	if b <= 0x1f || b == 0x7f {
-		return true
+// asciiLower folds ASCII uppercase bytes only so case folding always preserves byte length (GR-05).
+func asciiLower(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
 	}
-	switch b {
-	case '\\', '*', '?', '[', ']', ':', '<', '>', '"', '|':
-		return true
-	default:
-		return false
-	}
+	return b
 }
 
-func isWindowsReservedDevice(seg string) bool {
-	stem, _, _ := strings.Cut(seg, ".")
-	switch len(stem) {
-	case 3:
-		return isReservedDevice3(stem)
-	case 4:
-		return isReservedDevice4(stem)
-	default:
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
 		return false
 	}
-}
-
-func isReservedDevice3(stem string) bool {
-	return strings.EqualFold(stem, "CON") ||
-		strings.EqualFold(stem, "PRN") ||
-		strings.EqualFold(stem, "AUX") ||
-		strings.EqualFold(stem, "NUL")
-}
-
-func isReservedDevice4(stem string) bool {
-	digit := stem[3]
-	if digit < '1' || digit > '9' {
-		return false
+	for i := 0; i < len(a); i++ {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
 	}
-	prefix := stem[:3]
-	return strings.EqualFold(prefix, "COM") || strings.EqualFold(prefix, "LPT")
+	return true
 }
 
 func hasDirOrEqualFold(path, dir string) bool {
 	if len(path) == len(dir) {
-		return strings.EqualFold(path, dir)
+		return asciiEqualFold(path, dir)
 	}
 	return hasStrictDirPrefixFold(path, dir)
 }
@@ -413,7 +396,7 @@ func hasDirOrEqualFold(path, dir string) bool {
 func hasStrictDirPrefixFold(path, dir string) bool {
 	return len(path) > len(dir) &&
 		path[len(dir)] == '/' &&
-		strings.EqualFold(path[:len(dir)], dir)
+		asciiEqualFold(path[:len(dir)], dir)
 }
 
 func lastPathSegment(path string) string {

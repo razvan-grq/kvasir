@@ -1,6 +1,9 @@
 package model
 
-import "cmp"
+import (
+	"cmp"
+	"encoding/json/v2"
+)
 
 // PendingHead records an in-flight single git-ref update under bus.lock crash recovery (KV-03, KV-19).
 type PendingHead struct {
@@ -117,19 +120,40 @@ func (t HandoffPotentialTuple) Compare(other HandoffPotentialTuple) int {
 	return 0
 }
 
-// Event models one JSON line in .kvasir/events.jsonl (PROTOCOL-V2.md §7, KV-25).
-// Verb-conditional fields use pointers or omitzero where absent on other verbs.
-type Event struct {
+// EventHeader carries the fields required on every KV-25 events.jsonl line (§7).
+type EventHeader struct {
 	Seq          Seq              `json:"seq"`
 	TsNs         int64            `json:"ts_ns"`
-	Verb         string           `json:"verb"`
+	Verb         Verb             `json:"verb"`
 	Stm          *StimulusID      `json:"stm"`
 	HandoffID    *HandoffID       `json:"handoff_id"`
 	Kind         *HandoffKind     `json:"kind"`
 	Capability   *Capability      `json:"capability"`
 	Actor        Actor            `json:"actor"`
-	FromStatus   *string          `json:"from_status"`
-	ToStatus     *string          `json:"to_status"`
+	FromStatus   *EventStatus     `json:"from_status"`
+	ToStatus     *EventStatus     `json:"to_status"`
+	Round        *int             `json:"round"`
+	ClaimEpoch   *ClaimEpoch      `json:"claim_epoch"`
+	ReofferCount *int             `json:"reoffer_count"`
+	Mode         Mode             `json:"mode"`
+	StmWIP       *int             `json:"stm_wip"`
+	FamilyWIP    map[FamilyID]int `json:"family_wip"`
+}
+
+// Event models one JSON line in .kvasir/events.jsonl (PROTOCOL-V2.md §7, KV-25).
+// Its MarshalJSON emits the exact required KV-25 field set for Verb (including explicit
+// null and [] values where required, never silently dropping them via omitzero; GR-02).
+type Event struct {
+	Seq          Seq              `json:"seq"`
+	TsNs         int64            `json:"ts_ns"`
+	Verb         Verb             `json:"verb"`
+	Stm          *StimulusID      `json:"stm"`
+	HandoffID    *HandoffID       `json:"handoff_id"`
+	Kind         *HandoffKind     `json:"kind"`
+	Capability   *Capability      `json:"capability"`
+	Actor        Actor            `json:"actor"`
+	FromStatus   *EventStatus     `json:"from_status"`
+	ToStatus     *EventStatus     `json:"to_status"`
 	Round        *int             `json:"round"`
 	ClaimEpoch   *ClaimEpoch      `json:"claim_epoch"`
 	ReofferCount *int             `json:"reoffer_count"`
@@ -140,7 +164,7 @@ type Event struct {
 	// claim-only field
 	ClaimRank *int `json:"claim_rank,omitzero"`
 
-	// resume-only fields
+	// resume (and optional halt) fields
 	HaltConfirmed *bool   `json:"halt_confirmed,omitzero"`
 	Reason        *string `json:"reason,omitzero"`
 
@@ -165,4 +189,163 @@ type Event struct {
 	IntegrationPassed  *bool        `json:"integration_passed,omitzero"`
 	Findings           []Finding    `json:"findings,omitzero"`
 	OpenHighFindings   *int         `json:"open_high_findings,omitzero"`
+}
+
+func (e Event) header() EventHeader {
+	return EventHeader{
+		Seq:          e.Seq,
+		TsNs:         e.TsNs,
+		Verb:         e.Verb,
+		Stm:          e.Stm,
+		HandoffID:    e.HandoffID,
+		Kind:         e.Kind,
+		Capability:   e.Capability,
+		Actor:        e.Actor,
+		FromStatus:   e.FromStatus,
+		ToStatus:     e.ToStatus,
+		Round:        e.Round,
+		ClaimEpoch:   e.ClaimEpoch,
+		ReofferCount: e.ReofferCount,
+		Mode:         e.Mode,
+		StmWIP:       e.StmWIP,
+		FamilyWIP:    e.FamilyWIP,
+	}
+}
+
+type claimEventWire struct {
+	EventHeader
+	ClaimRank *int `json:"claim_rank"`
+}
+
+type resumeEventWire struct {
+	EventHeader
+	HaltConfirmed *bool   `json:"halt_confirmed"`
+	Reason        *string `json:"reason"`
+}
+
+type haltEventWire struct {
+	EventHeader
+	Reason *string `json:"reason,omitzero"`
+}
+
+type branchAgeEventWire struct {
+	EventHeader
+	BranchAgeS int64 `json:"branch_age_s"`
+}
+
+type deliveryFields struct {
+	ReadScope          []ScopeEntry `json:"read_scope"`
+	WriteScope         []ScopeEntry `json:"write_scope"`
+	TouchedRead        []string     `json:"touched_read"`
+	TouchedWrite       []string     `json:"touched_write"`
+	Evidence           Evidence     `json:"evidence"`
+	Verdict            *Verdict     `json:"verdict"`
+	SetupMs            int64        `json:"setup_ms"`
+	WallMs             int64        `json:"wall_ms"`
+	TokensIn           int64        `json:"tokens_in"`
+	TokensOut          int64        `json:"tokens_out"`
+	SliceFiles         int          `json:"slice_files"`
+	SliceLOC           int          `json:"slice_loc"`
+	FirstPass          bool         `json:"first_pass"`
+	BranchAgeS         int64        `json:"branch_age_s"`
+	HoldoutPassed      *bool        `json:"holdout_passed"`
+	HoldoutFailedCount *int         `json:"holdout_failed_count"`
+	IntegrationPassed  *bool        `json:"integration_passed"`
+	Findings           []Finding    `json:"findings"`
+	OpenHighFindings   int          `json:"open_high_findings"`
+}
+
+type deliveryEventWire struct {
+	EventHeader
+	deliveryFields
+}
+
+type settleEventWire struct {
+	EventHeader
+	EvidenceStale bool `json:"evidence_stale"`
+	deliveryFields
+}
+
+func (e Event) deliveryWire() deliveryFields {
+	var ev Evidence
+	if e.Evidence != nil {
+		ev = *e.Evidence
+	} else {
+		ev = Evidence{Fidelity: FidelityNone, Permanence: PermanenceNone}
+	}
+	return deliveryFields{
+		ReadScope:          e.ReadScope,
+		WriteScope:         e.WriteScope,
+		TouchedRead:        e.TouchedRead,
+		TouchedWrite:       e.TouchedWrite,
+		Evidence:           ev,
+		Verdict:            e.Verdict,
+		SetupMs:            derefInt64(e.SetupMs),
+		WallMs:             derefInt64(e.WallMs),
+		TokensIn:           derefInt64(e.TokensIn),
+		TokensOut:          derefInt64(e.TokensOut),
+		SliceFiles:         derefInt(e.SliceFiles),
+		SliceLOC:           derefInt(e.SliceLOC),
+		FirstPass:          derefBool(e.FirstPass),
+		BranchAgeS:         derefInt64(e.BranchAgeS),
+		HoldoutPassed:      e.HoldoutPassed,
+		HoldoutFailedCount: e.HoldoutFailedCount,
+		IntegrationPassed:  e.IntegrationPassed,
+		Findings:           e.Findings,
+		OpenHighFindings:   derefInt(e.OpenHighFindings),
+	}
+}
+
+// MarshalJSON writes the exact KV-25 §7 key set for e.Verb, preserving explicit nulls and [] (GR-02).
+func (e Event) MarshalJSON() ([]byte, error) {
+	hdr := e.header()
+	switch e.Verb {
+	case VerbClaim:
+		return json.Marshal(claimEventWire{EventHeader: hdr, ClaimRank: e.ClaimRank})
+	case VerbResume:
+		return json.Marshal(resumeEventWire{EventHeader: hdr, HaltConfirmed: e.HaltConfirmed, Reason: e.Reason})
+	case VerbHalt:
+		return json.Marshal(haltEventWire{EventHeader: hdr, Reason: e.Reason})
+	case VerbSettle:
+		return json.Marshal(settleEventWire{
+			EventHeader:    hdr,
+			EvidenceStale:  derefBool(e.EvidenceStale),
+			deliveryFields: e.deliveryWire(),
+		})
+	case VerbDeliver, VerbLand:
+		return json.Marshal(deliveryEventWire{
+			EventHeader:    hdr,
+			deliveryFields: e.deliveryWire(),
+		})
+	case VerbEscalate:
+		return json.Marshal(branchAgeEventWire{EventHeader: hdr, BranchAgeS: derefInt64(e.BranchAgeS)})
+	case VerbOpen, VerbDelegate, VerbRenew, VerbRelease, VerbFail, VerbExpire, VerbRework, VerbReset:
+		if e.ToStatus != nil && *e.ToStatus == EventStatus(HandoffDLQ) {
+			return json.Marshal(branchAgeEventWire{EventHeader: hdr, BranchAgeS: derefInt64(e.BranchAgeS)})
+		}
+		return json.Marshal(hdr)
+	default:
+		return json.Marshal(hdr)
+	}
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func derefInt64(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func derefBool(p *bool) bool {
+	if p == nil {
+		return false
+	}
+	return *p
 }

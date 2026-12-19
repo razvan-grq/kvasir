@@ -189,4 +189,22 @@ func assertGateProperties(
 	if !fire && !fireHigher && nextHigher < nextV {
 		t.Fatalf("non-monotonic potential: %d -> %d vs %d -> %d", curV, nextV, curV+cfg.LeakDen, nextHigher)
 	}
+	// GR-07: literal KV-07 reference oracle.
+	checkGateOracle(t, curV, cfg, in, fire, nextV)
+}
+
+func checkGateOracle(t *testing.T, curV int, cfg model.GateConfig, in model.GateInput, fire bool, nextV int) {
+	t.Helper()
+	added, _ := model.SumFindingsWeight(in.Findings, cfg.Weights)
+	vPrime := (curV*cfg.LeakNum)/cfg.LeakDen + added
+	wantFire := in.TouchesKvasirTOML || in.OverlapsRiskPaths ||
+		in.Mode != model.ModeCruise || in.Round > 1 ||
+		in.SliceLOC > cfg.MaxUnverifiedLOC || in.SliceFiles > cfg.MaxUnverifiedFiles ||
+		vPrime >= cfg.Threshold
+	if fire != wantFire {
+		t.Fatalf("gate oracle mismatch: got fire=%v, want %v (v'=%d)", fire, wantFire, vPrime)
+	}
+	if !fire && nextV != vPrime {
+		t.Fatalf("unfired nextV=%d, want v'=%d", nextV, vPrime)
+	}
 }

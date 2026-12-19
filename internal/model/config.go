@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
+	"math/bits"
+	"slices"
 )
 
 // Priority carries WSJF dispatch parameters for a Handoff (PROTOCOL-V2.md §3, KV-12).
@@ -24,11 +27,15 @@ func (p Priority) Validate() error {
 }
 
 // CompareWSJF compares p and other by exact rational ratio cost_of_delay / duration_est
-// without floating-point rounding. Returns +1 if p > other, -1 if p < other, 0 if equal.
+// using 128-bit unsigned multiplication to prevent int64 overflow (GR-10, KV-12).
+// Returns +1 if p > other, -1 if p < other, 0 if equal.
 func (p Priority) CompareWSJF(other Priority) int {
-	lhs := int64(p.CostOfDelay) * int64(other.DurationEst)
-	rhs := int64(other.CostOfDelay) * int64(p.DurationEst)
-	return cmp.Compare(lhs, rhs)
+	lhi, llo := bits.Mul64(uint64(max(p.CostOfDelay, 0)), uint64(max(other.DurationEst, 0)))
+	rhi, rlo := bits.Mul64(uint64(max(other.CostOfDelay, 0)), uint64(max(p.DurationEst, 0)))
+	if c := cmp.Compare(lhi, rhi); c != 0 {
+		return c
+	}
+	return cmp.Compare(llo, rlo)
 }
 
 // FamilyConfig defines [families.<id>] in kvasir.toml (KV-06).
@@ -173,9 +180,9 @@ func (c Config) EffectiveVerifyMinEvidence() Evidence {
 	return DefaultVerifyEvidenceFloor
 }
 
-// Ranked resolves ranked(cap, kind) per KV-06, returning a defensive copy.
-func (c Config) Ranked(cap Capability, kind HandoffKind) []FamilyID {
-	if ov, ok := c.Capabilities[cap]; ok {
+// Ranked resolves ranked(capability, kind) per KV-06, returning a defensive copy.
+func (c Config) Ranked(capability Capability, kind HandoffKind) []FamilyID {
+	if ov, ok := c.Capabilities[capability]; ok {
 		if list := ov.ForKind(kind); len(list) > 0 {
 			out := make([]FamilyID, len(list))
 			copy(out, list)
@@ -189,9 +196,9 @@ func (c Config) Ranked(cap Capability, kind HandoffKind) []FamilyID {
 }
 
 // MinEvidenceFor computes min_evidence(h) for (kind, capability, overlapsRisk) under KV-09.
-func (c Config) MinEvidenceFor(kind HandoffKind, cap Capability, overlapsRisk bool) Evidence {
+func (c Config) MinEvidenceFor(kind HandoffKind, capability Capability, overlapsRisk bool) Evidence {
 	var capFloor *Evidence
-	if ov, ok := c.Capabilities[cap]; ok {
+	if ov, ok := c.Capabilities[capability]; ok {
 		capFloor = ov.MinEvidence
 	}
 	return MinEvidence(kind, capFloor, overlapsRisk, c.EffectiveRiskMinEvidence(), c.EffectiveVerifyMinEvidence())
@@ -254,7 +261,8 @@ func (c Config) validateFamilies() error {
 	if len(c.Families) < 2 {
 		return fmt.Errorf("kvasir.toml must define >= 2 families (got %d)", len(c.Families))
 	}
-	for id, fam := range c.Families {
+	for _, id := range slices.Sorted(maps.Keys(c.Families)) {
+		fam := c.Families[id]
 		if id == "" || Actor(id) == ActorHuman || Actor(id) == ActorBus {
 			return fmt.Errorf("invalid family id %q", id)
 		}
@@ -282,7 +290,8 @@ func (c Config) validateRolesAndCapabilities() error {
 	if err := c.validateFamilyList("roles.tiebreak", c.Roles.Tiebreak, 1); err != nil {
 		return err
 	}
-	for tag, capCfg := range c.Capabilities {
+	for _, tag := range slices.Sorted(maps.Keys(c.Capabilities)) {
+		capCfg := c.Capabilities[tag]
 		if err := c.validateCapabilityOverride(tag, capCfg, minVerifyLen); err != nil {
 			return err
 		}

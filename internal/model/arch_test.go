@@ -23,8 +23,12 @@ func TestZeroIOImportDAG(t *testing.T) {
 	}
 	allowed := []string{
 		"cmp",
+		"encoding/json/v2",
 		"errors",
 		"fmt",
+		"maps",
+		"math",
+		"math/bits",
 		"slices",
 		"strings",
 	}

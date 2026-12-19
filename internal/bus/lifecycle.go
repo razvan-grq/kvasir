@@ -53,7 +53,7 @@ func (b *Bus) commitOpenStimulus(
 		return err
 	}
 	wip, famWIP := computeWIP(stmID, all)
-	ev := b.baseEvent(state, "open", model.FamilyActor(actor), &stmID, nil, nil, strPtr(string(model.StimulusActive)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbOpen, model.FamilyActor(actor), &stmID, nil, nil, evStatus(string(model.StimulusActive)), intPtr(wip), famWIP)
 	*out = model.Stimulus{
 		ID:           stmID,
 		Owner:        actor,
@@ -192,7 +192,7 @@ func (b *Bus) executeDelegate(
 		}
 	}
 	wip, famWIP := computeWIP(stm.ID, append(all, h))
-	ev := b.baseEvent(state, "delegate", model.FamilyActor(req.Actor), &stm.ID, &h, nil, strPtr(string(model.HandoffReady)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbDelegate, model.FamilyActor(req.Actor), &stm.ID, &h, nil, evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
 	h.CreatedSeq = ev.Seq
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
@@ -445,7 +445,7 @@ func (b *Bus) claimBestReady(
 	}
 	wip, famWIP := computeWIP(h.Stm, all)
 	rank := slices.Index(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
-	ev := b.baseEvent(state, "claim", model.FamilyActor(actor), &h.Stm, h, strPtr(string(model.HandoffReady)), strPtr(string(model.HandoffClaimed)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbClaim, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffReady)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
 	ev.ClaimRank = intPtr(rank)
 	if err := b.store.saveHandoff(*h); err != nil {
 		return err
@@ -558,7 +558,7 @@ func (b *Bus) commitRenew(
 		return err
 	}
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, "renew", model.FamilyActor(actor), &h.Stm, h, strPtr(string(model.HandoffClaimed)), strPtr(string(model.HandoffClaimed)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbRenew, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
 	if err := b.store.saveHandoff(*h); err != nil {
 		return err
 	}
@@ -677,7 +677,7 @@ func (b *Bus) commitDeliver(
 		return err
 	}
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, "deliver", model.FamilyActor(req.Actor), &h.Stm, h, strPtr(string(model.HandoffClaimed)), strPtr(string(toStatus)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbDeliver, model.FamilyActor(req.Actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
 	populateDeliveryEvent(&ev, h)
 	if err := b.store.saveHandoff(*h); err != nil {
 		return err

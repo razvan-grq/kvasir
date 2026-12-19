@@ -306,3 +306,69 @@ func TestCapabilityOverridesAndDefensiveRanked(t *testing.T) {
 		t.Fatalf("MinEvidenceFor(crypto) = %+v, want %+v", got, capMin)
 	}
 }
+
+func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
+	t.Parallel()
+	// GR-03: encoding invalid zero-value structs/enums must fail before disk write.
+	badVals := []any{
+		model.Bus{},
+		model.Stimulus{},
+		model.Handoff{},
+		model.Event{},
+		model.Evidence{},
+		model.Mode(""),
+		model.Verb(""),
+		model.EventStatus(""),
+	}
+	for _, v := range badVals {
+		if _, err := json.Marshal(v); err == nil {
+			t.Errorf("GR-03: expected json.Marshal(%T{}) zero value to fail", v)
+		}
+	}
+
+	// GR-02: deliver/settle/land events must emit all required KV-25 §7 keys (null / [] when empty).
+	ev := model.Event{
+		Seq:       1,
+		TsNs:      100,
+		Verb:      model.VerbDeliver,
+		Actor:     "gemini",
+		Mode:      model.ModeCruise,
+		FamilyWIP: map[model.FamilyID]int{},
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal deliver event: %v", err)
+	}
+	wire := string(raw)
+	for _, want := range []string{
+		`"verdict":null`,
+		`"holdout_passed":null`,
+		`"holdout_failed_count":null`,
+		`"integration_passed":null`,
+		`"findings":[]`,
+		`"read_scope":[]`,
+		`"write_scope":[]`,
+		`"touched_read":[]`,
+		`"touched_write":[]`,
+		`"open_high_findings":0`,
+	} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("GR-02: deliver Event JSON missing %s in %s", want, wire)
+		}
+	}
+}
+
+func TestWSJFAndGateOverflowSafety(t *testing.T) {
+	t.Parallel()
+	// GR-10: large cost_of_delay must not wrap int64 in CompareWSJF.
+	big := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 1}
+	two := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 2}
+	if big.CompareWSJF(two) <= 0 {
+		t.Fatal("GR-10: CompareWSJF overflowed on large int64 inputs")
+	}
+	// GR-11: ApplyVerifyRejectGate saturates rather than wrapping negative.
+	got, err := model.ApplyVerifyRejectGate(1<<62, []model.Finding{{ID: "H", Severity: model.SeverityHigh}}, model.SeverityWeights{Low: 1, Medium: 1, High: 1 << 62})
+	if err != nil || got < 0 {
+		t.Fatalf("GR-11: ApplyVerifyRejectGate wrapped: got (%d, %v)", got, err)
+	}
+}

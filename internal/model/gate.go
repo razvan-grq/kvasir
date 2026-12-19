@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // Finding records a structured issue reported on deliver (PROTOCOL-V2.md §3, KV-07, KV-25).
@@ -73,12 +74,17 @@ func (w SeverityWeights) Weight(s Severity) (int, error) {
 }
 
 // SumFindingsWeight computes sum_{x in findings} w(sev(x)) without float arithmetic (KV-07).
+// Saturates at math.MaxInt rather than wrapping negative (GR-11).
 func SumFindingsWeight(findings []Finding, weights SeverityWeights) (int, error) {
 	sum := 0
 	for i := range findings {
 		w, err := weights.Weight(findings[i].Severity)
 		if err != nil {
 			return 0, err
+		}
+		if sum > math.MaxInt-w {
+			sum = math.MaxInt
+			continue
 		}
 		sum += w
 	}
@@ -172,6 +178,9 @@ func ApplyVerifyRejectGate(currentV int, findings []Finding, weights SeverityWei
 	added, err := SumFindingsWeight(findings, weights)
 	if err != nil {
 		return 0, err
+	}
+	if currentV > math.MaxInt-added {
+		return math.MaxInt, nil
 	}
 	return currentV + added, nil
 }

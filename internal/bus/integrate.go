@@ -258,7 +258,7 @@ func (b *Bus) commitRedSettle(
 	h0 := snap.h0
 	h.FailedSettleHead = &h0
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, "settle", model.FamilyActor(actor), &stm.ID, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffDelivered)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbSettle, model.FamilyActor(actor), &stm.ID, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffDelivered)), intPtr(wip), famWIP)
 	populateDeliveryEvent(&ev, h)
 	ev.EvidenceStale = boolPtr(snap.evidenceStale)
 	ev.IntegrationPassed = boolPtr(false)
@@ -300,7 +300,7 @@ func (b *Bus) commitGreenSettle(
 
 	replaceInSlice(all, *h)
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, "settle", model.FamilyActor(actor), &stm.ID, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffSettled)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbSettle, model.FamilyActor(actor), &stm.ID, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffSettled)), intPtr(wip), famWIP)
 	populateDeliveryEvent(&ev, h)
 	ev.EvidenceStale = boolPtr(snap.evidenceStale)
 	ev.IntegrationPassed = boolPtr(true)
@@ -583,7 +583,7 @@ func (b *Bus) commitGreenLand(
 	stm.PendingHead = nil
 	stm.Status = model.StimulusSettled
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, "land", model.FamilyActor(actor), &stm.ID, nil, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusSettled)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbLand, model.FamilyActor(actor), &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusSettled)), intPtr(wip), famWIP)
 	ev.IntegrationPassed = boolPtr(true)
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
 	if err := b.store.saveStimulus(*stm); err != nil {
@@ -617,7 +617,7 @@ func (b *Bus) commitRedLand(
 	c := merged
 	stm.FailedLandCommit = &c
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, "land", model.FamilyActor(actor), &stm.ID, nil, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusActive)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, model.VerbLand, model.FamilyActor(actor), &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusActive)), intPtr(wip), famWIP)
 	ev.IntegrationPassed = boolPtr(false)
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
 	if err := b.store.saveStimulus(*stm); err != nil {

@@ -5,6 +5,7 @@ import "fmt"
 // Fidelity measures how directly a slice or review verified behavior (KV-09: none < read < reproduced < live).
 type Fidelity string
 
+// Valid KV-09 fidelity levels ordered none < read < reproduced < live.
 const (
 	FidelityNone       Fidelity = "none"
 	FidelityRead       Fidelity = "read"
@@ -41,6 +42,14 @@ func (f Fidelity) Valid() bool {
 	return f.Rank() >= 0
 }
 
+// MarshalText rejects invalid Fidelity values before encoding (GR-03).
+func (f Fidelity) MarshalText() ([]byte, error) {
+	if !f.Valid() {
+		return nil, fmt.Errorf("invalid fidelity %q", f)
+	}
+	return []byte(f), nil
+}
+
 // UnmarshalText validates Fidelity at decode boundaries.
 func (f *Fidelity) UnmarshalText(text []byte) error {
 	parsed := Fidelity(text)
@@ -54,6 +63,7 @@ func (f *Fidelity) UnmarshalText(text []byte) error {
 // Permanence measures how durably verification persists (KV-09: none < manual < automated < runtime).
 type Permanence string
 
+// Valid KV-09 permanence levels ordered none < manual < automated < runtime.
 const (
 	PermanenceNone      Permanence = "none"
 	PermanenceManual    Permanence = "manual"
@@ -88,6 +98,14 @@ func (p Permanence) Rank() int {
 // Valid reports whether p is one of the four KV-09 permanence values.
 func (p Permanence) Valid() bool {
 	return p.Rank() >= 0
+}
+
+// MarshalText rejects invalid Permanence values before encoding (GR-03).
+func (p Permanence) MarshalText() ([]byte, error) {
+	if !p.Valid() {
+		return nil, fmt.Errorf("invalid permanence %q", p)
+	}
+	return []byte(p), nil
 }
 
 // UnmarshalText validates Permanence at decode boundaries.
@@ -131,6 +149,7 @@ func (e Evidence) AtLeast(floor Evidence) bool {
 }
 
 // Join returns the component-wise supremum (least upper bound) of e and other (KV-09).
+// Both operands must satisfy Valid().
 func (e Evidence) Join(other Evidence) Evidence {
 	fid := e.Fidelity
 	if other.Fidelity.Rank() > fid.Rank() {
@@ -144,6 +163,7 @@ func (e Evidence) Join(other Evidence) Evidence {
 }
 
 // Meet returns the component-wise infimum (greatest lower bound) of e and other (KV-09).
+// Both operands must satisfy Valid().
 func (e Evidence) Meet(other Evidence) Evidence {
 	fid := e.Fidelity
 	if other.Fidelity.Rank() < fid.Rank() {
