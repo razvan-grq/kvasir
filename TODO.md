@@ -72,9 +72,11 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 ### C. Prove the loop before #776
 
-- [x] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment. *(Unit/fake coverage + real Unix `ExecNotifier` timeout test + real CLI worktree/renew check; dedicated hang `Renew==0` test and live-subprocess exit-code matrix noted in `docs/STEP-3.5-VERIFICATION.md` §4.)*
-- [x] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`. *(Parallel publication, swapped briefs, report immutability, live-bus `match-report`, and `doctor`/`prune` covered; archive-to-current crash injection and live `IsSessionLost` strings still untested — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
-- [x] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop. *(Watcher-level `failed_settle`/`failed_land` head-comparison recovery tested in `internal/watch/regressions_test.go`; multi-process live-repo owner crash test still open — see §4.)*
+The first three items have partial evidence. Section G parks their remaining coverage gaps outside Round 3 unless they affect a required check. The live fixture remains mandatory before #776.
+
+- [ ] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment. *(Unit/fake coverage + real Unix `ExecNotifier` timeout test + real CLI worktree/renew check; dedicated hang `Renew==0` test and live-subprocess exit-code matrix noted in `docs/STEP-3.5-VERIFICATION.md` §4.)*
+- [ ] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`. *(Parallel publication, swapped briefs, report immutability, live-bus `match-report`, and `doctor`/`prune` covered; archive-to-current crash injection and live `IsSessionLost` strings still untested — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
+- [ ] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop. *(Watcher-level `failed_settle`/`failed_land` head-comparison recovery tested in `internal/watch/regressions_test.go`; multi-process live-repo owner crash test still open — see §4.)*
 - [ ] Run repository checks per AGENTS.md. Run a disposable Git fixture with all three real CLIs and a worker without ticket access. Reject with a reproducer, rework, reverify, settle, land locally and run `doctor`. Record CLI versions, commands, results, manual interventions, wake failures, elapsed time and available usage alongside the trace. Report any untested provider explicitly and leave the live gate open until verified. *(Repo checks green; live 3-CLI fixture run remains OPEN — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
 
 ### D. Deferred Go maintenance (separate from the A–C gate)
@@ -102,6 +104,57 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 - [ ] **After both reports arrive** — Reconcile findings, append the outcome to the primary checkout's review ledger, have Gemini commit confirmed fixes and reverify the revised SHA. Preserve reviewer artifacts until reconciliation is complete.
 
+### F. Round 2 — Independent reverification of S4-001
+
+**Reconciled 2026-12-20** — Both reviews used the `-v2` worktrees at `4bdda69`. See local `notes/GO-REVIEW.md` §13 for the next fixes. The live gate remains open.
+
+This continues the manual review in E. Both reviewers may read the same Round 1 evidence and Gemini’s response. Keep their Round 2 work separate until both reports are in.
+
+- [x] **Gemini** — After committing the fixes, append a response for GR-45 through GR-63 to the primary checkout’s `notes/GO-REVIEW.md`. Include each disposition, supporting evidence, fix SHA if applicable and tests. Freeze one revised commit containing the fixes and regression tests. Verify the diff from Round 1 covers the intended changes.
+- [x] **Gemini** — From the primary checkout, set `revised` to the full revised SHA. Preserve both Round 1 worktrees and all reviewer artifacts. Use unused sibling paths if the defaults below are occupied.
+
+  ```sh
+  original=9589e30291e61ed3c467ed5926aba02d7d32becf
+  git diff --stat "$original..$revised"
+  git worktree add --detach ../kvasir-review-codex-r2 "$revised"
+  git worktree add --detach ../kvasir-review-claude-r2 "$revised"
+  ```
+
+- [ ] **Gemini** — In each new worktree verify `git rev-parse HEAD` equals the revised SHA and `git status --porcelain` is empty. Return **one neutral, copy-ready statement** to the owner. Fill in both full SHAs, each reviewer’s absolute worktree path, read-only paths to §9 and Gemini’s reply in the primary ledger, reproduction artifacts, exact setup and verification commands, checks run or skipped, environment limits and live-gate status. Include the instructions below. Leave dispatch to the owner.
+
+  > S4-001 Round 2. Work only in your assigned Round 2 worktree. Verify HEAD and review the original-to-revised diff against Step 3.5 A–C, AGENTS.md and frozen protocol 0.1.2. Read the Round 1 reconciliation and Gemini’s response. Independently assess all 19 IDs, including the other reviewer’s findings and disputed or deferred items. For each, report original validity, revised behavior and evidence separately. Run independent checks, add local reproducers as needed and flag new regressions separately with severity and file/line. Return your own report to the owner with checks, gaps and verdict. Leave production fixes to Gemini. Do not read the other Round 2 report or any interim adjudication before submitting.
+
+- [ ] **Owner** — Send the identical statement to the separate Codex and Claude review sessions from Round 1 where available. Confirm each session uses its new worktree. If a fresh session is needed, record that in the journal.
+- [x] **After both reports** — Reconcile against evidence, append the outcome to the ledger and update the Round 2 table in `notes/STEP-4-TRIALS.md`. Keep unresolved blockers and the live three-provider gate visible. Count this as a follow-up to S4-001.
+
+### G. Round 3 — Final scoped review of S4-001
+
+**Decision** — Can this candidate safely run the disposable macOS three-provider fixture? This scope supersedes the broader §13 fix list for this pass. Keep the v2 baseline at `4bdda6901d9429fe8e0c3234da7a88cb1ce43a6f`. See local `notes/GO-REVIEW.md` §§11–13 for evidence.
+
+- [ ] **Gemini** — Fix the five blockers and the reproduced Darwin first-use failure below. Add permanent regression tests. Preserve the frozen protocol, bus semantics and prior review artifacts. Record commands, results, skips and fix SHAs in a new ledger section.
+
+| ID | Required evidence on v3 |
+|---|---|
+| GR-64 | After three missing-brief refusals, publishing the brief wakes the pending task without restart or premature claim. Keep retries bounded in frequency. |
+| GR-65 | On Darwin, repeat the §12 concurrent first-use registry probe across 100 fresh repositories with 16 callers each. Require zero lock-open failures and propagate unrelated errors. |
+| GR-66 | Incidental session-loss text in provider output preserves the ID and never replays work. Explicit provider loss can rebuild once while still authorized. |
+| GR-69 | A stale owner hint or a decision resolved between resume and rebuild causes no obsolete action. A still-valid decision recovers. |
+| GR-70 | Two simultaneous invocations through real and symlink paths to one repository launch only one owner. Separate forks remain independent. |
+| GR-71 | At capacity one, a surviving provider keeps its slot after wrapper death. Another task waits until child exit, then proceeds without manual registry edits. |
+
+- [ ] Freeze one revised SHA. Follow E’s worktree and statement procedure using unused `-v3` sibling paths. Give the owner one message for both reviewers with the v2→v3 diff, this scope, evidence paths and exact commands. Run the repository checks in §11.3 and the six targeted cases. Record unavailable checks explicitly.
+- [ ] **Codex and Claude** — Independently verify the same six cases and inspect the fix diff for consequential regressions only. Return one report each with pass, fail or unverified per case and supporting evidence. Do not reopen the full GR-45–63 list. Reconcile once in the ledger and local trial journal.
+
+**A new finding blocks only if** a reproducer or concrete code path shows that the fixes can lose or duplicate work, violate ownership or isolation, corrupt state or evidence, stall an otherwise viable run, or break a required build or test. Record the impact and compare against v2. Park speculative risks and unrelated failures.
+
+**Parked** — GR-67/68 wake churn, GR-72 retry timing, GR-73/57 diagnostics, GR-61 operator guidance, GR-56 Windows support, extra GR-63 coverage and Section D. Revisit after the fixture, or earlier only with evidence meeting the blocker rule. GR-58 live permissions belong to the fixture. The combined Round 2 overlay includes parked probes. Report their results separately.
+
+**Stop rule**
+1. **Pass** when all six checks and required repository checks pass on the same SHA, both reports are reconciled and no consequential regression remains. End code review and run the disposable fixture. Deferred items do not require a clean sweep.
+2. **Targeted retest only** if a required check fails or lacks evidence. Allow one focused repair pass, then one reviewer reruns the affected checks and repository suite on the new SHA. Resolve disagreements by reproduction. No automatic full Round 4.
+3. **Hold for owner decision** if a blocker, disputed outcome or missing required evidence remains after that retest. Record the exact obstacle and stop. A hold cannot silently become a pass.
+4. **Advance to Step 4A only after** the live Section C fixture demonstrates rejection, rework, fresh verification, local landing and a clean `doctor` without manual message relay. Log provider or environment blockers separately.
+
 ## Step 4 — Real-World Multi-Family Trial *(Go / No-Go Gate)*
 
 ### A. Prove the workflow
@@ -113,7 +166,7 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 ### B. Measure repeated runs across projects
 
 - [x] Record S4-001 in the local journal `notes/STEP-4-TRIALS.md` as a manually coordinated baseline for the Step 3.5 review. Keep #776 as the first live workflow trial.
-- [ ] After Gemini replies to GR-45–63, record the response, evidence-based verdict and independent fix verification separately per ID. Preserve original attribution and report confirmed, rejected and unresolved counts by reviewer overlap. Count the coverage gap separately.
+- [x] After Gemini replies to GR-45–63, record the response, evidence-based verdict and independent fix verification separately per ID. Preserve original attribution and report confirmed, rejected and unresolved counts by reviewer overlap. Count the coverage gap separately.
 - [ ] After #776, collect multiple runs per project across the SDK and at least one unrelated codebase. Include distinct tasks in each project. Label repeat attempts on the same task separately so retries do not inflate the number of independent examples.
 - [ ] Use stable project and task IDs plus a unique run ID in each local journal. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
 - [ ] Before assigning each task, record the base commit, task type, expected difficulty, acceptance checks and budget. Compare Kvasir with manually coordinated families and a single family using its native workers. Match comparable tasks and rotate assignments within each task type. For repeat runs use the same starting commit, fresh sessions and no access to prior solutions.
