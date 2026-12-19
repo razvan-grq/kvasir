@@ -210,3 +210,29 @@ func assertMergeCASAndRunner(t *testing.T, dir string, ga *worktree.GitAdapter, 
 		t.Fatalf("ExecRunner failed inside integration worktree: %v", err)
 	}
 }
+
+func TestGitAdapterMergeConflictDetection(t *testing.T) {
+	dir, ga, base := initTestRepo(t)
+	runGitCmd(t, dir, "checkout", "-b", "kvasir/STM-C/A/e1")
+	writeFile(t, filepath.Join(dir, "a.txt"), "branch-a\n")
+	runGitCmd(t, dir, "commit", "-am", "a")
+	tipA, err := ga.Head(t.Context(), "HEAD")
+	if err != nil {
+		t.Fatalf("Head A: %v", err)
+	}
+	runGitCmd(t, dir, "checkout", "-b", "kvasir/STM-C/B/e1", string(base))
+	writeFile(t, filepath.Join(dir, "a.txt"), "branch-b\n")
+	runGitCmd(t, dir, "commit", "-am", "b")
+	tipB, err := ga.Head(t.Context(), "HEAD")
+	if err != nil {
+		t.Fatalf("Head B: %v", err)
+	}
+	runGitCmd(t, dir, "checkout", "main")
+	res, err := ga.MergeInWorktree(t.Context(), tipA, []model.CommitHash{tipB})
+	if err != nil {
+		t.Fatalf("MergeInWorktree conflict should not error, got %v", err)
+	}
+	if !res.Conflict {
+		t.Fatalf("expected Conflict=true, got %+v", res)
+	}
+}

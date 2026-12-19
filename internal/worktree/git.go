@@ -191,9 +191,13 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 		if other == "" {
 			continue
 		}
-		if _, err := g.runGit(ctx, dir, "merge", "--no-edit", "--no-ff", string(other)); err != nil {
+		if _, err := g.runGit(ctx, dir, "-c", "user.name=Kvasir", "-c", "user.email=kvasir@local", "merge", "--no-edit", "--no-ff", string(other)); err != nil {
+			unmerged, uErr := g.runGit(ctx, dir, "diff", "--name-only", "--diff-filter=U")
 			_, _ = g.runGit(ctx, dir, "merge", "--abort")
-			return bus.MergeResult{Conflict: true}, nil
+			if uErr == nil && len(bytes.TrimSpace(unmerged)) > 0 {
+				return bus.MergeResult{Conflict: true}, nil
+			}
+			return bus.MergeResult{}, fmt.Errorf("git merge %s: %w", other, err)
 		}
 	}
 	head, err := g.runGit(ctx, dir, "rev-parse", "--verify", "HEAD")
