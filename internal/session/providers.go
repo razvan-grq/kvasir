@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
@@ -28,6 +29,12 @@ type Provider interface {
 	IsSessionLost(res ExecResult) bool
 }
 
+// LossMatcher is an optional Provider extension matching resume failures
+// against the exact expected provider session ID (GR-66).
+type LossMatcher interface {
+	IsSessionLostFor(sessionID string, res ExecResult) bool
+}
+
 // BuiltinProvider creates a Provider for "codex", "claude", or "gemini" (default binary "agy"
 // for gemini when overrideBin is empty).
 func BuiltinProvider(family string, overrideBin string) (Provider, error) {
@@ -50,73 +57,46 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// matchesSessionLostMarkers returns true ONLY on explicit provider-reported session-loss
-// lines in stderr or the process error (GR-49, GR-66). Arbitrary stdout/JSON agent transcripts
-// and echoed test/assertion output MUST return false.
-func matchesSessionLostMarkers(res ExecResult, markers []string) bool {
-	if res.Err == nil {
+// matchSessionLostFor returns true ONLY when res.Err != nil and a stderr line matches an
+// unambiguous, whole-line anchored provider resume-failure format (GR-49, GR-66).
+// Arbitrary stdout/JSON transcripts, process error strings, generic phrases, and lines
+// referencing a different session ID MUST return false.
+func matchSessionLostFor(expectedID string, res ExecResult, patterns []*regexp.Regexp) bool {
+	if res.Err == nil || len(res.Stderr) == 0 {
 		return false
-	}
-	if matchesProviderLossText(res.Err.Error(), markers) {
-		return true
 	}
 	for line := range strings.Lines(string(res.Stderr)) {
-		if matchesProviderLossText(line, markers) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] == '{' {
+			continue
+		}
+		for _, re := range patterns {
+			sub := re.FindStringSubmatch(trimmed)
+			if len(sub) < 2 {
+				continue
+			}
+			if expectedID != "" && !strings.EqualFold(sub[1], expectedID) {
+				continue
+			}
 			return true
 		}
 	}
 	return false
-}
-
-func matchesProviderLossText(raw string, markers []string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed[0] == '{' {
-		return false
-	}
-	low := strings.ToLower(trimmed)
-	if looksLikeTestOrToolLine(low) {
-		return false
-	}
-	for _, m := range markers {
-		if strings.Contains(low, m) {
-			return true
-		}
-	}
-	return false
-}
-
-func looksLikeTestOrToolLine(low string) bool {
-	return strings.HasPrefix(low, "fail ") ||
-		strings.HasPrefix(low, "fail\t") ||
-		strings.HasPrefix(low, "--- fail") ||
-		strings.HasPrefix(low, "=== run") ||
-		strings.Contains(low, "expected ") ||
-		strings.Contains(low, "assert")
 }
 
 var (
-	codexLossMarkers = []string{
-		"thread not found",
-		"no rollout found for thread",
-		"session not found",
-		"no such session",
-		"unknown session",
-		"session expired",
+	codexLossPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^(?:error:\s*)?no rollout found for thread id\s*:?\s*([a-z0-9-]+)\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?thread not found\s*:\s*([a-z0-9-]+)\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?thread\s+([a-z0-9-]+)\s+not found\.?$`),
 	}
-	claudeLossMarkers = []string{
-		"no conversation found",
-		"conversation not found",
-		"session not found",
-		"no such session",
-		"session expired",
+	claudeLossPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with session id:\s*([a-z0-9-]+)\.?$`),
 	}
-	geminiLossMarkers = []string{
-		"conversation not found",
-		"no conversation found",
-		"unknown conversation",
-		"session not found",
-		"no such session",
-		"session expired",
+	geminiLossPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with (?:conversation|session) id\s*:\s*([a-z0-9-]+)\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation not found\s*:\s*([a-z0-9-]+)\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation\s+([a-z0-9-]+)\s+not found\.?$`),
 	}
 )
 
@@ -125,7 +105,11 @@ type codexProvider struct{ bin string }
 func (p codexProvider) Name() string   { return "codex" }
 func (p codexProvider) Binary() string { return p.bin }
 func (p codexProvider) IsSessionLost(res ExecResult) bool {
-	return matchesSessionLostMarkers(res, codexLossMarkers)
+	return matchSessionLostFor("", res, codexLossPatterns)
+}
+
+func (p codexProvider) IsSessionLostFor(id string, res ExecResult) bool {
+	return matchSessionLostFor(id, res, codexLossPatterns)
 }
 
 func (p codexProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
@@ -145,7 +129,11 @@ type claudeProvider struct{ bin string }
 func (p claudeProvider) Name() string   { return "claude" }
 func (p claudeProvider) Binary() string { return p.bin }
 func (p claudeProvider) IsSessionLost(res ExecResult) bool {
-	return matchesSessionLostMarkers(res, claudeLossMarkers)
+	return matchSessionLostFor("", res, claudeLossPatterns)
+}
+
+func (p claudeProvider) IsSessionLostFor(id string, res ExecResult) bool {
+	return matchSessionLostFor(id, res, claudeLossPatterns)
 }
 
 func (p claudeProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
@@ -169,7 +157,11 @@ type geminiProvider struct{ bin string }
 func (p geminiProvider) Name() string   { return "gemini" }
 func (p geminiProvider) Binary() string { return p.bin }
 func (p geminiProvider) IsSessionLost(res ExecResult) bool {
-	return matchesSessionLostMarkers(res, geminiLossMarkers)
+	return matchSessionLostFor("", res, geminiLossPatterns)
+}
+
+func (p geminiProvider) IsSessionLostFor(id string, res ExecResult) bool {
+	return matchSessionLostFor(id, res, geminiLossPatterns)
 }
 
 func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
