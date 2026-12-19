@@ -1,7 +1,6 @@
 package session
 
 import (
-	"crypto/rand"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -23,8 +22,10 @@ type InvocationRequest struct {
 // or inspecting another family's private directory (KV-02).
 type Provider interface {
 	Name() string
+	Binary() string
 	BuildInvocation(req InvocationRequest) (bin string, args []string, assignedSessionID string, err error)
 	ExtractSessionID(stdout []byte) string
+	IsSessionLost(res ExecResult) bool
 }
 
 // BuiltinProvider creates a Provider for "codex", "claude", or "gemini" (default binary "agy"
@@ -49,9 +50,35 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+// matchesSessionLostMarkers returns true ONLY on explicit provider evidence that a stored
+// session ID no longer exists (GR-49). Ordinary non-zero exits MUST return false.
+func matchesSessionLostMarkers(res ExecResult) bool {
+	if res.Err == nil {
+		return false
+	}
+	combined := strings.ToLower(string(res.Stderr) + "\n" + string(res.Stdout) + "\n" + res.Err.Error())
+	for _, m := range []string{
+		"session not found",
+		"no such session",
+		"unknown session",
+		"invalid session",
+		"conversation not found",
+		"no conversation found",
+		"thread not found",
+		"session expired",
+	} {
+		if strings.Contains(combined, m) {
+			return true
+		}
+	}
+	return false
+}
+
 type codexProvider struct{ bin string }
 
-func (p codexProvider) Name() string { return "codex" }
+func (p codexProvider) Name() string                      { return "codex" }
+func (p codexProvider) Binary() string                    { return p.bin }
+func (p codexProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
 
 func (p codexProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	if req.ProviderSessionID != "" {
@@ -67,7 +94,9 @@ func (p codexProvider) ExtractSessionID(stdout []byte) string {
 
 type claudeProvider struct{ bin string }
 
-func (p claudeProvider) Name() string { return "claude" }
+func (p claudeProvider) Name() string                      { return "claude" }
+func (p claudeProvider) Binary() string                    { return p.bin }
+func (p claudeProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
 
 func (p claudeProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	if req.ProviderSessionID != "" {
@@ -87,7 +116,9 @@ func (p claudeProvider) ExtractSessionID(stdout []byte) string {
 
 type geminiProvider struct{ bin string }
 
-func (p geminiProvider) Name() string { return "gemini" }
+func (p geminiProvider) Name() string                      { return "gemini" }
+func (p geminiProvider) Binary() string                    { return p.bin }
+func (p geminiProvider) IsSessionLost(res ExecResult) bool { return matchesSessionLostMarkers(res) }
 
 func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
 	args := []string{"--print", "--output-format", "json"}
@@ -125,23 +156,13 @@ func extractJSONField(raw []byte, keys ...string) string {
 	return ""
 }
 
-func newUUIDv4() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
-}
-
 // BuildOwnerPrompt formats an owner wake prompt (owner NEVER calls claim).
 func BuildOwnerPrompt(stm model.Stimulus, wakeType, contextDir, reason string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: stimulus owner (%s) for %s.\n", stm.Owner, stm.ID)
 	fmt.Fprintf(&b, "Wake: %s — %s\n", wakeType, reason)
 	fmt.Fprintf(&b, "Context dir (KVASIR_CONTEXT_DIR): %s\n", contextDir)
-	if stm.FailedLandCommit != nil {
+	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
 		fmt.Fprintf(&b, "Action required: prior land failed at %s. Inspect before re-attempting; do not retry blindly.\n", *stm.FailedLandCommit)
 	}
 	b.WriteString("Do NOT call `kvasir claim`. Recheck live state via `kvasir status`, then delegate, rework, settle, land, or escalate.\n")

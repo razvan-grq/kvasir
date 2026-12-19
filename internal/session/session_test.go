@@ -68,16 +68,17 @@ func TestRegistryOneActiveInvocationAndTakeover(t *testing.T) {
 	reg.aliveFn = func(pid int) bool { return pid == 4242 }
 	reg.pidFn = func() int { return 4242 }
 
-	if _, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"}); err != nil {
+	e1, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"})
+	if err != nil {
 		t.Fatalf("first Acquire: %v", err)
 	}
 	if _, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"}); !errors.Is(err, ErrSessionBusy) {
 		t.Fatalf("expected ErrSessionBusy, got %v", err)
 	}
-	if err := reg.Clear("s1", false); !errors.Is(err, ErrSessionBusy) {
-		t.Fatalf("expected Clear without --force to refuse live PID, got %v", err)
+	if err := reg.Clear(e1.Key); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("expected Clear to refuse live PID, got %v", err)
 	}
-	if err := reg.Release("s1", "prov-uuid-1"); err != nil {
+	if err := reg.Release(e1.Key, e1.InvocationID, "prov-uuid-1"); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 	re, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"})
@@ -168,7 +169,7 @@ func setupAdapter(t *testing.T, fb *fakeBus, fr *fakeRunner, fam string) (*Worke
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hid := range []model.HandoffID{"H-A", "H-B", "H-REV"} {
+	for _, hid := range []model.HandoffID{"H-A", "H-B"} {
 		_, err = cs.PublishBrief(brief.Brief{
 			Stm: "STM-1", HandoffID: hid, Round: 1, ObjectiveRevision: 1,
 			Kind: model.KindImplement, Assignment: "do " + string(hid),
@@ -177,7 +178,15 @@ func setupAdapter(t *testing.T, fb *fakeBus, fr *fakeRunner, fam string) (*Worke
 			t.Fatal(err)
 		}
 	}
-	return NewWorkerAdapter(repo, fb, reg, cs, prov, fr), cs, reg
+	if _, err = cs.PublishBrief(brief.Brief{
+		Stm: "STM-1", HandoffID: "H-REV", Round: 1, ObjectiveRevision: 1,
+		Kind: model.KindVerify, Assignment: "review H-REV",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ad := NewWorkerAdapter(repo, fb, reg, cs, prov, fr)
+	ad.lookPath = func(string) (string, error) { return "/bin/true", nil }
+	return ad, cs, reg
 }
 
 func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
@@ -208,7 +217,8 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	// Busy session on H-B releases claim immediately instead of queuing.
 	reg.aliveFn = func(pid int) bool { return pid == 999 }
 	reg.pidFn = func() int { return 999 }
-	_, _ = reg.Acquire(Entry{LogicalName: LogicalName("gemini", filepath.Base(ad.primaryRepo), "STM-1", RoleImplement, "H-B"), Family: "gemini", Provider: "gemini", Role: RoleImplement, Stm: "STM-1"})
+	hbKey := Key(ad.primaryRepo, "gemini", "STM-1", RoleImplement, "H-B")
+	_, _ = reg.Acquire(Entry{Key: hbKey, LogicalName: LogicalName("gemini", filepath.Base(ad.primaryRepo), "STM-1", RoleImplement, "H-B"), Family: "gemini", Provider: "gemini", Role: RoleImplement, Stm: "STM-1"})
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-A"}); !errors.Is(err, ErrSessionBusy) {
 		t.Fatalf("expected ErrSessionBusy, got %v", err)
 	}
@@ -228,6 +238,8 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	}
 }
 
+func famPtr(f model.FamilyID) *model.FamilyID { return &f }
+
 func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 	fb := &fakeBus{
 		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
@@ -239,10 +251,16 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 		{Stdout: []byte(`{"session_id":"sid-rebuilt"}`)},
 	}}
 	ad, _, reg := setupAdapter(t, fb, fr, "claude")
-	name := LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV")
-	_, _ = reg.Acquire(Entry{LogicalName: name, Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1"})
-	_ = reg.Release(name, "stale-old-id")
+	key := Key(ad.primaryRepo, "claude", "STM-1", RoleVerify, "H-REV")
+	e, _ := reg.Acquire(Entry{Key: key, LogicalName: LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV"), Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1"})
+	_ = reg.Release(key, e.InvocationID, "stale-old-id")
 
+	// Add live H-REV entry to fakeBus so reverifyBeforeRebuild confirms ownership (GR-49)!
+	fb.snap.Handoffs = []model.Handoff{{
+		ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Capability: "core",
+		Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed,
+		ClaimedBy: famPtr("claude"), BaseCommit: "c1",
+	}}
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); err != nil {
 		t.Fatalf("expected rebuild to succeed, got %v", err)
 	}

@@ -1,10 +1,12 @@
 // Package session implements named headless provider sessions, repo-scoped
-// registry persistence with one-active-invocation enforcement, capacity-gated
-// KV-12 claim-then-bind worker adapters, and Codex/Claude/Gemini CLI builders.
+// registry persistence with collision-free keys, invocation-token ownership,
+// cross-process capacity reservation, capacity-gated KV-12 claim-then-bind
+// worker adapters, and Codex/Claude/Gemini CLI builders.
 // Provider logic stays strictly outside internal/bus.
 package session
 
 import (
+	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -21,11 +23,19 @@ import (
 
 const (
 	registryFileName = "registry.json"
+	capacityFileName = "capacity.json"
 	sessionLockName  = "sessions.lock"
 )
 
-// ErrSessionBusy indicates another active invocation already holds the logical session.
-var ErrSessionBusy = errors.New("session already has an active invocation")
+// Actionable sentinel errors mapped to exit codes and watch diagnostics (GR-57, GR-59, GR-60).
+var (
+	ErrSessionBusy     = errors.New("SESSION_BUSY: session already has an active invocation")
+	ErrCapacityFull    = errors.New("CAPACITY_FULL: no free execution capacity")
+	ErrStaleInvocation = errors.New("STALE_INVOCATION: invocation token no longer owns session")
+	ErrMissingCLI      = errors.New("MISSING_CLI: provider CLI binary not found")
+	ErrContextMissing  = errors.New("CONTEXT_MISSING: required source or brief missing or inconsistent")
+	ErrAuthFailure     = errors.New("AUTH_FAILURE: provider authentication or permission failed")
+)
 
 // Role distinguishes owner sessions from worker handoff roles.
 type Role string
@@ -38,8 +48,10 @@ const (
 	RoleTiebreak  Role = "tiebreak"
 )
 
-// Entry maps a logical session name to its explicit provider session ID and live invocation state.
+// Entry maps a collision-free SessionKey (with human LogicalName) to provider session ID
+// and live invocation ownership state (GR-50, GR-52).
 type Entry struct {
+	Key               string           `json:"key"`
 	LogicalName       string           `json:"logical_name"`
 	RepoPath          string           `json:"repo_path"`
 	Family            model.FamilyID   `json:"family"`
@@ -50,16 +62,37 @@ type Entry struct {
 	HandoffID         model.HandoffID  `json:"handoff_id,omitzero"`
 	WorktreeDir       string           `json:"worktree_dir,omitzero"`
 	Epoch             model.ClaimEpoch `json:"epoch,omitzero"`
+	InvocationID      string           `json:"invocation_id,omitzero"`
 	ActivePID         int              `json:"active_pid,omitzero"`
+	ChildPID          int              `json:"child_pid,omitzero"`
 	ActiveStartedNs   int64            `json:"active_started_ns,omitzero"`
 	UpdatedAtNs       int64            `json:"updated_at_ns"`
 }
 
-// LogicalName returns the canonical repo-scoped logical session name:
+// CapacitySlot tracks one live execution slot shared across all wake-worker processes (GR-51).
+type CapacitySlot struct {
+	InvocationID string         `json:"invocation_id"`
+	Family       model.FamilyID `json:"family"`
+	PID          int            `json:"pid"`
+	OwnerTag     string         `json:"owner_tag,omitzero"`
+	StartedNs    int64          `json:"started_ns"`
+}
+
+// Key builds a collision-free exact identity key so H-1 and H_1 never collide (GR-52).
+func Key(repoPath string, family model.FamilyID, stm model.StimulusID, role Role, hid model.HandoffID) string {
+	hidStr := string(hid)
+	if role == RoleOwner {
+		hidStr = ""
+	}
+	raw, _ := json.Marshal([5]string{repoPath, string(family), string(stm), string(role), hidStr})
+	return string(raw)
+}
+
+// LogicalName returns the human-readable display name for a session (never used as the storage key, GR-52):
 //   - Owner:       <family>-<repo>-<stm>-owner
-//   - Implementer: <family>-<repo>-<stm>-implement-<handoff> (reused across rework)
-//   - Verifier:    <family>-<repo>-<stm>-verify-<handoff>    (fresh per review handoff)
-//   - Tiebreaker:  <family>-<repo>-<stm>-tiebreak-<handoff>  (fresh per tiebreak handoff)
+//   - Implementer: <family>-<repo>-<stm>-implement-<handoff>
+//   - Verifier:    <family>-<repo>-<stm>-verify-<handoff>
+//   - Tiebreaker:  <family>-<repo>-<stm>-tiebreak-<handoff>
 func LogicalName(family model.FamilyID, repoSlug string, stm model.StimulusID, role Role, hid model.HandoffID) string {
 	f := sanitizeName(string(family))
 	r := sanitizeName(repoSlug)
@@ -88,7 +121,7 @@ func sanitizeName(raw string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-// Registry persists logical-to-provider session mappings inside <primaryRepo>/.kvasir/sessions/.
+// Registry persists session mappings and cross-process capacity slots under <primaryRepo>/.kvasir/sessions/.
 type Registry struct {
 	repoPath string
 	root     *os.Root
@@ -123,99 +156,191 @@ func (r *Registry) Close() error {
 	return r.root.Close()
 }
 
-// Acquire claims exclusive active execution of meta.LogicalName across restarts and manual takeover.
-// Returns ErrSessionBusy if another live PID holds the session.
+// RepoPath returns the absolute primary repository path scoping this registry.
+func (r *Registry) RepoPath() string { return r.repoPath }
+
+// ReserveSlot reserves one cross-process family execution slot, reaping dead-PID slots (GR-51).
+func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, ownerTag string) error {
+	if maxWIP < 1 {
+		maxWIP = 1
+	}
+	return r.withFileLock(func() error {
+		slots, err := r.loadCapacityLocked()
+		if err != nil {
+			return err
+		}
+		kept := make([]CapacitySlot, 0, len(slots)+1)
+		inUse := 0
+		for _, s := range slots {
+			if s.PID != 0 && !r.aliveFn(s.PID) {
+				continue
+			}
+			kept = append(kept, s)
+			if s.Family == family {
+				inUse++
+			}
+		}
+		if inUse >= maxWIP {
+			return fmt.Errorf("%w: family %q (%d/%d)", ErrCapacityFull, family, inUse, maxWIP)
+		}
+		kept = append(kept, CapacitySlot{
+			InvocationID: invocationID,
+			Family:       family,
+			PID:          r.pidFn(),
+			OwnerTag:     ownerTag,
+			StartedNs:    time.Now().UTC().UnixNano(),
+		})
+		return r.saveJSONLocked(capacityFileName, kept)
+	})
+}
+
+// ReleaseSlot frees the cross-process execution slot held by invocationID (GR-51).
+func (r *Registry) ReleaseSlot(invocationID string) error {
+	if invocationID == "" {
+		return nil
+	}
+	return r.withFileLock(func() error {
+		slots, err := r.loadCapacityLocked()
+		if err != nil {
+			return err
+		}
+		kept := make([]CapacitySlot, 0, len(slots))
+		for _, s := range slots {
+			if s.InvocationID == invocationID {
+				continue
+			}
+			if s.PID != 0 && !r.aliveFn(s.PID) {
+				continue
+			}
+			kept = append(kept, s)
+		}
+		return r.saveJSONLocked(capacityFileName, kept)
+	})
+}
+
+// Acquire claims exclusive execution of the exact SessionKey with a unique InvocationID token (GR-50, GR-52).
+// Refuses with ErrSessionBusy if either ActivePID or a surviving ChildPID is still alive.
 func (r *Registry) Acquire(meta Entry) (Entry, error) {
+	if meta.Key == "" {
+		meta.Key = Key(r.repoPath, meta.Family, meta.Stm, meta.Role, meta.HandoffID)
+	}
+	tok, err := newUUIDv4()
+	if err != nil {
+		return Entry{}, err
+	}
 	var out Entry
-	err := r.withLock(func(entries map[string]Entry) error {
-		cur, exists := entries[meta.LogicalName]
-		if exists && cur.ActivePID != 0 && r.aliveFn(cur.ActivePID) {
-			return fmt.Errorf("%w: %s (pid=%d)", ErrSessionBusy, meta.LogicalName, cur.ActivePID)
+	err = r.withRegistryLock(func(entries map[string]Entry) error {
+		cur, exists := entries[meta.Key]
+		if exists && r.entryHasLiveProcess(cur) {
+			return fmt.Errorf("%w: %s (active_pid=%d, child_pid=%d)", ErrSessionBusy, meta.LogicalName, cur.ActivePID, cur.ChildPID)
 		}
 		now := time.Now().UTC().UnixNano()
 		if exists {
 			meta.ProviderSessionID = cur.ProviderSessionID
 		}
 		meta.RepoPath = r.repoPath
+		meta.InvocationID = tok
 		meta.ActivePID = r.pidFn()
+		meta.ChildPID = 0
 		meta.ActiveStartedNs = now
 		meta.UpdatedAtNs = now
-		entries[meta.LogicalName] = meta
+		entries[meta.Key] = meta
 		out = meta
 		return nil
 	})
 	return out, err
 }
 
-// BindWorktree updates worktree and epoch metadata on an already-acquired session.
-func (r *Registry) BindWorktree(name, worktreeDir string, epoch model.ClaimEpoch) error {
-	return r.withLock(func(entries map[string]Entry) error {
-		cur, ok := entries[name]
-		if !ok {
-			return fmt.Errorf("session %q not found", name)
-		}
+func (r *Registry) entryHasLiveProcess(e Entry) bool {
+	return (e.ActivePID != 0 && r.aliveFn(e.ActivePID)) || (e.ChildPID != 0 && r.aliveFn(e.ChildPID))
+}
+
+// BindWorktree updates worktree and epoch on the session owned by invocationID (GR-50).
+func (r *Registry) BindWorktree(key, invocationID, worktreeDir string, epoch model.ClaimEpoch) error {
+	return r.mutateOwned(key, invocationID, func(cur *Entry) {
 		cur.WorktreeDir = worktreeDir
 		cur.Epoch = epoch
-		cur.UpdatedAtNs = time.Now().UTC().UnixNano()
-		entries[name] = cur
-		return nil
 	})
 }
 
-// Release releases the active invocation on name and persists providerSessionID if non-empty.
-func (r *Registry) Release(name, providerSessionID string) error {
-	return r.withLock(func(entries map[string]Entry) error {
-		cur, ok := entries[name]
+// SetChildPID records the spawned provider subprocess PID so takeover checks survive adapter crash (GR-50).
+func (r *Registry) SetChildPID(key, invocationID string, childPID int) error {
+	return r.mutateOwned(key, invocationID, func(cur *Entry) {
+		cur.ChildPID = childPID
+	})
+}
+
+// Release releases the active invocation owned by invocationID and stores providerSessionID if non-empty (GR-50).
+func (r *Registry) Release(key, invocationID, providerSessionID string) error {
+	return r.withRegistryLock(func(entries map[string]Entry) error {
+		cur, ok := entries[key]
 		if !ok {
 			return nil
+		}
+		if cur.InvocationID != invocationID {
+			return fmt.Errorf("%w: %s", ErrStaleInvocation, key)
 		}
 		if providerSessionID != "" {
 			cur.ProviderSessionID = providerSessionID
 		}
+		cur.InvocationID = ""
 		cur.ActivePID = 0
+		cur.ChildPID = 0
 		cur.ActiveStartedNs = 0
 		cur.UpdatedAtNs = time.Now().UTC().UnixNano()
-		entries[name] = cur
+		entries[key] = cur
 		return nil
 	})
 }
 
-// ResetProviderID clears a lost/expired provider session ID so the next run rebuilds from bus state.
-func (r *Registry) ResetProviderID(name string) error {
-	return r.withLock(func(entries map[string]Entry) error {
-		cur, ok := entries[name]
-		if !ok {
-			return nil
+// ResetProviderID clears a lost/expired provider session ID if owned by invocationID (or if idle when invocationID == "").
+func (r *Registry) ResetProviderID(key, invocationID string) error {
+	return r.withRegistryLock(func(entries map[string]Entry) error {
+		resolvedKey, err := resolveKeyLocked(entries, key)
+		if err != nil {
+			return err
+		}
+		cur := entries[resolvedKey]
+		if invocationID != "" && cur.InvocationID != invocationID {
+			return fmt.Errorf("%w: %s", ErrStaleInvocation, resolvedKey)
+		}
+		if invocationID == "" && r.entryHasLiveProcess(cur) {
+			return fmt.Errorf("%w: %s (active_pid=%d, child_pid=%d)", ErrSessionBusy, cur.LogicalName, cur.ActivePID, cur.ChildPID)
 		}
 		cur.ProviderSessionID = ""
 		cur.UpdatedAtNs = time.Now().UTC().UnixNano()
-		entries[name] = cur
+		entries[resolvedKey] = cur
 		return nil
 	})
 }
 
-// Clear removes active PID lock for manual takeover (refusing if PID is alive unless force is true).
-func (r *Registry) Clear(name string, force bool) error {
-	return r.withLock(func(entries map[string]Entry) error {
-		cur, ok := entries[name]
-		if !ok {
-			return fmt.Errorf("session %q not found", name)
+// Clear clears dead invocation metadata for manual takeover.
+// Always refuses if ActivePID or ChildPID is still alive (GR-50).
+func (r *Registry) Clear(keyOrName string) error {
+	return r.withRegistryLock(func(entries map[string]Entry) error {
+		resolvedKey, err := resolveKeyLocked(entries, keyOrName)
+		if err != nil {
+			return err
 		}
-		if !force && cur.ActivePID != 0 && r.aliveFn(cur.ActivePID) {
-			return fmt.Errorf("%w: %s (pid=%d); stop it first or pass --force", ErrSessionBusy, name, cur.ActivePID)
+		cur := entries[resolvedKey]
+		if r.entryHasLiveProcess(cur) {
+			return fmt.Errorf("%w: %s (active_pid=%d, child_pid=%d); stop running process before takeover",
+				ErrSessionBusy, cur.LogicalName, cur.ActivePID, cur.ChildPID)
 		}
+		cur.InvocationID = ""
 		cur.ActivePID = 0
+		cur.ChildPID = 0
 		cur.ActiveStartedNs = 0
 		cur.UpdatedAtNs = time.Now().UTC().UnixNano()
-		entries[name] = cur
+		entries[resolvedKey] = cur
 		return nil
 	})
 }
 
-// List returns all registered sessions sorted deterministically by LogicalName.
+// List returns all registered sessions sorted deterministically by Key.
 func (r *Registry) List() ([]Entry, error) {
 	var out []Entry
-	err := r.withLock(func(entries map[string]Entry) error {
+	err := r.withRegistryLock(func(entries map[string]Entry) error {
 		keys := slices.Sorted(maps.Keys(entries))
 		out = make([]Entry, 0, len(keys))
 		for _, k := range keys {
@@ -226,7 +351,55 @@ func (r *Registry) List() ([]Entry, error) {
 	return out, err
 }
 
-func (r *Registry) withLock(fn func(map[string]Entry) error) error {
+func (r *Registry) mutateOwned(key, invocationID string, fn func(*Entry)) error {
+	return r.withRegistryLock(func(entries map[string]Entry) error {
+		cur, ok := entries[key]
+		if !ok {
+			return fmt.Errorf("session %q not found", key)
+		}
+		if cur.InvocationID != invocationID {
+			return fmt.Errorf("%w: %s", ErrStaleInvocation, key)
+		}
+		fn(&cur)
+		cur.UpdatedAtNs = time.Now().UTC().UnixNano()
+		entries[key] = cur
+		return nil
+	})
+}
+
+func resolveKeyLocked(entries map[string]Entry, keyOrName string) (string, error) {
+	if _, ok := entries[keyOrName]; ok {
+		return keyOrName, nil
+	}
+	var matches []string
+	for k, e := range entries {
+		if e.LogicalName == keyOrName {
+			matches = append(matches, k)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		return "", fmt.Errorf("ambiguous display name %q matches %d sessions; pass exact --key", keyOrName, len(matches))
+	}
+	return "", fmt.Errorf("session %q not found", keyOrName)
+}
+
+func (r *Registry) withRegistryLock(fn func(map[string]Entry) error) error {
+	return r.withFileLock(func() error {
+		entries, err := r.loadRegistryLocked()
+		if err != nil {
+			return err
+		}
+		if err := fn(entries); err != nil {
+			return err
+		}
+		return r.saveJSONLocked(registryFileName, entries)
+	})
+}
+
+func (r *Registry) withFileLock(fn func() error) error {
 	lf, err := r.root.OpenFile(sessionLockName, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -238,17 +411,10 @@ func (r *Registry) withLock(fn func(map[string]Entry) error) error {
 	if err := lockFile(lf); err != nil {
 		return err
 	}
-	entries, err := r.loadLocked()
-	if err != nil {
-		return err
-	}
-	if err := fn(entries); err != nil {
-		return err
-	}
-	return r.saveLocked(entries)
+	return fn()
 }
 
-func (r *Registry) loadLocked() (map[string]Entry, error) {
+func (r *Registry) loadRegistryLocked() (map[string]Entry, error) {
 	data, err := r.root.ReadFile(registryFileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return make(map[string]Entry), nil
@@ -266,12 +432,27 @@ func (r *Registry) loadLocked() (map[string]Entry, error) {
 	return m, nil
 }
 
-func (r *Registry) saveLocked(entries map[string]Entry) error {
-	data, err := json.Marshal(entries)
+func (r *Registry) loadCapacityLocked() ([]CapacitySlot, error) {
+	data, err := r.root.ReadFile(capacityFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var slots []CapacitySlot
+	if err := json.Unmarshal(data, &slots); err != nil {
+		return nil, fmt.Errorf("parse capacity table: %w", err)
+	}
+	return slots, nil
+}
+
+func (r *Registry) saveJSONLocked(name string, v any) error {
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf(".%s.%d.tmp", registryFileName, time.Now().UnixNano())
+	tmp := fmt.Sprintf(".%s.%d.tmp", name, time.Now().UnixNano())
 	f, err := r.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
@@ -290,9 +471,19 @@ func (r *Registry) saveLocked(entries map[string]Entry) error {
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	if err := r.root.Rename(tmp, registryFileName); err != nil {
+	if err := r.root.Rename(tmp, name); err != nil {
 		_ = r.root.Remove(tmp)
 		return err
 	}
 	return nil
+}
+
+func newUUIDv4() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
