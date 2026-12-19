@@ -76,8 +76,34 @@ type CapacitySlot struct {
 	Family       model.FamilyID `json:"family"`
 	PID          int            `json:"pid"`
 	ChildPID     int            `json:"child_pid,omitzero"`
+	LockFile     string         `json:"lock_file,omitzero"`
 	OwnerTag     string         `json:"owner_tag,omitzero"`
 	StartedNs    int64          `json:"started_ns"`
+}
+
+// SlotGuard holds an exclusive per-slot lock file passed to the provider child via ExtraFiles
+// so capacity stays protected even if the wrapper dies before ChildPID is durably saved (GR-71).
+type SlotGuard struct {
+	file *os.File
+	name string
+}
+
+// File returns the underlying lock file for cmd.ExtraFiles.
+func (g *SlotGuard) File() *os.File {
+	if g == nil {
+		return nil
+	}
+	return g.file
+}
+
+// Close releases the parent process's handle to the slot lock file.
+func (g *SlotGuard) Close() error {
+	if g == nil || g.file == nil {
+		return nil
+	}
+	err := g.file.Close()
+	g.file = nil
+	return err
 }
 
 // CanonicalRepoPath resolves symlinks and cleans repoPath so path aliases share one
@@ -190,20 +216,30 @@ func (r *Registry) Close() error {
 // RepoPath returns the absolute primary repository path scoping this registry.
 func (r *Registry) RepoPath() string { return r.repoPath }
 
-// ReserveSlot reserves one cross-process family execution slot, reaping dead-PID slots (GR-51).
+// ReserveSlot reserves one cross-process family execution slot after reconciling registry.json
+// and capacity.json under sessions.lock and checking startup slot locks (GR-51, GR-71).
 func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, ownerTag string) error {
 	if maxWIP < 1 {
 		maxWIP = 1
 	}
 	return r.withFileLock(func() error {
+		entries, err := r.loadRegistryLocked()
+		if err != nil {
+			return err
+		}
 		slots, err := r.loadCapacityLocked()
 		if err != nil {
 			return err
 		}
+		slots, changed := r.reconcileCapacityLocked(entries, slots)
 		kept := make([]CapacitySlot, 0, len(slots)+1)
 		inUse := 0
 		for _, s := range slots {
 			if !r.slotIsAlive(s) {
+				if s.LockFile != "" {
+					_ = r.root.Remove(s.LockFile)
+				}
+				changed = true
 				continue
 			}
 			kept = append(kept, s)
@@ -212,6 +248,9 @@ func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, 
 			}
 		}
 		if inUse >= maxWIP {
+			if changed {
+				_ = r.saveJSONLocked(capacityFileName, kept)
+			}
 			return fmt.Errorf("%w: family %q (%d/%d)", ErrCapacityFull, family, inUse, maxWIP)
 		}
 		kept = append(kept, CapacitySlot{
@@ -225,28 +264,126 @@ func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, 
 	})
 }
 
-// ReleaseSlot frees the cross-process execution slot held by invocationID (GR-51).
+// AcquireSlotLock acquires an exclusive kernel flock for slotID and records LockFile on the slot
+// before spawning the provider subprocess so SIGKILL before SetChildPID cannot free capacity (GR-71).
+func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
+	if err := validateSlotID(slotID); err != nil {
+		return nil, err
+	}
+	lockName := "slot-" + slotID + ".lock"
+	var guard *SlotGuard
+	err := r.withFileLock(func() error {
+		slots, err := r.loadCapacityLocked()
+		if err != nil {
+			return err
+		}
+		idx := slices.IndexFunc(slots, func(s CapacitySlot) bool { return s.InvocationID == slotID })
+		if idx < 0 {
+			return fmt.Errorf("capacity slot %q not found", slotID)
+		}
+		f, err := openAndLockSlotFile(r.root, lockName)
+		if err != nil {
+			return err
+		}
+		slots[idx].LockFile = lockName
+		if err := r.saveJSONLocked(capacityFileName, slots); err != nil {
+			_ = unlockFile(f)
+			_ = f.Close()
+			return err
+		}
+		guard = &SlotGuard{file: f, name: lockName}
+		return nil
+	})
+	return guard, err
+}
+
+func validateSlotID(slotID string) error {
+	if slotID == "" || strings.ContainsAny(slotID, "/\\\x00") || slotID == "." || slotID == ".." {
+		return fmt.Errorf("invalid slot id %q", slotID)
+	}
+	return nil
+}
+
+func openAndLockSlotFile(root *os.Root, lockName string) (*os.File, error) {
+	f, err := openLockFile(root, lockName)
+	if err != nil {
+		return nil, err
+	}
+	locked, err := tryLockFile(f)
+	if err == nil && locked {
+		return f, nil
+	}
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w: slot lock %s already held", ErrCapacityFull, lockName)
+}
+
+// ReleaseSlot frees the cross-process execution slot held by invocationID while reconciling
+// other entries and protecting any surviving children (GR-51, GR-71).
 func (r *Registry) ReleaseSlot(invocationID string) error {
 	if invocationID == "" {
 		return nil
 	}
 	return r.withFileLock(func() error {
+		entries, err := r.loadRegistryLocked()
+		if err != nil {
+			return err
+		}
 		slots, err := r.loadCapacityLocked()
 		if err != nil {
 			return err
 		}
+		slots, _ = r.reconcileCapacityLocked(entries, slots)
 		kept := make([]CapacitySlot, 0, len(slots))
 		for _, s := range slots {
 			if s.InvocationID == invocationID {
+				if s.LockFile != "" {
+					_ = r.root.Remove(s.LockFile)
+				}
 				continue
 			}
 			if !r.slotIsAlive(s) {
+				if s.LockFile != "" {
+					_ = r.root.Remove(s.LockFile)
+				}
 				continue
 			}
 			kept = append(kept, s)
 		}
 		return r.saveJSONLocked(capacityFileName, kept)
 	})
+}
+
+func (r *Registry) reconcileCapacityLocked(entries map[string]Entry, slots []CapacitySlot) ([]CapacitySlot, bool) {
+	changed := false
+	for _, cur := range entries {
+		if cur.ChildPID == 0 || !r.aliveFn(cur.ChildPID) {
+			continue
+		}
+		if idx := matchCapacitySlotIndex(slots, cur); idx >= 0 {
+			if slots[idx].ChildPID != cur.ChildPID {
+				slots[idx].ChildPID = cur.ChildPID
+				changed = true
+			}
+			continue
+		}
+		tag := cur.SlotID
+		if tag == "" {
+			tag = cur.InvocationID
+		}
+		slots = append(slots, CapacitySlot{
+			InvocationID: tag,
+			Family:       cur.Family,
+			PID:          cur.ActivePID,
+			ChildPID:     cur.ChildPID,
+			OwnerTag:     "reconciled:" + cur.LogicalName,
+			StartedNs:    cur.ActiveStartedNs,
+		})
+		changed = true
+	}
+	return slots, changed
 }
 
 // Acquire claims exclusive execution of the exact SessionKey with a unique InvocationID token (GR-50, GR-52).
@@ -283,7 +420,34 @@ func (r *Registry) Acquire(meta Entry) (Entry, error) {
 }
 
 func (r *Registry) slotIsAlive(s CapacitySlot) bool {
-	return (s.PID != 0 && r.aliveFn(s.PID)) || (s.ChildPID != 0 && r.aliveFn(s.ChildPID))
+	if s.PID != 0 && r.aliveFn(s.PID) {
+		return true
+	}
+	if s.ChildPID != 0 && r.aliveFn(s.ChildPID) {
+		return true
+	}
+	// Startup window before durable ChildPID write: probe the child-inherited flock (GR-71).
+	if s.ChildPID == 0 && s.LockFile != "" {
+		return probeSlotLockAlive(r.root, s.LockFile)
+	}
+	return false
+}
+
+func probeSlotLockAlive(root *os.Root, lockName string) bool {
+	f, err := root.OpenFile(lockName, os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true // fail closed if lock file cannot be probed
+	}
+	defer func() { _ = f.Close() }()
+	locked, err := tryLockFile(f)
+	if err != nil || !locked {
+		return true
+	}
+	_ = unlockFile(f)
+	return false
 }
 
 func (r *Registry) entryHasLiveProcess(e Entry) bool {
@@ -574,7 +738,7 @@ func (r *Registry) saveJSONLocked(name string, v any) error {
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	return nil
+	return syncDir(r.root)
 }
 
 func newUUIDv4() (string, error) {

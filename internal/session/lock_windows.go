@@ -34,6 +34,13 @@ func unlockFile(f *os.File) error {
 	return err
 }
 
+// Windows unattended descendant locking is unsupported (GR-56, parked).
+func tryLockFile(*os.File) (bool, error) { return true, nil }
+func extraFilesForGuard(*os.File) []*os.File {
+	return nil
+}
+func syncDir(*os.Root) error { return nil }
+
 func pidAlive(pid int) bool {
 	if pid <= 0 {
 		return false
