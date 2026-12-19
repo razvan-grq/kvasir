@@ -1,6 +1,6 @@
 // Package brief manages adapter-owned shared context under <primaryRepo>/.kvasir/context/<stm>/.
 // It stores source snapshots, handoff briefs, delivery reports, and explicit decisions using
-// atomic *os.Root-confined writes that preserve revisions and confer ZERO bus authority.
+// locked, atomic *os.Root-confined writes that preserve revisions and confer ZERO bus authority.
 // Context lives outside `kvasir doctor` validation and `kvasir prune` cleanup.
 package brief
 
@@ -12,14 +12,22 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 // EnvContextDir is passed to every worker in every worktree pointing at the primary repo context dir.
 const EnvContextDir = "KVASIR_CONTEXT_DIR"
+
+const contextLockFile = ".lock"
+
+// ErrReportConflict is returned when publishing a different report at an already-written tuple (GR-55).
+var ErrReportConflict = errors.New("report already exists with different content at this tuple")
 
 // SourceSnapshot records untrusted external source material plus the owner's objective.
 type SourceSnapshot struct {
@@ -99,7 +107,7 @@ type ReviewPromptContext struct {
 	Decisions       []Decision       `json:"decisions"`
 }
 
-// Store provides *os.Root-confined atomic access to <primaryRepo>/.kvasir/context/.
+// Store provides *os.Root-confined locked atomic access to <primaryRepo>/.kvasir/context/.
 type Store struct {
 	baseDir string
 	root    *os.Root
@@ -135,34 +143,52 @@ func (s *Store) StimulusDir(stm model.StimulusID) (string, error) {
 	return filepath.Join(s.baseDir, string(stm)), nil
 }
 
-// PublishSource atomically writes source.json and archives its revision.
+// PublishSource atomically writes source.json and archives its revision under a cross-process lock (GR-53).
 func (s *Store) PublishSource(src SourceSnapshot) (SourceSnapshot, error) {
 	if err := validateSource(src); err != nil {
 		return SourceSnapshot{}, err
 	}
-	if err := s.ensureStmDirs(src.Stm); err != nil {
-		return SourceSnapshot{}, err
+	var out SourceSnapshot
+	err := s.withStmLock(src.Stm, func() error {
+		nextRev := s.nextSourceRevisionLocked(src.Stm)
+		src.Revision = nextRev
+		src.UntrustedEvidence = true
+		src.PublishedAtNs = time.Now().UTC().UnixNano()
+		revDir := path.Join(string(src.Stm), "revisions")
+		revPath := path.Join(revDir, fmt.Sprintf("source-r%d.json", src.Revision))
+		curPath := path.Join(string(src.Stm), "source.json")
+		if err := s.writeAtomicJSON(revPath, src); err != nil {
+			return err
+		}
+		if err := syncDir(s.root, revDir); err != nil {
+			return err
+		}
+		if err := s.writeAtomicJSON(curPath, src); err != nil {
+			return err
+		}
+		if err := syncDir(s.root, string(src.Stm)); err != nil {
+			return err
+		}
+		out = src
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) nextSourceRevisionLocked(stm model.StimulusID) int {
+	maxRev := 0
+	if cur, err := s.LoadSource(stm); err == nil && cur.Revision > maxRev {
+		maxRev = cur.Revision
 	}
-	cur, err := s.LoadSource(src.Stm)
-	switch {
-	case err == nil:
-		src.Revision = cur.Revision + 1
-	case !errors.Is(err, fs.ErrNotExist):
-		return SourceSnapshot{}, err
-	default:
-		src.Revision = 1
+	pattern := path.Join(string(stm), "revisions", "source-r*.json")
+	if names, err := fs.Glob(s.root.FS(), pattern); err == nil {
+		for _, n := range names {
+			if rev, ok := parseTrailingInt(path.Base(n), "source-r", ".json"); ok && rev > maxRev {
+				maxRev = rev
+			}
+		}
 	}
-	src.UntrustedEvidence = true
-	src.PublishedAtNs = time.Now().UTC().UnixNano()
-	revPath := path.Join(string(src.Stm), "revisions", fmt.Sprintf("source-r%d.json", src.Revision))
-	curPath := path.Join(string(src.Stm), "source.json")
-	if err := s.writeAtomicJSON(revPath, src); err != nil {
-		return SourceSnapshot{}, err
-	}
-	if err := s.writeAtomicJSON(curPath, src); err != nil {
-		return SourceSnapshot{}, err
-	}
-	return src, nil
+	return maxRev + 1
 }
 
 // LoadSource reads the latest source.json for stm.
@@ -177,44 +203,62 @@ func (s *Store) LoadSource(stm model.StimulusID) (SourceSnapshot, error) {
 	return src, nil
 }
 
-// PublishBrief validates consistency with the latest source snapshot, writes the brief atomically,
-// and preserves previous versions under revisions/.
+// PublishBrief validates consistency with the latest source snapshot, writes the brief atomically
+// under a cross-process lock, and preserves every archived version (GR-53).
 func (s *Store) PublishBrief(b Brief) (Brief, error) {
 	if err := validateBrief(b); err != nil {
 		return Brief{}, err
 	}
-	src, err := s.LoadSource(b.Stm)
-	if err != nil {
-		return Brief{}, fmt.Errorf("missing source snapshot for %s: %w", b.Stm, err)
+	var out Brief
+	err := s.withStmLock(b.Stm, func() error {
+		src, err := s.LoadSource(b.Stm)
+		if err != nil {
+			return fmt.Errorf("missing source snapshot for %s: %w", b.Stm, err)
+		}
+		if b.ObjectiveRevision == 0 {
+			b.ObjectiveRevision = src.Revision
+		}
+		if b.ObjectiveRevision != src.Revision {
+			return fmt.Errorf("brief objective_revision %d does not match source revision %d", b.ObjectiveRevision, src.Revision)
+		}
+		b.Version = s.nextBriefVersionLocked(b.Stm, b.HandoffID, b.Round)
+		b.PublishedAtNs = time.Now().UTC().UnixNano()
+		revDir := path.Join(string(b.Stm), "revisions")
+		revPath := path.Join(revDir, fmt.Sprintf("brief-%s-r%d-v%d.json", b.HandoffID, b.Round, b.Version))
+		curPath := briefRelPath(b.Stm, b.HandoffID, b.Round)
+		if err := s.writeAtomicJSON(revPath, b); err != nil {
+			return err
+		}
+		if err := syncDir(s.root, revDir); err != nil {
+			return err
+		}
+		if err := s.writeAtomicJSON(curPath, b); err != nil {
+			return err
+		}
+		if err := syncDir(s.root, path.Dir(curPath)); err != nil {
+			return err
+		}
+		out = b
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) nextBriefVersionLocked(stm model.StimulusID, hid model.HandoffID, round int) int {
+	maxVer := 0
+	if cur, err := s.LoadBrief(stm, hid, round); err == nil && cur.Version > maxVer {
+		maxVer = cur.Version
 	}
-	if b.ObjectiveRevision == 0 {
-		b.ObjectiveRevision = src.Revision
+	prefix := fmt.Sprintf("brief-%s-r%d-v", hid, round)
+	pattern := path.Join(string(stm), "revisions", prefix+"*.json")
+	if names, err := fs.Glob(s.root.FS(), pattern); err == nil {
+		for _, n := range names {
+			if v, ok := parseTrailingInt(path.Base(n), prefix, ".json"); ok && v > maxVer {
+				maxVer = v
+			}
+		}
 	}
-	if b.ObjectiveRevision != src.Revision {
-		return Brief{}, fmt.Errorf("brief objective_revision %d does not match source revision %d", b.ObjectiveRevision, src.Revision)
-	}
-	if err := s.ensureStmDirs(b.Stm); err != nil {
-		return Brief{}, err
-	}
-	existing, err := s.LoadBrief(b.Stm, b.HandoffID, b.Round)
-	switch {
-	case err == nil:
-		b.Version = existing.Version + 1
-	case !errors.Is(err, fs.ErrNotExist):
-		return Brief{}, err
-	default:
-		b.Version = 1
-	}
-	b.PublishedAtNs = time.Now().UTC().UnixNano()
-	revPath := path.Join(string(b.Stm), "revisions", fmt.Sprintf("brief-%s-r%d-v%d.json", b.HandoffID, b.Round, b.Version))
-	curPath := briefRelPath(b.Stm, b.HandoffID, b.Round)
-	if err := s.writeAtomicJSON(revPath, b); err != nil {
-		return Brief{}, err
-	}
-	if err := s.writeAtomicJSON(curPath, b); err != nil {
-		return Brief{}, err
-	}
-	return b, nil
+	return maxVer + 1
 }
 
 // LoadBrief reads the current brief for (stm, handoffID, round).
@@ -232,7 +276,7 @@ func (s *Store) LoadBrief(stm model.StimulusID, hid model.HandoffID, round int) 
 	return b, nil
 }
 
-// CheckBriefForWork verifies source and brief exist and agree on objective revision before work starts.
+// CheckBriefForWork verifies source and brief exist, match embedded IDs/round, and agree on objective revision.
 func (s *Store) CheckBriefForWork(stm model.StimulusID, hid model.HandoffID, round int) (SourceSnapshot, Brief, error) {
 	src, err := s.LoadSource(stm)
 	if err != nil {
@@ -242,29 +286,77 @@ func (s *Store) CheckBriefForWork(stm model.StimulusID, hid model.HandoffID, rou
 	if err != nil {
 		return SourceSnapshot{}, Brief{}, fmt.Errorf("context check failed: missing brief for %s round %d: %w", hid, round, err)
 	}
+	if b.Stm != stm || b.HandoffID != hid || b.Round != round {
+		return SourceSnapshot{}, Brief{}, fmt.Errorf("context check failed: brief identity (%s, %s, r%d) != (%s, %s, r%d)",
+			b.Stm, b.HandoffID, b.Round, stm, hid, round)
+	}
 	if b.ObjectiveRevision != src.Revision {
 		return SourceSnapshot{}, Brief{}, fmt.Errorf("context check failed: brief objective_revision %d != source revision %d", b.ObjectiveRevision, src.Revision)
 	}
 	return src, b, nil
 }
 
+// CheckBriefForAssignment additionally enforces that brief.Kind matches the assigned handoff kind (GR-54).
+func (s *Store) CheckBriefForAssignment(stm model.StimulusID, hid model.HandoffID, round int, kind model.HandoffKind) (SourceSnapshot, Brief, error) {
+	src, b, err := s.CheckBriefForWork(stm, hid, round)
+	if err != nil {
+		return SourceSnapshot{}, Brief{}, err
+	}
+	if b.Kind != kind {
+		return SourceSnapshot{}, Brief{}, fmt.Errorf("context check failed: brief kind %q != assigned kind %q for %s", b.Kind, kind, hid)
+	}
+	return src, b, nil
+}
+
 // PublishReport atomically writes a delivery report keyed by (handoff, round, epoch, commit).
+// Identical retries succeed idempotently; conflicting overwrites return ErrReportConflict (GR-55).
 func (s *Store) PublishReport(r Report) (Report, error) {
 	if err := validateReport(r); err != nil {
 		return Report{}, err
 	}
-	if err := s.ensureStmDirs(r.Stm); err != nil {
-		return Report{}, err
-	}
-	r.PublishedAtNs = time.Now().UTC().UnixNano()
-	if err := s.writeAtomicJSON(reportRelPath(r.Stm, r.HandoffID, r.Round, r.Epoch, r.Commit), r); err != nil {
-		return Report{}, err
-	}
-	return r, nil
+	var out Report
+	err := s.withStmLock(r.Stm, func() error {
+		rel := reportRelPath(r.Stm, r.HandoffID, r.Round, r.Epoch, r.Commit)
+		var existing Report
+		readErr := s.readJSON(rel, &existing)
+		switch {
+		case readErr == nil:
+			if reportsEqualExceptTime(existing, r) {
+				out = existing
+				return nil
+			}
+			return fmt.Errorf("%w: (%s, r%d, e%d, %s)", ErrReportConflict, r.HandoffID, r.Round, r.Epoch, r.Commit)
+		case !errors.Is(readErr, fs.ErrNotExist):
+			return readErr
+		}
+		r.PublishedAtNs = time.Now().UTC().UnixNano()
+		if err := s.writeAtomicJSON(rel, r); err != nil {
+			return err
+		}
+		if err := syncDir(s.root, path.Dir(rel)); err != nil {
+			return err
+		}
+		out = r
+		return nil
+	})
+	return out, err
 }
 
-// MatchAcceptedReport loads ONLY the report matching the accepted bus delivery tuple.
-// Missing or mismatched tuples return an error so stale reports are never consumed.
+func reportsEqualExceptTime(a, b Report) bool {
+	return a.Stm == b.Stm &&
+		a.HandoffID == b.HandoffID &&
+		a.Round == b.Round &&
+		a.Epoch == b.Epoch &&
+		a.Commit == b.Commit &&
+		a.Rationale == b.Rationale &&
+		a.Results == b.Results &&
+		slices.Equal(a.TestsRun, b.TestsRun) &&
+		slices.Equal(a.Uncertainties, b.Uncertainties) &&
+		slices.Equal(a.Findings, b.Findings)
+}
+
+// MatchAcceptedReport loads the report matching (stm, handoff, round, epoch, commit).
+// Callers validating against live bus deliveries MUST also run VerifyReportAgainstBus (GR-48).
 func (s *Store) MatchAcceptedReport(stm model.StimulusID, hid model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) (Report, error) {
 	if err := validateReportKey(stm, hid, round, epoch, commit); err != nil {
 		return Report{}, err
@@ -273,10 +365,64 @@ func (s *Store) MatchAcceptedReport(stm model.StimulusID, hid model.HandoffID, r
 	if err := s.readJSON(reportRelPath(stm, hid, round, epoch, commit), &r); err != nil {
 		return Report{}, fmt.Errorf("no matching report for (%s, r%d, e%d, %s): %w", hid, round, epoch, commit, err)
 	}
-	if r.HandoffID != hid || r.Round != round || r.Epoch != epoch || r.Commit != commit {
+	if r.Stm != stm || r.HandoffID != hid || r.Round != round || r.Epoch != epoch || r.Commit != commit {
 		return Report{}, fmt.Errorf("report tuple mismatch for %s", hid)
 	}
 	return r, nil
+}
+
+// VerifyReportAgainstBus confirms that (stm, hid, round, epoch, commit) corresponds to an
+// accepted bus delivery (or, when allowPriorRejection is true, a settled rejecting review
+// referenced for rework) so undelegated/superseded files never pass match-report (GR-48).
+func VerifyReportAgainstBus(
+	snap bus.Snapshot,
+	stm model.StimulusID,
+	hid model.HandoffID,
+	round int,
+	epoch model.ClaimEpoch,
+	commit model.CommitHash,
+	allowPriorRejection bool,
+) error {
+	h, ok := findHandoff(snap.Handoffs, hid)
+	if !ok || h.Stm != stm {
+		return fmt.Errorf("report tuple rejected: handoff %s is not delegated under %s", hid, stm)
+	}
+	if matchesAcceptedDelivery(h, round, epoch, commit) {
+		return nil
+	}
+	if allowPriorRejection && matchesReworkRejection(h, round, epoch, commit) {
+		return nil
+	}
+	return fmt.Errorf("report tuple rejected: (%s, r%d, e%d, %s) does not match accepted bus delivery", hid, round, epoch, commit)
+}
+
+func matchesAcceptedDelivery(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
+	if h.Status != model.HandoffDelivered && h.Status != model.HandoffSettled {
+		return false
+	}
+	if h.DeliveredCommit == nil || *h.DeliveredCommit != commit {
+		return false
+	}
+	return h.Round == round && h.ClaimEpoch == epoch
+}
+
+func matchesReworkRejection(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
+	if !h.Kind.IsReview() || h.Status != model.HandoffSettled || h.Verdict == nil || *h.Verdict != model.VerdictReject {
+		return false
+	}
+	if h.DeliveredCommit == nil || *h.DeliveredCommit != commit {
+		return false
+	}
+	return h.Round == round && h.ClaimEpoch == epoch
+}
+
+func findHandoff(list []model.Handoff, id model.HandoffID) (model.Handoff, bool) {
+	for i := range list {
+		if list[i].ID == id {
+			return list[i], true
+		}
+	}
+	return model.Handoff{}, false
 }
 
 // BuildReviewPromptContext builds initial review/tiebreak context WITHOUT implementation rationale.
@@ -297,7 +443,7 @@ func (s *Store) BuildReviewPromptContext(stm model.StimulusID, hid model.Handoff
 	}, nil
 }
 
-// AppendDecision appends an explicit owner/operator decision to decisions.jsonl (fsynced).
+// AppendDecision appends an explicit owner/operator decision to decisions.jsonl (locked & fsynced).
 func (s *Store) AppendDecision(d Decision) error {
 	if err := validateSeg("stimulus", string(d.Stm)); err != nil {
 		return err
@@ -305,29 +451,28 @@ func (s *Store) AppendDecision(d Decision) error {
 	if d.Actor == "" || strings.TrimSpace(d.Summary) == "" {
 		return errors.New("decision actor and summary are required")
 	}
-	if err := s.ensureStmDirs(d.Stm); err != nil {
-		return err
-	}
-	d.RecordedAt = time.Now().UTC().UnixNano()
-	line, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	line = append(line, '\n')
-	rel := path.Join(string(d.Stm), "decisions.jsonl")
-	f, err := s.root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(line); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return s.withStmLock(d.Stm, func() error {
+		d.RecordedAt = time.Now().UTC().UnixNano()
+		line, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		line = append(line, '\n')
+		rel := path.Join(string(d.Stm), "decisions.jsonl")
+		f, err := s.root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(line); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	})
 }
 
 // LoadDecisions returns all recorded decisions for stm.
@@ -355,6 +500,25 @@ func (s *Store) LoadDecisions(stm model.StimulusID) ([]Decision, error) {
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+func (s *Store) withStmLock(stm model.StimulusID, fn func() error) error {
+	if err := s.ensureStmDirs(stm); err != nil {
+		return err
+	}
+	lockRel := path.Join(string(stm), contextLockFile)
+	lf, err := s.root.OpenFile(lockRel, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = unlockFile(lf)
+		_ = lf.Close()
+	}()
+	if err := lockFile(lf); err != nil {
+		return err
+	}
+	return fn()
 }
 
 func (s *Store) ensureStmDirs(stm model.StimulusID) error {
@@ -409,6 +573,19 @@ func (s *Store) readJSON(relPath string, dst any) error {
 		return err
 	}
 	return json.Unmarshal(data, dst)
+}
+
+func parseTrailingInt(name, prefix, suffix string) (int, bool) {
+	mid, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return 0, false
+	}
+	numStr, ok := strings.CutSuffix(mid, suffix)
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.Atoi(numStr)
+	return v, err == nil && v > 0
 }
 
 func briefRelPath(stm model.StimulusID, hid model.HandoffID, round int) string {
