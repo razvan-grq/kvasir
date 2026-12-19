@@ -1,0 +1,259 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/razvan-grq/kvasir/internal/brief"
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/watch"
+)
+
+func TestLogicalNamesAndProviderFlags(t *testing.T) {
+	cases := []struct {
+		fam  model.FamilyID
+		role Role
+		hid  model.HandoffID
+		want string
+	}{
+		{"codex", RoleOwner, "", "codex-kvasir-sdk-776-owner"},
+		{"gemini", RoleImplement, "h01", "gemini-kvasir-sdk-776-implement-h01"},
+		{"claude", RoleVerify, "h02", "claude-kvasir-sdk-776-verify-h02"},
+		{"codex", RoleTiebreak, "h04", "codex-kvasir-sdk-776-tiebreak-h04"},
+	}
+	for _, tc := range cases {
+		if got := LogicalName(tc.fam, "kvasir-sdk", "776", tc.role, tc.hid); got != tc.want {
+			t.Fatalf("LogicalName(%s, %s) = %q, want %q", tc.fam, tc.role, got, tc.want)
+		}
+	}
+
+	// Explicit session IDs only — never --last or --continue.
+	for _, fam := range []string{"codex", "claude", "gemini"} {
+		assertExplicitSessionFlags(t, fam)
+	}
+}
+
+func assertExplicitSessionFlags(t *testing.T, fam string) {
+	t.Helper()
+	prov, err := BuiltinProvider(fam, "")
+	if err != nil {
+		t.Fatalf("BuiltinProvider(%s): %v", fam, err)
+	}
+	_, args, _, err := prov.BuildInvocation(InvocationRequest{
+		ProviderSessionID: "explicit-id-123", WorktreeDir: "/tmp/wt", Prompt: "hello",
+	})
+	if err != nil {
+		t.Fatalf("%s BuildInvocation: %v", fam, err)
+	}
+	if slices.Contains(args, "--last") || slices.Contains(args, "--continue") {
+		t.Fatalf("%s must never use --last/--continue, got %v", fam, args)
+	}
+	if !slices.Contains(args, "explicit-id-123") {
+		t.Fatalf("%s missing explicit session ID in %v", fam, args)
+	}
+}
+
+func TestRegistryOneActiveInvocationAndTakeover(t *testing.T) {
+	reg, err := OpenRegistry(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	reg.aliveFn = func(pid int) bool { return pid == 4242 }
+	reg.pidFn = func() int { return 4242 }
+
+	if _, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"}); err != nil {
+		t.Fatalf("first Acquire: %v", err)
+	}
+	if _, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"}); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("expected ErrSessionBusy, got %v", err)
+	}
+	if err := reg.Clear("s1", false); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("expected Clear without --force to refuse live PID, got %v", err)
+	}
+	if err := reg.Release("s1", "prov-uuid-1"); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	re, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"})
+	if err != nil || re.ProviderSessionID != "prov-uuid-1" {
+		t.Fatalf("expected preserved provider session ID after Release, got %+v err=%v", re, err)
+	}
+}
+
+type fakeBus struct {
+	mu       sync.Mutex
+	snap     bus.Snapshot
+	cfg      model.Config
+	claimRet model.Handoff
+	claims   int
+	releases []model.HandoffID
+}
+
+func (f *fakeBus) Status(context.Context) (bus.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snap, nil
+}
+
+func (f *fakeBus) LoadConfig(context.Context) (model.Config, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cfg, nil
+}
+
+func (f *fakeBus) Claim(context.Context, model.FamilyID) (model.Handoff, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claims++
+	return f.claimRet, nil
+}
+
+func (f *fakeBus) Release(_ context.Context, id model.HandoffID, _ model.FamilyID, _ model.ClaimEpoch, _ int64) (model.Handoff, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases = append(f.releases, id)
+	return model.Handoff{ID: id}, nil
+}
+
+type callRecord struct {
+	args []string
+	dir  string
+	env  []string
+}
+
+type fakeRunner struct {
+	mu      sync.Mutex
+	calls   []callRecord
+	results []ExecResult
+}
+
+func (r *fakeRunner) Run(_ context.Context, _ string, args []string, dir string, env []string) ExecResult {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, callRecord{args: args, dir: dir, env: env})
+	if len(r.results) > 0 {
+		res := r.results[0]
+		r.results = r.results[1:]
+		return res
+	}
+	return ExecResult{Stdout: []byte(`{"session_id":"sid-new"}`)}
+}
+
+func setupAdapter(t *testing.T, fb *fakeBus, fr *fakeRunner, fam string) (*WorkerAdapter, *brief.Store, *Registry) {
+	t.Helper()
+	repo := t.TempDir()
+	cs, err := brief.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	reg, err := OpenRegistry(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	prov, err := BuiltinProvider(fam, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = cs.PublishSource(brief.SourceSnapshot{
+		Stm: "STM-1", Provenance: "local://test", OwnerObjective: "Fix", AcceptanceCases: []string{"ok"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hid := range []model.HandoffID{"H-A", "H-B", "H-REV"} {
+		_, err = cs.PublishBrief(brief.Brief{
+			Stm: "STM-1", HandoffID: hid, Round: 1, ObjectiveRevision: 1,
+			Kind: model.KindImplement, Assignment: "do " + string(hid),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return NewWorkerAdapter(repo, fb, reg, cs, prov, fr), cs, reg
+}
+
+func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
+	fb := &fakeBus{
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 2}, "codex": {MaxWIP: 2}}},
+		snap: bus.Snapshot{
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-A", Stm: "STM-1", Status: model.HandoffReady}},
+		},
+		// KV-12 returns H-B even though wake hint named H-A!
+		claimRet: model.Handoff{ID: "H-B", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 1, ClaimEpoch: 3},
+	}
+	fr := &fakeRunner{}
+	ad, _, reg := setupAdapter(t, fb, fr, "gemini")
+
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-A"}); err != nil {
+		t.Fatalf("HandleWake ready: %v", err)
+	}
+	wantWT := "kvasir__STM-1__H-B__e3"
+	if len(fr.calls) != 1 || !strings.Contains(fr.calls[0].dir, wantWT) {
+		t.Fatalf("expected binding to returned H-B worktree %q, got %+v", wantWT, fr.calls)
+	}
+	hasCtx := slices.ContainsFunc(fr.calls[0].env, func(s string) bool { return strings.HasPrefix(s, brief.EnvContextDir+"=") })
+	if !hasCtx {
+		t.Fatalf("missing %s env var in %v", brief.EnvContextDir, fr.calls[0].env)
+	}
+
+	// Busy session on H-B releases claim immediately instead of queuing.
+	reg.aliveFn = func(pid int) bool { return pid == 999 }
+	reg.pidFn = func() int { return 999 }
+	_, _ = reg.Acquire(Entry{LogicalName: LogicalName("gemini", filepath.Base(ad.primaryRepo), "STM-1", RoleImplement, "H-B"), Family: "gemini", Provider: "gemini", Role: RoleImplement, Stm: "STM-1"})
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-A"}); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("expected ErrSessionBusy, got %v", err)
+	}
+	if !slices.Contains(fb.releases, "H-B") {
+		t.Fatalf("expected claim H-B to be released when session busy, releases=%v", fb.releases)
+	}
+
+	// Owner wake must NEVER call Claim.
+	claimsBefore := fb.claims
+	reg.aliveFn = func(int) bool { return false }
+	ownerAd, _, _ := setupAdapter(t, fb, fr, "codex")
+	if err := ownerAd.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeFailedSettle, Family: "codex", Stm: "STM-1", HandoffID: "H-B", FailedHead: "h1"}); err != nil {
+		t.Fatalf("HandleWake owner: %v", err)
+	}
+	if fb.claims != claimsBefore {
+		t.Fatalf("owner wake must never call Claim (before=%d after=%d)", claimsBefore, fb.claims)
+	}
+}
+
+func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
+	fb := &fakeBus{
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
+		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
+		claimRet: model.Handoff{ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Capability: "core", Round: 1, ClaimEpoch: 1, BaseCommit: "c1"},
+	}
+	fr := &fakeRunner{results: []ExecResult{
+		{Err: errors.New("session expired")},
+		{Stdout: []byte(`{"session_id":"sid-rebuilt"}`)},
+	}}
+	ad, _, reg := setupAdapter(t, fb, fr, "claude")
+	name := LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV")
+	_, _ = reg.Acquire(Entry{LogicalName: name, Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1"})
+	_ = reg.Release(name, "stale-old-id")
+
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); err != nil {
+		t.Fatalf("expected rebuild to succeed, got %v", err)
+	}
+	if len(fr.calls) != 2 {
+		t.Fatalf("expected 2 invocations (expired resume + fresh rebuild), got %d", len(fr.calls))
+	}
+	if slices.Contains(fr.calls[1].args, "stale-old-id") {
+		t.Fatalf("rebuilt invocation must not reuse expired session ID: %v", fr.calls[1].args)
+	}
+	prompt := fr.calls[1].args[len(fr.calls[1].args)-1]
+	if !strings.Contains(prompt, "Source-first rule") {
+		t.Fatalf("review prompt missing source-first instruction: %s", prompt)
+	}
+}
