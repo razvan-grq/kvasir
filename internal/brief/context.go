@@ -507,7 +507,7 @@ func (s *Store) withStmLock(stm model.StimulusID, fn func() error) error {
 		return err
 	}
 	lockRel := path.Join(string(stm), contextLockFile)
-	lf, err := s.root.OpenFile(lockRel, os.O_CREATE|os.O_RDWR, 0o600)
+	lf, err := s.openLockFile(lockRel)
 	if err != nil {
 		return err
 	}
@@ -519,6 +519,24 @@ func (s *Store) withStmLock(stm model.StimulusID, fn func() error) error {
 		return err
 	}
 	return fn()
+}
+
+// openLockFile retries transient fs.ErrNotExist errors from concurrent
+// openat(O_CREAT|O_NOFOLLOW) races on Darwin APFS while keeping *os.Root confinement.
+func (s *Store) openLockFile(rel string) (*os.File, error) {
+	var lastErr error
+	for range 8 {
+		f, err := s.root.OpenFile(rel, os.O_CREATE|os.O_RDWR, 0o600)
+		if err == nil {
+			return f, nil
+		}
+		lastErr = err
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return nil, lastErr
 }
 
 func (s *Store) ensureStmDirs(stm model.StimulusID) error {
