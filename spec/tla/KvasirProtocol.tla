@@ -1086,6 +1086,12 @@ Init ==
     /\ last_op = "init"
     /\ land_waiting = FALSE
 
+\* Named per-verb zombie action wrappers so TLC prints exact action labels on traces (TR-28 remainder)
+ZombieDeliverAny(id) == \E z \in h[id].zombies : ZombieDeliver(id, z[1], z[2])
+ZombieRenewAny(id) == \E z \in h[id].zombies : ZombieRenew(id, z[1], z[2])
+ZombieReleaseOrFailAny(id) == \E z \in h[id].zombies : ZombieReleaseOrFail(id, z[1], z[2])
+ZombieEscalateAny(id) == \E z \in h[id].zombies : ZombieEscalate(id, z[1], z[2])
+
 Next ==
     \/ RecoverPendingHead
     \/ OpenStimulus
@@ -1100,11 +1106,10 @@ Next ==
         DeliverImplement(id, gf, np)
     \/ \E id \in (VerifyIds \cup TiebreakIds) : \E vf \in ReviewOutcomes(id) :
         DeliverReview(id, vf[1], vf[2])
-    \/ \E id \in AllIds : \E z \in h[id].zombies :
-        \/ ZombieDeliver(id, z[1], z[2])
-        \/ ZombieRenew(id, z[1], z[2])
-        \/ ZombieReleaseOrFail(id, z[1], z[2])
-        \/ ZombieEscalate(id, z[1], z[2])
+    \/ \E id \in AllIds : ZombieDeliverAny(id)
+    \/ \E id \in AllIds : ZombieRenewAny(id)
+    \/ \E id \in AllIds : ZombieReleaseOrFailAny(id)
+    \/ \E id \in AllIds : ZombieEscalateAny(id)
     \/ \E id \in AllIds, ir \in (IF MutReleaseNoReofferCount THEN BOOLEAN ELSE {TRUE}) : ReleaseOrFail(id, ir)
     \/ \E id \in AllIds : Expire(id)
     \/ \E id \in ImplIds : SettleBegin(id)

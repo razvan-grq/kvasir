@@ -89,7 +89,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 
 - **Synced against:**
   - `spec/PROTOCOL-V2.md` (`0.1.2`, `Status: Frozen`, 161 lines, sha256 `d307a70f928e9ca840e09c610f5cb1ca8f294dd928f72a2ad6b3fb19f83c4312`, enforced automatically by `spec/tla/verify.sh`).
-  - `spec/tla/KvasirProtocol.tla` (sha256 `96d5fdd167e3f4cb63ad6ff66332589aa26386f3fce844e737815b391918e167`).
+  - `spec/tla/KvasirProtocol.tla` (sha256 `fc69cc089b7718effdf6a3456fea4404898517153b7f7e688ed68d6099eeb9da`).
   - `spec/tla/verify.sh` (sha256 `2fcb6d699c0165d49884d5dbe6dab3f067246f2c94eecda21f4de59e3fd9a3fa`).
   - `internal/bus/` *(to be mapped `file:line` in Step 3)*.
 - **State-space reductions in the model (`TR-19`):**

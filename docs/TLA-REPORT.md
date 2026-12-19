@@ -3,7 +3,7 @@
 - **Author:** `antigravity` | **Timestamp:** `2026-12-19T19:06+02:00` | **Commit:** *(pre-repo)* | **Status:** `verified` (`6/6` safety + `5/5` strategy liveness + `5/5` literal `KV-24` liveness PASS against frozen `PROTOCOL-V2.md` `0.1.2`; `20/20` single-guard mutation controls FAIL on exact exit code `12`/`13` + violation line under `-workers 1 -fp 1` & `20/20` PASS with toggle OFF)
 - **Verified against:**
   - `spec/PROTOCOL-V2.md` (`0.1.2`, `Status: Frozen`, 161 lines, `32,567` bytes [`+1,526` bytes over `0.1.1` across 18 lines implementing `L1`..`L14`], sha256 `d307a70f928e9ca840e09c610f5cb1ca8f294dd928f72a2ad6b3fb19f83c4312`)
-  - `spec/tla/KvasirProtocol.tla` (sha256 `96d5fdd167e3f4cb63ad6ff66332589aa26386f3fce844e737815b391918e167`)
+  - `spec/tla/KvasirProtocol.tla` (sha256 `fc69cc089b7718effdf6a3456fea4404898517153b7f7e688ed68d6099eeb9da`)
   - `spec/tla/verify.sh` (sha256 `2fcb6d699c0165d49884d5dbe6dab3f067246f2c94eecda21f4de59e3fd9a3fa`)
   - Benchmark environment (`TR-20(a)`, `TR-27`): `tla2tools.jar` v1.8.0 (`TLC2 Version 2026.12.16.022133`), OpenJDK `25.0.2` (`aarch64`, 10 cores / `-workers auto` = 10 for passing runs, `-workers 1 -fp 1` for deterministic failing controls, `7282 MB` heap)
 
