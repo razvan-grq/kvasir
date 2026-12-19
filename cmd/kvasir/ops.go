@@ -5,8 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -153,13 +151,13 @@ func cmdPrune(ctx context.Context, opts globalOpts, args []string) int {
 		if h.Status.IsActive() || h.ClaimEpoch == 0 {
 			continue
 		}
-		branch := fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, h.ClaimEpoch)
-		safeDir := filepath.Join(opts.repo, ".kvasir", "worktrees", branch)
-		if !dryRun {
-			_ = ga.RemoveWorktree(ctx, branch)
-			_ = os.RemoveAll(safeDir)
+		for ep := model.ClaimEpoch(1); ep <= h.ClaimEpoch; ep++ {
+			branch := fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, ep)
+			if !dryRun {
+				_ = ga.RemoveWorktree(ctx, branch)
+			}
+			pruned = append(pruned, branch)
 		}
-		pruned = append(pruned, branch)
 	}
 	return p.ok(map[string]any{"pruned": pruned, "dry_run": dryRun},
 		fmt.Sprintf("prune: %d terminal handoff worktrees (dry_run=%v)", len(pruned), dryRun), "")

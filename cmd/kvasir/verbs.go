@@ -239,6 +239,9 @@ func cmdRelease(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if id == "" || actor == "" {
+		return p.usageErr("--id and --actor are required", "Example: kvasir release --id H-0001 --actor gemini --epoch 1")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
@@ -262,6 +265,9 @@ func cmdFail(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if id == "" || actor == "" {
+		return p.usageErr("--id and --actor are required", "Example: kvasir fail --id H-0001 --actor gemini --epoch 1")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
@@ -283,6 +289,9 @@ func cmdRework(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if id == "" || actor == "" {
+		return p.usageErr("--id and --actor are required", "Example: kvasir rework --id H-0001 --actor claude")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
@@ -304,6 +313,9 @@ func cmdSettle(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if id == "" || actor == "" {
+		return p.usageErr("--id and --actor are required", "Example: kvasir settle --id H-0001 --actor claude")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
@@ -325,6 +337,9 @@ func cmdLand(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if stmID == "" || actor == "" {
+		return p.usageErr("--stm and --actor are required", "Example: kvasir land --stm STM-0001 --actor claude")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
@@ -358,6 +373,9 @@ func cmdEscalate(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if stmID == "" || actor == "" {
+		return p.usageErr("--stm and --actor are required", "Example: kvasir escalate --stm STM-0001 --actor human")
+	}
 	var hid *model.HandoffID
 	if id != "" {
 		v := model.HandoffID(id)
@@ -390,6 +408,9 @@ func cmdHalt(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if actor == "" || reason == "" {
+		return p.usageErr("--actor and --reason are required", "Example: kvasir halt --actor gemini --reason \"failing tests\"")
+	}
 	var sid *model.StimulusID
 	if stmID != "" {
 		v := model.StimulusID(stmID)
@@ -420,6 +441,9 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if reason == "" {
+		return p.usageErr("--reason is required", "Example: kvasir resume --actor human --mode cruise --confirm --reason \"resolved\"")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")

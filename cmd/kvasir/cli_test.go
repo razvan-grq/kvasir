@@ -134,4 +134,17 @@ func TestCLIExitCodesAndHaltResume(t *testing.T) {
 	if code, out, _ := runCLI(t, append(base, "watch", "--once")...); code != bus.ExitOK {
 		t.Fatalf("watch --once exit=%d out=%s", code, out)
 	}
+	assertUsageErrors(t, base)
+}
+
+func assertUsageErrors(t *testing.T, base []string) {
+	t.Helper()
+	for _, sub := range []string{"halt", "settle", "land"} {
+		if code, _, _ := runCLI(t, append(base, sub)...); code != bus.ExitUsage {
+			t.Fatalf("%s missing flags exit=%d, want %d", sub, code, bus.ExitUsage)
+		}
+	}
+	if code, out, _ := runCLI(t, append(base, "status", "--bogus")...); code != bus.ExitUsage || !strings.Contains(out, `"status":"error"`) {
+		t.Fatalf("bad flag with --json exit=%d out=%q", code, out)
+	}
 }

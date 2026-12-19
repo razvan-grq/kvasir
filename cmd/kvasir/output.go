@@ -122,9 +122,16 @@ func defaultFixHint(exitCode int) string {
 
 func parseSubFlags(opts globalOpts, name string, args []string, configure func(*flag.FlagSet)) bool {
 	fs := flag.NewFlagSet("kvasir "+name, flag.ContinueOnError)
-	fs.SetOutput(opts.stderr)
+	if opts.asJSON {
+		fs.SetOutput(io.Discard)
+	} else {
+		fs.SetOutput(opts.stderr)
+	}
 	configure(fs)
 	if err := fs.Parse(args); err != nil {
+		if opts.asJSON {
+			_ = newPrinter(opts).usageErr(err.Error(), "Run: kvasir "+name+" --help")
+		}
 		return false
 	}
 	return true
