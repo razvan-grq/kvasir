@@ -1,0 +1,142 @@
+package model
+
+// HasActiveReview reports whether any review handoff for (impl.ID, impl.Round)
+// is currently in ready or claimed status (§4.1 settle/rework guard, KV-19.1).
+func HasActiveReview(impl Handoff, candidates []Handoff) bool {
+	for i := range candidates {
+		r := &candidates[i]
+		if isMatchingRoundReview(impl, r) && (r.Status == HandoffReady || r.Status == HandoffClaimed) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReviewGateSatisfied evaluates KV-18 (0.1.2) on delivered implement handoff impl:
+//   - When !impl.RequiresVerify: settled reviews do not gate settle(impl) regardless of verdict (L5).
+//   - When impl.RequiresVerify: requires a settled governing review r (the settled tiebreak if one
+//     exists for (impl.ID, impl.Round, impl.DeliveredCommit), else the settled verify — falling back
+//     to settled verify if tiebreak terminated in dlq per TR-18) with r.Verdict == "approve",
+//     and NOT (verify rejected with fidelity >= "reproduced" while tiebreak approved with fidelity == "read").
+func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
+	if !impl.RequiresVerify {
+		return true
+	}
+	if impl.DeliveredCommit == nil {
+		return false
+	}
+	verify, tiebreak := findSettledReviews(impl, candidates)
+	governing := verify
+	if tiebreak != nil {
+		governing = tiebreak
+	}
+	if governing == nil || governing.Verdict == nil || *governing.Verdict != VerdictApprove {
+		return false
+	}
+	return !isReadTiebreakOverridden(verify, tiebreak)
+}
+
+// ApprovingReviewCommits returns the non-null delivered_commit hashes of all settled approving
+// reviews (verify and/or tiebreak) for (impl.ID, impl.Round, impl.DeliveredCommit) in deterministic
+// verify-then-tiebreak order (KV-19.1, TR-16).
+func ApprovingReviewCommits(impl Handoff, candidates []Handoff) []CommitHash {
+	if impl.DeliveredCommit == nil {
+		return nil
+	}
+	verify, tiebreak := findSettledReviews(impl, candidates)
+	var out []CommitHash
+	if isApprovedWithCommit(verify) {
+		out = append(out, *verify.DeliveredCommit)
+	}
+	if isApprovedWithCommit(tiebreak) && (len(out) == 0 || out[0] != *tiebreak.DeliveredCommit) {
+		out = append(out, *tiebreak.DeliveredCommit)
+	}
+	return out
+}
+
+// RejectingReproducerCommit computes h.reproducer_commit on rework(impl) under KV-18:
+// when the review gate is unsatisfied after a settled review for (impl.ID, impl.Round, impl.DeliveredCommit),
+// returns the governing rejecting review's delivered_commit when its touched_write is non-empty (else nil).
+func RejectingReproducerCommit(impl Handoff, candidates []Handoff) *CommitHash {
+	if impl.DeliveredCommit == nil {
+		return nil
+	}
+	verify, tiebreak := findSettledReviews(impl, candidates)
+	if verify == nil && tiebreak == nil {
+		return nil
+	}
+	if isReviewApproved(verify, tiebreak) {
+		return nil
+	}
+	rej := selectRejectingReview(verify, tiebreak)
+	if rej == nil || len(rej.TouchedWrite) == 0 || rej.DeliveredCommit == nil {
+		return nil
+	}
+	c := *rej.DeliveredCommit
+	return &c
+}
+
+func isMatchingRoundReview(impl Handoff, r *Handoff) bool {
+	if !r.Kind.IsReview() || r.ParentID == nil {
+		return false
+	}
+	return *r.ParentID == impl.ID && r.Round == impl.Round
+}
+
+func findSettledReviews(impl Handoff, candidates []Handoff) (verify, tiebreak *Handoff) {
+	for i := range candidates {
+		r := &candidates[i]
+		if !isSettledCommitReview(impl, r) {
+			continue
+		}
+		if r.Kind == KindVerify {
+			verify = r
+		} else if r.Kind == KindTiebreak {
+			tiebreak = r
+		}
+	}
+	return verify, tiebreak
+}
+
+func isSettledCommitReview(impl Handoff, r *Handoff) bool {
+	if r.Status != HandoffSettled || !isMatchingRoundReview(impl, r) {
+		return false
+	}
+	return impl.DeliveredCommit != nil && r.BaseCommit == *impl.DeliveredCommit
+}
+
+func isReadTiebreakOverridden(verify, tiebreak *Handoff) bool {
+	if verify == nil || tiebreak == nil {
+		return false
+	}
+	if verify.Verdict == nil || *verify.Verdict != VerdictReject {
+		return false
+	}
+	return verify.Evidence.Fidelity.Rank() >= FidelityReproduced.Rank() &&
+		tiebreak.Evidence.Fidelity == FidelityRead
+}
+
+func isApprovedWithCommit(r *Handoff) bool {
+	return r != nil && r.Verdict != nil && *r.Verdict == VerdictApprove && r.DeliveredCommit != nil
+}
+
+func isReviewApproved(verify, tiebreak *Handoff) bool {
+	governing := verify
+	if tiebreak != nil {
+		governing = tiebreak
+	}
+	if governing == nil || governing.Verdict == nil || *governing.Verdict != VerdictApprove {
+		return false
+	}
+	return !isReadTiebreakOverridden(verify, tiebreak)
+}
+
+func selectRejectingReview(verify, tiebreak *Handoff) *Handoff {
+	if tiebreak != nil && tiebreak.Verdict != nil && *tiebreak.Verdict == VerdictReject {
+		return tiebreak
+	}
+	if verify != nil && verify.Verdict != nil && *verify.Verdict == VerdictReject {
+		return verify
+	}
+	return nil
+}

@@ -1,0 +1,29 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - errorlint
+    - exhaustive
+    - gocritic
+    - gocyclo
+    - govet
+    - nilerr
+    - nolintlint
+    - perfsprint
+    - prealloc
+    - revive
+    - staticcheck
+  settings:
+    gocyclo:
+      min-complexity: 10
+    exhaustive:
+      default-signifies-exhaustive: false
+    nolintlint:
+      require-specific: true
+      require-explanation: true
+
+formatters:
+  enable:
+    - gofumpt
