@@ -136,8 +136,12 @@ func applyReofferFields(
 		h.TriedFamilies = nil
 	}
 	clampedRetry := max(0, min(retryAfterS, limits.DefaultClaimTTLS))
-	expBackoff := limits.BaseBackoffS << (h.ReofferCount - 1)
-	backoff := max(clampedRetry, min(limits.DefaultClaimTTLS, expBackoff))
+	expBackoff := limits.DefaultClaimTTLS
+	shift := max(h.ReofferCount-1, 0)
+	if shift < 62 && limits.BaseBackoffS <= limits.DefaultClaimTTLS>>shift {
+		expBackoff = limits.BaseBackoffS << shift
+	}
+	backoff := max(clampedRetry, expBackoff)
 	h.ReadySinceNs = state.LastNowNs
 	h.ReadyAfterNs = max(state.DrainUntilNs, state.LastNowNs+backoff*1e9)
 }

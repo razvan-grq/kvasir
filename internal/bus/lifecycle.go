@@ -72,8 +72,8 @@ func (b *Bus) commitOpenStimulus(
 }
 
 func (b *Bus) checkOpenLimits(stmID model.StimulusID, cfg model.Config) error {
-	if stmID == "" {
-		return errConflict("KV-01", "stimulus id must not be empty")
+	if err := validateRecordID("stimulus", string(stmID)); err != nil {
+		return err
 	}
 	stimuli, err := b.store.listStimuli()
 	if err != nil {
@@ -158,6 +158,9 @@ func (b *Bus) checkDelegatePreconditions(state *model.Bus, stm model.Stimulus, r
 	}
 	if stm.Status != model.StimulusActive {
 		return errConflict("KV-01", "stimulus %s is %s, not active", stm.ID, stm.Status)
+	}
+	if err := validateRecordID("handoff", string(req.ID)); err != nil {
+		return err
 	}
 	if !req.Kind.Valid() {
 		return errConflict("KV-11", "invalid handoff kind %q", req.Kind)
@@ -544,6 +547,9 @@ func (b *Bus) commitRenew(
 	actor model.FamilyID,
 	out *model.Handoff,
 ) error {
+	if h.ClaimedAtNs == nil {
+		return errConflict("KV-14", "handoff %s missing claimed_at_ns", h.ID)
+	}
 	now := max(b.clock.NowNs(), state.LastNowNs)
 	hardDeadline := *h.ClaimedAtNs + h.LeaseCapS*1e9
 	if now >= hardDeadline || h.RenewCount >= cfg.Limits.MaxRenewals {
@@ -582,6 +588,7 @@ type DeliverRequest struct {
 // Deliver validates commit ancestry, scope containment, evidence floor, and verdict (KV-17).
 func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, error) {
 	var out model.Handoff
+	var pruneBranch string
 	err := b.withBusLock(ctx, func() error {
 		state, err := b.store.loadBus()
 		if err != nil {
@@ -605,8 +612,12 @@ func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, e
 		if err != nil {
 			return err
 		}
-		return b.commitDeliver(ctx, &state, cfg, &h, req, diff, &out)
+		return b.commitDeliver(&state, cfg, &h, req, diff, &out, &pruneBranch)
 	})
+	if err == nil && pruneBranch != "" {
+		// KV-03: prune review worktree outside bus.lock.
+		_ = b.git.RemoveWorktree(ctx, pruneBranch)
+	}
 	return out, err
 }
 
@@ -636,13 +647,13 @@ func (b *Bus) checkDeliverGitGuards(ctx context.Context, cfg model.Config, h mod
 }
 
 func (b *Bus) commitDeliver(
-	ctx context.Context,
 	state *model.Bus,
 	cfg model.Config,
 	h *model.Handoff,
 	req DeliverRequest,
 	diff DiffSummary,
 	out *model.Handoff,
+	pruneBranch *string,
 ) error {
 	overlapsRisk := model.ScopesOverlap(h.WriteScope, cfg.RiskPaths) || model.ScopeOverlapsAnyPath(cfg.RiskPaths, diff.TouchedWrite)
 	minEv := cfg.MinEvidenceFor(h.Kind, h.Capability, overlapsRisk)
@@ -665,7 +676,7 @@ func (b *Bus) commitDeliver(
 	toStatus := model.HandoffDelivered
 	if h.Kind.IsReview() {
 		toStatus = model.HandoffSettled
-		_ = b.git.RemoveWorktree(ctx, worktreeBranch(h.Stm, h.ID, h.ClaimEpoch))
+		*pruneBranch = worktreeBranch(h.Stm, h.ID, h.ClaimEpoch)
 	}
 	h.Status = toStatus
 	if err := b.updateGateOnDeliver(state, cfg, h, overlapsRisk); err != nil {
@@ -730,6 +741,8 @@ func populateDeliveryEvent(ev *model.Event, h *model.Handoff) {
 	ev.SliceLOC = intPtr(h.SliceLOC)
 	ev.Findings = slices.Clone(h.Findings)
 	ev.OpenHighFindings = intPtr(model.CountOpenHighFindings(h.Findings))
+	ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
+	ev.BranchAgeS = int64Ptr(max(ageS, 0))
 }
 
 func validateFindings(findings []model.Finding) error {

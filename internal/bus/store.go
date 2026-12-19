@@ -115,7 +115,7 @@ func (s *store) writeJSONAtomic(relPath string, v any) error {
 	if dir == "." {
 		tmpName = fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano())
 	}
-	f, err := s.root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := s.root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("create temp %s: %w", tmpName, err)
 	}
@@ -166,21 +166,46 @@ func (s *store) saveBus(b model.Bus) error {
 	return s.writeJSONAtomic(busFileName, b)
 }
 
-func stimulusPath(id model.StimulusID) string {
-	return path.Join(stimuliDir, string(id)+".json")
+// validateRecordID rejects empty IDs, path separators, dotfiles, and traversal segments
+// so record names can never escape stimuli/, handoffs/, or dlq/ inside *os.Root (KV-03).
+func validateRecordID(kind, id string) error {
+	if id == "" || id == "." || id == ".." || strings.HasPrefix(id, ".") {
+		return errConflict("KV-03", "invalid %s id %q", kind, id)
+	}
+	if strings.ContainsAny(id, "/\\\x00") {
+		return errConflict("KV-03", "invalid %s id %q: must be a single path segment", kind, id)
+	}
+	return nil
 }
 
-func handoffPath(id model.HandoffID) string {
-	return path.Join(handoffsDir, string(id)+".json")
+func stimulusPath(id model.StimulusID) (string, error) {
+	if err := validateRecordID("stimulus", string(id)); err != nil {
+		return "", err
+	}
+	return path.Join(stimuliDir, string(id)+".json"), nil
 }
 
-func dlqPath(id model.HandoffID) string {
-	return path.Join(dlqDir, string(id)+".json")
+func handoffPath(id model.HandoffID) (string, error) {
+	if err := validateRecordID("handoff", string(id)); err != nil {
+		return "", err
+	}
+	return path.Join(handoffsDir, string(id)+".json"), nil
+}
+
+func dlqPath(id model.HandoffID) (string, error) {
+	if err := validateRecordID("handoff", string(id)); err != nil {
+		return "", err
+	}
+	return path.Join(dlqDir, string(id)+".json"), nil
 }
 
 func (s *store) loadStimulus(id model.StimulusID) (model.Stimulus, error) {
+	p, err := stimulusPath(id)
+	if err != nil {
+		return model.Stimulus{}, err
+	}
 	var stm model.Stimulus
-	err := s.readJSON(stimulusPath(id), &stm)
+	err = s.readJSON(p, &stm)
 	if errors.Is(err, fs.ErrNotExist) {
 		return model.Stimulus{}, errNotFound("KV-01", "stimulus %q not found", id)
 	}
@@ -188,19 +213,31 @@ func (s *store) loadStimulus(id model.StimulusID) (model.Stimulus, error) {
 }
 
 func (s *store) saveStimulus(stm model.Stimulus) error {
-	return s.writeJSONAtomic(stimulusPath(stm.ID), stm)
+	p, err := stimulusPath(stm.ID)
+	if err != nil {
+		return err
+	}
+	return s.writeJSONAtomic(p, stm)
 }
 
 func (s *store) loadHandoff(id model.HandoffID) (model.Handoff, error) {
+	hp, err := handoffPath(id)
+	if err != nil {
+		return model.Handoff{}, err
+	}
+	dp, err := dlqPath(id)
+	if err != nil {
+		return model.Handoff{}, err
+	}
 	var h model.Handoff
-	err := s.readJSON(handoffPath(id), &h)
+	err = s.readJSON(hp, &h)
 	if err == nil {
 		return h, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return model.Handoff{}, err
 	}
-	err = s.readJSON(dlqPath(id), &h)
+	err = s.readJSON(dp, &h)
 	if errors.Is(err, fs.ErrNotExist) {
 		return model.Handoff{}, errNotFound("KV-03", "handoff %q not found", id)
 	}
@@ -208,17 +245,25 @@ func (s *store) loadHandoff(id model.HandoffID) (model.Handoff, error) {
 }
 
 func (s *store) saveHandoff(h model.Handoff) error {
+	hp, err := handoffPath(h.ID)
+	if err != nil {
+		return err
+	}
 	if h.Status == model.HandoffDLQ {
-		if err := s.writeJSONAtomic(dlqPath(h.ID), h); err != nil {
+		dp, err := dlqPath(h.ID)
+		if err != nil {
 			return err
 		}
-		err := s.root.Remove(handoffPath(h.ID))
+		if err := s.writeJSONAtomic(dp, h); err != nil {
+			return err
+		}
+		err = s.root.Remove(hp)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	return s.writeJSONAtomic(handoffPath(h.ID), h)
+	return s.writeJSONAtomic(hp, h)
 }
 
 func (s *store) listStimuli() ([]model.Stimulus, error) {

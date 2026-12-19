@@ -346,6 +346,32 @@ func TestPreClaimExpireSweepHaltResetAndRace(t *testing.T) {
 	assertValidTrace(t, dir)
 }
 
+func TestRejectsTraversalRecordIDs(t *testing.T) {
+	t.Parallel()
+	b, _, _, _, _ := openTestBus(t)
+	ctx := t.Context()
+
+	for _, bad := range []model.StimulusID{"", ".", "..", "../bus", "a/b", ".hidden"} {
+		if _, err := b.OpenStimulus(ctx, bad, "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+			t.Fatalf("OpenStimulus(%q) should fail with ExitConflict, got %v", bad, err)
+		}
+	}
+	if _, err := b.OpenStimulus(ctx, "STM-SAFE", "claude"); err != nil {
+		t.Fatalf("OpenStimulus(STM-SAFE): %v", err)
+	}
+	for _, bad := range []model.HandoffID{"", ".", "..", "../bus", "a/b", ".hidden"} {
+		_, err := b.Delegate(ctx, bus.DelegateRequest{
+			ID: bad, Stm: "STM-SAFE", Actor: "claude", DedupeKey: model.DedupeKey("k-" + string(bad)),
+			Kind: model.KindImplement, Capability: "core",
+			WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("pkg/a.go")},
+			Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
+		})
+		if bus.ExitCodeOf(err) != bus.ExitConflict {
+			t.Fatalf("Delegate(%q) should fail with ExitConflict, got %v", bad, err)
+		}
+	}
+}
+
 func runConcurrentDelegates(ctx context.Context, b *bus.Bus) {
 	var wg sync.WaitGroup
 	for i := range 6 {
