@@ -1,0 +1,184 @@
+// Command kvasir is the thin dual human/agent CLI for Kvasir Protocol 0.1.2.
+package main
+
+import (
+	"context"
+	"encoding/json/v2"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/worktree"
+)
+
+const version = "0.1.2"
+
+type globalOpts struct {
+	repo     string
+	asJSON   bool
+	lockWait time.Duration
+	stdout   io.Writer
+	stderr   io.Writer
+}
+
+type cmdHandler func(ctx context.Context, opts globalOpts, args []string) int
+
+func main() {
+	os.Exit(runMain())
+}
+
+func runMain() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+}
+
+// Run executes the kvasir CLI and returns a semantic exit code (better-cli #2).
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	opts, rest, code := parseGlobalArgs(args, stdout, stderr)
+	if code >= 0 {
+		return code
+	}
+	if len(rest) == 0 {
+		printRootHelp(stderr)
+		return bus.ExitUsage
+	}
+	sub := rest[0]
+	if sub == "help" || sub == "-h" || sub == "--help" {
+		printRootHelp(stdout)
+		return bus.ExitOK
+	}
+	if sub == "version" || sub == "--version" {
+		p := newPrinter(opts)
+		return p.ok(map[string]string{"version": version, "protocol": "0.1.2"}, "kvasir "+version+" (protocol 0.1.2)", "")
+	}
+	handlers := commandRegistry()
+	fn, ok := handlers[sub]
+	if !ok {
+		p := newPrinter(opts)
+		return p.usageErr(fmt.Sprintf("unknown command %q", sub), "Run: kvasir --help")
+	}
+	return fn(ctx, opts, rest[1:])
+}
+
+func commandRegistry() map[string]cmdHandler {
+	return map[string]cmdHandler{
+		"init":     cmdInit,
+		"status":   cmdStatus,
+		"watch":    cmdWatch,
+		"doctor":   cmdDoctor,
+		"prune":    cmdPrune,
+		"open":     cmdOpen,
+		"delegate": cmdDelegate,
+		"claim":    cmdClaim,
+		"renew":    cmdRenew,
+		"deliver":  cmdDeliver,
+		"release":  cmdRelease,
+		"fail":     cmdFail,
+		"rework":   cmdRework,
+		"settle":   cmdSettle,
+		"land":     cmdLand,
+		"escalate": cmdEscalate,
+		"halt":     cmdHalt,
+		"resume":   cmdResume,
+		"reset":    cmdReset,
+	}
+}
+
+func parseGlobalArgs(args []string, stdout, stderr io.Writer) (globalOpts, []string, int) {
+	defaultRepo := os.Getenv("KVASIR_REPO")
+	if defaultRepo == "" {
+		defaultRepo = "."
+	}
+	opts := globalOpts{
+		repo:     defaultRepo,
+		lockWait: bus.DefaultLockWait,
+		stdout:   stdout,
+		stderr:   stderr,
+	}
+	fs := flag.NewFlagSet("kvasir", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&opts.repo, "repo", opts.repo, "repository root directory (env: KVASIR_REPO)")
+	fs.BoolVar(&opts.asJSON, "json", false, "emit structured JSON envelope on stdout")
+	fs.DurationVar(&opts.lockWait, "lock-wait", opts.lockWait, "bounded wait on merge.lock before exit 75")
+	fs.Usage = func() { printRootHelp(stderr) }
+	if err := fs.Parse(args); err != nil {
+		return opts, nil, bus.ExitUsage
+	}
+	return opts, fs.Args(), -1
+}
+
+func openBus(opts globalOpts) (*bus.Bus, *worktree.GitAdapter, error) {
+	busDir := filepath.Join(opts.repo, ".kvasir")
+	target := readTargetBranchHint(opts.repo)
+	ga := worktree.NewGitAdapter(opts.repo, target)
+	loader := worktree.NewTOMLConfigLoader(ga)
+	holds, err := worktree.LoadHoldoutProvider(opts.repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	runner := worktree.NewExecRunner(ga.IntegrationWorktreeDir)
+	notify := func(lockName string, waited time.Duration) {
+		_, _ = fmt.Fprintf(opts.stderr, "waiting for %s (%s elapsed)...\n", lockName, waited.Round(time.Millisecond))
+	}
+	b, err := bus.Open(busDir, bus.Options{
+		Git:          ga,
+		ConfigLoader: loader,
+		Holdouts:     holds,
+		Runner:       runner,
+		LockWait:     opts.lockWait,
+		OnLockWait:   notify,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return b, ga, nil
+}
+
+func readTargetBranchHint(repoDir string) string {
+	data, err := os.ReadFile(filepath.Join(repoDir, ".kvasir", "bus.json"))
+	if err != nil {
+		return "main"
+	}
+	var hdr struct {
+		TargetBranch string `json:"target_branch"`
+	}
+	if err := json.Unmarshal(data, &hdr); err != nil || hdr.TargetBranch == "" {
+		return "main"
+	}
+	return hdr.TargetBranch
+}
+
+func printRootHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `kvasir — local-first, capability-routed multi-family coordination bus (Protocol 0.1.2)
+
+USAGE
+  kvasir [global flags] <command> [command flags]
+
+EXAMPLES
+  kvasir init --branch main --write-config     Initialize .kvasir/ and starter kvasir.toml
+  kvasir open --stm STM-0001 --actor claude    Open a new stimulus owned by claude
+  kvasir claim --actor gemini --json           Claim the highest-WSJF ready handoff
+
+GLOBAL FLAGS
+  --repo string        Repository root directory (env: KVASIR_REPO, default ".")
+  --json               Emit structured JSON envelope on stdout
+  --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)
+
+OPERATIONAL COMMANDS
+  init, status, watch, doctor, prune, version, help
+
+PROTOCOL VERBS (0.1.2)
+  open, delegate, claim, renew, deliver, release, fail, rework,
+  settle, land, escalate, halt, resume, reset
+
+EXIT CODES
+  0 OK | 1 Internal | 2 Usage | 3 Not found | 4 Forbidden | 5 Conflict | 75 Lock busy | 78 Config
+`)
+}

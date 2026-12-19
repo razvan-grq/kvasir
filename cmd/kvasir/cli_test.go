@@ -1,0 +1,137 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/worktree"
+)
+
+func runCLI(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(t.Context(), args, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func setupGitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", dir}, args...)
+		cmd := exec.CommandContext(t.Context(), "git", full...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	git("config", "user.email", "test@kvasir.local")
+	git("config", "user.name", "Kvasir CLI Test")
+
+	// Use `true` for integration_cmd so settle/land execute fast in unit tests.
+	cfg := strings.Replace(worktree.DefaultStarterConfigTOML("main"), `["go", "test", "./..."]`, `["true"]`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "kvasir.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "initial")
+	return dir
+}
+
+func assertJSONOK(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	var env map[string]any
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatalf("invalid JSON stdout %q: %v", raw, err)
+	}
+	if env["status"] != "ok" {
+		t.Fatalf("expected status=ok, got %v", env)
+	}
+	return env
+}
+
+func mustRunOK(t *testing.T, base []string, args ...string) string {
+	t.Helper()
+	code, out, stderr := runCLI(t, append(append([]string{}, base...), args...)...)
+	if code != bus.ExitOK {
+		t.Fatalf("kvasir %v exit=%d stdout=%s stderr=%s", args, code, out, stderr)
+	}
+	return out
+}
+
+func TestCLIEndToEndLifecycleAndDoctor(t *testing.T) {
+	dir := setupGitRepo(t)
+	base := []string{"--repo", dir, "--json"}
+
+	mustRunOK(t, base, "init", "--branch", "main", "--dry-run")
+	assertJSONOK(t, mustRunOK(t, base, "init", "--branch", "main"))
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "k1",
+		"--kind", "implement", "--cap", "core", "--write", "hello.txt", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	mustRunOK(t, base, "renew", "--id", "H-1", "--actor", "gemini", "--epoch", "1")
+
+	commit := commitInClaimWorktree(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
+		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
+	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
+	assertJSONOK(t, mustRunOK(t, base, "doctor"))
+	mustRunOK(t, base, "status")
+	assertJSONOK(t, mustRunOK(t, base, "prune", "--dry-run"))
+}
+
+func commitInClaimWorktree(t *testing.T, wtDir string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(wtDir, "hello.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatalf("write worktree file: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "-C", wtDir, "commit", "-am", "update hello")
+	if outB, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit worktree: %v\n%s", err, outB)
+	}
+	revOut, err := exec.CommandContext(t.Context(), "git", "-C", wtDir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("rev-parse: %v", err)
+	}
+	return strings.TrimSpace(string(revOut))
+}
+
+func TestCLIExitCodesAndHaltResume(t *testing.T) {
+	dir := setupGitRepo(t)
+	base := []string{"--repo", dir, "--json"}
+
+	if code, _, _ := runCLI(t, "--json", "nope"); code != bus.ExitUsage {
+		t.Fatalf("unknown cmd exit=%d, want %d", code, bus.ExitUsage)
+	}
+	if code, out, _ := runCLI(t, append(base, "init", "--branch", "main")...); code != bus.ExitOK {
+		t.Fatalf("init exit=%d out=%s", code, out)
+	}
+	// Non-human resume returns ExitForbidden (4).
+	if code, _, _ := runCLI(t, append(base, "resume", "--actor", "claude", "--mode", "cruise", "--reason", "x")...); code != bus.ExitForbidden {
+		t.Fatalf("non-human resume exit=%d, want %d", code, bus.ExitForbidden)
+	}
+	// halt -> open refused while incident -> human resume -> watch --once.
+	if code, out, _ := runCLI(t, append(base, "halt", "--actor", "gemini", "--reason", "check")...); code != bus.ExitOK {
+		t.Fatalf("halt exit=%d out=%s", code, out)
+	}
+	if code, _, _ := runCLI(t, append(base, "open", "--stm", "STM-2", "--actor", "claude")...); code != bus.ExitConflict {
+		t.Fatalf("open in incident exit=%d, want %d", code, bus.ExitConflict)
+	}
+	if code, out, _ := runCLI(t, append(base, "resume", "--actor", "human", "--mode", "cruise", "--confirm", "--reason", "fixed")...); code != bus.ExitOK {
+		t.Fatalf("resume exit=%d out=%s", code, out)
+	}
+	if code, out, _ := runCLI(t, append(base, "watch", "--once")...); code != bus.ExitOK {
+		t.Fatalf("watch --once exit=%d out=%s", code, out)
+	}
+}
