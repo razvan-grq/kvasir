@@ -1,0 +1,324 @@
+package bus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/model"
+)
+
+const (
+	// DefaultLockWait is the bounded wait on merge.lock before returning ExitLockBusy (75) (§13.5).
+	DefaultLockWait = 30 * time.Second
+	// DefaultBusLockWait is the bounded wait on bus.lock for short metadata critical sections.
+	DefaultBusLockWait = 5 * time.Second
+	// integrationRefPrefix is the KV-05 branch prefix for Kvasir-managed refs.
+	integrationRefPrefix = "refs/heads/kvasir/"
+)
+
+// Options configures a Bus instance using functional options (no boolean flags).
+type Options struct {
+	Clock        Clock
+	Git          GitRepo
+	ConfigLoader ConfigLoader
+	Holdouts     HoldoutProvider
+	Runner       Runner
+	LockWait     time.Duration
+	BusLockWait  time.Duration
+	OnLockWait   LockWaitNotifier
+}
+
+// Bus coordinates Kvasir Protocol 0.1.2 state transitions against an *os.Root-confined .kvasir/ directory.
+type Bus struct {
+	dir     string
+	store   *store
+	clock   Clock
+	git     GitRepo
+	configs ConfigLoader
+	holds   HoldoutProvider
+	runner  Runner
+	cfg     model.Config
+
+	lockWait    time.Duration
+	busLockWait time.Duration
+	onLockWait  LockWaitNotifier
+}
+
+// Open attaches to an existing .kvasir/ directory (or creates subdirectories if initializing).
+func Open(dir string, opts Options) (*Bus, error) {
+	s, err := openStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	b := &Bus{
+		dir:         dir,
+		store:       s,
+		clock:       opts.Clock,
+		git:         opts.Git,
+		configs:     opts.ConfigLoader,
+		holds:       opts.Holdouts,
+		runner:      opts.Runner,
+		lockWait:    opts.LockWait,
+		busLockWait: opts.BusLockWait,
+		onLockWait:  opts.OnLockWait,
+	}
+	if b.clock == nil {
+		b.clock = SystemClock{}
+	}
+	if b.lockWait <= 0 {
+		b.lockWait = DefaultLockWait
+	}
+	if b.busLockWait <= 0 {
+		b.busLockWait = DefaultBusLockWait
+	}
+	return b, nil
+}
+
+// Close releases the underlying *os.Root handle.
+func (b *Bus) Close() error {
+	return b.store.close()
+}
+
+// Init writes initial bus.json for targetBranch if not yet present (idempotent on existing bus.json).
+func (b *Bus) Init(ctx context.Context, targetBranch string) (model.Bus, error) {
+	if targetBranch == "" {
+		return model.Bus{}, errConfig("KV-06", "target_branch must not be empty")
+	}
+	var out model.Bus
+	err := b.withBusLock(ctx, func() error {
+		existing, err := b.store.loadBus()
+		if err == nil {
+			out = existing
+			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		now := b.clock.NowNs()
+		out = model.Bus{
+			Seq:          0,
+			TargetBranch: targetBranch,
+			Mode:         model.ModeCruise,
+			LastNowNs:    now,
+			Gates:        make(map[model.Capability]model.GateState),
+		}
+		return b.store.saveBus(out)
+	})
+	return out, err
+}
+
+// Snapshot returns the current bus state, stimuli, and handoffs (including DLQ) under bus.lock.
+type Snapshot struct {
+	Bus      model.Bus
+	Stimuli  []model.Stimulus
+	Handoffs []model.Handoff
+}
+
+// Status reads a consistent snapshot of the bus state under bus.lock (after pending_head recovery).
+func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
+	var snap Snapshot
+	err := b.withBusLock(ctx, func() error {
+		busState, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		stimuli, err := b.store.listStimuli()
+		if err != nil {
+			return err
+		}
+		handoffs, err := b.store.listHandoffs(true)
+		if err != nil {
+			return err
+		}
+		snap = Snapshot{Bus: busState, Stimuli: stimuli, Handoffs: handoffs}
+		return nil
+	})
+	return snap, err
+}
+
+// loadConfig loads and validates kvasir.toml via ConfigLoader (KV-06).
+func (b *Bus) loadConfig(ctx context.Context, targetBranch string) (model.Config, error) {
+	if b.configs == nil {
+		return model.Config{}, errConfig("KV-06", "no ConfigLoader configured")
+	}
+	cfg, err := b.configs.Load(ctx, targetBranch)
+	if err != nil {
+		return model.Config{}, errConfig("KV-06", "load kvasir.toml: %v", err)
+	}
+	if err := cfg.Validate(targetBranch); err != nil {
+		return model.Config{}, errConfig("KV-06", "%v", err)
+	}
+	b.cfg = cfg
+	return cfg, nil
+}
+
+// withBusLock acquires bus.lock, runs pending_head recovery (KV-03), and executes fn.
+// Never call withBusLock from inside another withBusLock.
+func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
+	f, err := b.store.acquireLock(ctx, busLockName, b.busLockWait, nil)
+	if err != nil {
+		return err
+	}
+	defer releaseLock(f)
+	if err := b.recoverPendingHeads(ctx); err != nil {
+		return err
+	}
+	return fn()
+}
+
+// withMergeLock acquires merge.lock with bounded wait (§13.5) and returns a release closure.
+// Enforces KV-03 total lock order: merge.lock is always acquired BEFORE bus.lock.
+func (b *Bus) withMergeLock(ctx context.Context, fn func() error) error {
+	f, err := b.store.acquireLock(ctx, mergeLockName, b.lockWait, b.onLockWait)
+	if err != nil {
+		return err
+	}
+	defer releaseLock(f)
+	return fn()
+}
+
+// recoverPendingHeads completes or clears any non-null stm.pending_head on entering bus.lock (KV-03).
+func (b *Bus) recoverPendingHeads(ctx context.Context) error {
+	if b.git == nil {
+		return nil
+	}
+	stimuli, err := b.store.listStimuli()
+	if err != nil {
+		return err
+	}
+	for i := range stimuli {
+		if stimuli[i].PendingHead == nil {
+			continue
+		}
+		if err := b.recoverOneStimulus(ctx, &stimuli[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus) error {
+	ph := stm.PendingHead
+	head, err := b.git.Head(ctx, ph.Ref)
+	if err != nil {
+		return fmt.Errorf("recover pending_head for %s (%s): %w", stm.ID, ph.Ref, err)
+	}
+	if head == ph.Commit {
+		if err := b.completePendingCommit(stm, ph); err != nil {
+			return err
+		}
+	}
+	stm.PendingHead = nil
+	return b.store.saveStimulus(*stm)
+}
+
+func (b *Bus) completePendingCommit(stm *model.Stimulus, ph *model.PendingHead) error {
+	if ph.HandoffID != nil {
+		// Pending settle commit on kvasir/<stm>/integration (KV-19.1).
+		stm.TestedCommit = ph.Commit
+		h, err := b.store.loadHandoff(*ph.HandoffID)
+		if err != nil {
+			return err
+		}
+		h.Status = model.HandoffSettled
+		return b.store.saveHandoff(h)
+	}
+	// Pending land commit (KV-19.2): integration ref => red land; target ref => green land.
+	if ph.Ref == integrationRef(stm.ID) {
+		c := ph.Commit
+		stm.FailedLandCommit = &c
+		return nil
+	}
+	stm.Status = model.StimulusSettled
+	return nil
+}
+
+func integrationRef(stmID model.StimulusID) string {
+	return integrationRefPrefix + string(stmID) + "/integration"
+}
+
+func targetRef(branch string) string {
+	return "refs/heads/" + branch
+}
+
+func worktreeBranch(stmID model.StimulusID, hid model.HandoffID, epoch model.ClaimEpoch) string {
+	return fmt.Sprintf("kvasir/%s/%s/e%d", stmID, hid, epoch)
+}
+
+// nextClock advances bus.Seq and clamps bus.LastNowNs = max(utc_now_ns, bus.LastNowNs) (KV-04).
+func (b *Bus) nextClock(state *model.Bus) (model.Seq, int64) {
+	state.Seq++
+	now := b.clock.NowNs()
+	if now > state.LastNowNs {
+		state.LastNowNs = now
+	}
+	return state.Seq, state.LastNowNs
+}
+
+func (b *Bus) baseEvent(
+	state *model.Bus,
+	verb string,
+	actor model.Actor,
+	stmID *model.StimulusID,
+	h *model.Handoff,
+	fromStatus, toStatus *string,
+	stmWIP *int,
+	familyWIP map[model.FamilyID]int,
+) model.Event {
+	seq, ts := b.nextClock(state)
+	ev := model.Event{
+		Seq:        seq,
+		TsNs:       ts,
+		Verb:       verb,
+		Stm:        stmID,
+		Actor:      actor,
+		FromStatus: fromStatus,
+		ToStatus:   toStatus,
+		Mode:       state.Mode,
+		StmWIP:     stmWIP,
+		FamilyWIP:  familyWIP,
+	}
+	if h != nil {
+		id := h.ID
+		kind := h.Kind
+		capTag := h.Capability
+		round := h.Round
+		epoch := h.ClaimEpoch
+		reoffers := h.ReofferCount
+		ev.HandoffID = &id
+		ev.Kind = &kind
+		ev.Capability = &capTag
+		ev.Round = &round
+		ev.ClaimEpoch = &epoch
+		ev.ReofferCount = &reoffers
+	}
+	return ev
+}
+
+func computeWIP(stmID model.StimulusID, all []model.Handoff) (int, map[model.FamilyID]int) {
+	stmWIP := 0
+	famWIP := make(map[model.FamilyID]int)
+	for i := range all {
+		h := &all[i]
+		if h.Stm == stmID && h.Kind == model.KindImplement && h.Status.IsActive() {
+			stmWIP++
+		}
+		if h.Status == model.HandoffClaimed && h.ClaimedBy != nil {
+			famWIP[*h.ClaimedBy]++
+		}
+	}
+	return stmWIP, famWIP
+}
+
+func strPtr(s string) *string { return &s }
+
+func intPtr(i int) *int { return &i }
+
+func int64Ptr(i int64) *int64 { return &i }
+
+func boolPtr(b bool) *bool { return &b }
+
+func famPtr(f model.FamilyID) *model.FamilyID { return &f }

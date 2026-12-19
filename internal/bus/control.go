@@ -1,0 +1,509 @@
+package bus
+
+import (
+	"context"
+	"slices"
+
+	"github.com/razvan-grq/kvasir/internal/model"
+)
+
+// Release returns a claimed handoff to ready (with backoff) or moves it to dlq (KV-13, KV-15).
+func (b *Bus) Release(ctx context.Context, id model.HandoffID, actor model.FamilyID, epoch model.ClaimEpoch, retryAfterS int64) (model.Handoff, error) {
+	return b.releaseOrFail(ctx, "release", id, actor, epoch, retryAfterS)
+}
+
+// Fail reports execution failure on a claimed handoff, rotating or quarantining to dlq (KV-13, KV-15).
+func (b *Bus) Fail(ctx context.Context, id model.HandoffID, actor model.FamilyID, epoch model.ClaimEpoch) (model.Handoff, error) {
+	return b.releaseOrFail(ctx, "fail", id, actor, epoch, 0)
+}
+
+func (b *Bus) releaseOrFail(
+	ctx context.Context,
+	verb string,
+	id model.HandoffID,
+	actor model.FamilyID,
+	epoch model.ClaimEpoch,
+	retryAfterS int64,
+) (model.Handoff, error) {
+	var out model.Handoff
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		h, err := b.store.loadHandoff(id)
+		if err != nil {
+			return err
+		}
+		if err := requireHolderFence(h, actor, epoch); err != nil {
+			return err
+		}
+		if err := b.reofferOrDLQ(&state, cfg, &h, verb, model.FamilyActor(actor), retryAfterS); err != nil {
+			return err
+		}
+		if verb == "fail" {
+			if err := b.maybeAutoDrain(&state, cfg); err != nil {
+				return err
+			}
+		}
+		out = h
+		return b.store.saveBus(state)
+	})
+	return out, err
+}
+
+func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model.Handoff) error {
+	now := b.clock.NowNs()
+	if now > state.LastNowNs {
+		state.LastNowNs = now
+	}
+	swept := false
+	for i := range all {
+		h := &all[i]
+		if h.Status != model.HandoffClaimed || h.LeaseExpiresAtNs == nil {
+			continue
+		}
+		if state.LastNowNs < *h.LeaseExpiresAtNs {
+			continue
+		}
+		if err := b.reofferOrDLQ(state, cfg, h, "expire", model.ActorBus, 0); err != nil {
+			return err
+		}
+		swept = true
+	}
+	if !swept {
+		return nil
+	}
+	if err := b.maybeAutoDrain(state, cfg); err != nil {
+		return err
+	}
+	return b.store.saveBus(*state)
+}
+
+func (b *Bus) reofferOrDLQ(
+	state *model.Bus,
+	cfg model.Config,
+	h *model.Handoff,
+	verb string,
+	actor model.Actor,
+	retryAfterS int64,
+) error {
+	if h.ClaimedBy != nil && !slices.Contains(h.TriedFamilies, *h.ClaimedBy) {
+		h.TriedFamilies = append(h.TriedFamilies, *h.ClaimedBy)
+	}
+	h.ReofferCount++
+	base := baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies)
+	toStatus := model.HandoffDLQ
+	if h.ReofferCount <= cfg.Limits.MaxReoffers && len(base) > 0 {
+		toStatus = model.HandoffReady
+		applyReofferFields(state, cfg.Limits, h, base, retryAfterS)
+	} else {
+		h.Status = model.HandoffDLQ
+	}
+	all, err := b.store.listHandoffs(false)
+	if err != nil {
+		return err
+	}
+	replaceInSlice(all, *h)
+	wip, famWIP := computeWIP(h.Stm, all)
+	ev := b.baseEvent(state, verb, actor, &h.Stm, h, strPtr(string(model.HandoffClaimed)), strPtr(string(toStatus)), intPtr(wip), famWIP)
+	if toStatus == model.HandoffDLQ {
+		ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
+		ev.BranchAgeS = int64Ptr(max(ageS, 0))
+	}
+	if err := b.store.saveHandoff(*h); err != nil {
+		return err
+	}
+	return b.store.appendEvent(ev)
+}
+
+func applyReofferFields(
+	state *model.Bus,
+	limits model.LimitsConfig,
+	h *model.Handoff,
+	base []model.FamilyID,
+	retryAfterS int64,
+) {
+	h.Status = model.HandoffReady
+	h.ClaimedBy = nil
+	h.ClaimedAtNs = nil
+	h.LeaseExpiresAtNs = nil
+	if !hasUntriedFamily(base, h.TriedFamilies) {
+		h.TriedFamilies = nil
+	}
+	clampedRetry := max(0, min(retryAfterS, limits.DefaultClaimTTLS))
+	expBackoff := limits.BaseBackoffS << (h.ReofferCount - 1)
+	backoff := max(clampedRetry, min(limits.DefaultClaimTTLS, expBackoff))
+	h.ReadySinceNs = state.LastNowNs
+	h.ReadyAfterNs = max(state.DrainUntilNs, state.LastNowNs+backoff*1e9)
+}
+
+func hasUntriedFamily(base, tried []model.FamilyID) bool {
+	for _, f := range base {
+		if !slices.Contains(tried, f) {
+			return true
+		}
+	}
+	return false
+}
+
+// Rework advances a delivered implement handoff to round+1 in ready status (KV-18, §4.1, L14).
+func (b *Bus) Rework(ctx context.Context, id model.HandoffID, actor model.FamilyID) (model.Handoff, error) {
+	var out model.Handoff
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		if state.Mode == model.ModeIncident {
+			return errConflict("KV-07", "cannot rework while bus.mode is incident")
+		}
+		h, err := b.store.loadHandoff(id)
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(h.Stm)
+		if err != nil {
+			return err
+		}
+		if err := validateRework(stm, h, actor); err != nil {
+			return err
+		}
+		return b.commitRework(&state, &h, actor, &out)
+	})
+	return out, err
+}
+
+func validateRework(stm model.Stimulus, h model.Handoff, actor model.FamilyID) error {
+	if actor != stm.Owner {
+		return errForbidden("KV-01", "only stimulus owner %q may rework %s", stm.Owner, h.ID)
+	}
+	if stm.Status != model.StimulusActive {
+		return errConflict("KV-01", "stimulus %s is %s", stm.ID, stm.Status)
+	}
+	if h.Kind != model.KindImplement || h.Status != model.HandoffDelivered {
+		return errConflict("KV-18", "rework requires a delivered implement handoff (got %s/%s)", h.Kind, h.Status)
+	}
+	if h.Round >= h.MaxRounds {
+		return errConflict("KV-11", "handoff %s already at max_rounds (%d)", h.ID, h.MaxRounds)
+	}
+	return nil
+}
+
+func (b *Bus) commitRework(state *model.Bus, h *model.Handoff, actor model.FamilyID, out *model.Handoff) error {
+	all, err := b.store.listHandoffs(false)
+	if err != nil {
+		return err
+	}
+	if model.HasActiveReview(*h, all) {
+		return errConflict("KV-18", "cannot rework %s while a review is ready or claimed", h.ID)
+	}
+	h.ReproducerCommit = model.RejectingReproducerCommit(*h, all)
+	h.Status = model.HandoffReady
+	h.Round++
+	h.ChildBudget = 2
+	h.RequiresVerify = false
+	h.FailedSettleHead = nil
+	// L14 (Obs-Rework-Lease): clear lease fields so every ready record has claimed_by == null.
+	h.ClaimedBy = nil
+	h.ClaimedAtNs = nil
+	h.LeaseExpiresAtNs = nil
+	h.ReofferCount = 0
+	h.TriedFamilies = nil
+
+	wip, famWIP := computeWIP(h.Stm, all)
+	ev := b.baseEvent(state, "rework", model.FamilyActor(actor), &h.Stm, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffReady)), intPtr(wip), famWIP)
+	h.ReadySinceNs = ev.TsNs
+	h.ReadyAfterNs = ev.TsNs
+	if err := b.store.saveHandoff(*h); err != nil {
+		return err
+	}
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	*out = *h
+	return b.store.appendEvent(ev)
+}
+
+// Escalate transitions a stimulus and all its active handoffs atomically to escalated (KV-20).
+func (b *Bus) Escalate(
+	ctx context.Context,
+	stmID model.StimulusID,
+	handoffID *model.HandoffID,
+	actor model.Actor,
+	epoch *model.ClaimEpoch,
+) (model.Stimulus, error) {
+	var out model.Stimulus
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(stmID)
+		if err != nil {
+			return err
+		}
+		if stm.Status != model.StimulusActive {
+			return errConflict("KV-20", "stimulus %s is already %s", stm.ID, stm.Status)
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		targetH, err := authorizeEscalate(stm, handoffID, actor, epoch, all)
+		if err != nil {
+			return err
+		}
+		if err := b.cascadeEscalate(&state, &stm, targetH, actor, all); err != nil {
+			return err
+		}
+		out = stm
+		return nil
+	})
+	return out, err
+}
+
+func authorizeEscalate(
+	stm model.Stimulus,
+	handoffID *model.HandoffID,
+	actor model.Actor,
+	epoch *model.ClaimEpoch,
+	all []model.Handoff,
+) (*model.Handoff, error) {
+	if handoffID == nil {
+		if actor != model.ActorHuman && actor != model.FamilyActor(stm.Owner) {
+			return nil, errForbidden("KV-20", "stimulus escalate requires owner %q or human", stm.Owner)
+		}
+		return nil, nil
+	}
+	return authorizeHandoffEscalate(stm, *handoffID, actor, epoch, all)
+}
+
+func authorizeHandoffEscalate(
+	stm model.Stimulus,
+	hid model.HandoffID,
+	actor model.Actor,
+	epoch *model.ClaimEpoch,
+	all []model.Handoff,
+) (*model.Handoff, error) {
+	h := findHandoff(all, hid)
+	if h == nil || h.Stm != stm.ID || !h.Status.IsActive() {
+		return nil, errConflict("KV-20", "handoff %q is not active in %s", hid, stm.ID)
+	}
+	if actor == model.ActorHuman || actor == model.FamilyActor(stm.Owner) {
+		return h, nil
+	}
+	if epoch == nil {
+		return nil, errForbidden("KV-13", "holder escalate requires claim_epoch")
+	}
+	if err := requireHolderFence(*h, model.FamilyID(actor), *epoch); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func (b *Bus) cascadeEscalate(
+	state *model.Bus,
+	stm *model.Stimulus,
+	targetH *model.Handoff,
+	actor model.Actor,
+	all []model.Handoff,
+) error {
+	stm.Status = model.StimulusEscalated
+	for i := range all {
+		if all[i].Stm != stm.ID || !all[i].Status.IsActive() {
+			continue
+		}
+		all[i].Status = model.HandoffEscalated
+		if err := b.store.saveHandoff(all[i]); err != nil {
+			return err
+		}
+	}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, "escalate", actor, &stm.ID, targetH, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusEscalated)), intPtr(wip), famWIP)
+	ev.BranchAgeS = int64Ptr(0)
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	return b.store.appendEvent(ev)
+}
+
+// Halt transitions bus.mode to incident from any registered family (KV-08, L9).
+func (b *Bus) Halt(ctx context.Context, actor model.FamilyID, stmID *model.StimulusID, reason string) (model.Bus, error) {
+	if reason == "" {
+		return model.Bus{}, errConflict("KV-08", "halt reason must not be empty")
+	}
+	var out model.Bus
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		if _, ok := cfg.Families[actor]; !ok {
+			return errForbidden("KV-08", "unregistered family %q", actor)
+		}
+		from := string(state.Mode)
+		state.Mode = model.ModeIncident
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		_, famWIP := computeWIP("", all)
+		ev := b.baseEvent(&state, "halt", model.FamilyActor(actor), stmID, nil, strPtr(from), strPtr(string(model.ModeIncident)), nil, famWIP)
+		ev.Reason = strPtr(reason)
+		// L9: second halt during incident overwrites bus.halt while events.jsonl keeps both.
+		state.Halt = &model.HaltRecord{Caller: actor, Stm: stmID, Reason: reason, Seq: ev.Seq}
+		if err := b.store.saveBus(state); err != nil {
+			return err
+		}
+		out = state
+		return b.store.appendEvent(ev)
+	})
+	return out, err
+}
+
+// Resume exits incident mode into cruise or strict (human-only, KV-08).
+func (b *Bus) Resume(ctx context.Context, actor model.Actor, mode model.Mode, haltConfirmed bool, reason string) (model.Bus, error) {
+	if actor != model.ActorHuman {
+		return model.Bus{}, errForbidden("KV-08", "resume is human-only")
+	}
+	if mode != model.ModeCruise && mode != model.ModeStrict {
+		return model.Bus{}, errConflict("KV-08", "resume mode must be cruise or strict (got %q)", mode)
+	}
+	if reason == "" {
+		return model.Bus{}, errConflict("KV-08", "resume reason must not be empty")
+	}
+	var out model.Bus
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		if state.Mode != model.ModeIncident {
+			return errConflict("KV-08", "bus.mode is %s, not incident", state.Mode)
+		}
+		state.Mode = mode
+		state.Halt = nil
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		_, famWIP := computeWIP("", all)
+		ev := b.baseEvent(&state, "resume", actor, nil, nil, strPtr(string(model.ModeIncident)), strPtr(string(mode)), nil, famWIP)
+		state.ResumedAtNs = ev.TsNs
+		ev.HaltConfirmed = boolPtr(haltConfirmed)
+		ev.Reason = strPtr(reason)
+		if err := b.store.saveBus(state); err != nil {
+			return err
+		}
+		out = state
+		return b.store.appendEvent(ev)
+	})
+	return out, err
+}
+
+// Reset performs human-issued clock rebase and metastable drain window (KV-16, L8).
+func (b *Bus) Reset(ctx context.Context, actor model.Actor) (model.Bus, error) {
+	if actor != model.ActorHuman {
+		return model.Bus{}, errForbidden("KV-16", "reset is human-only")
+	}
+	var out model.Bus
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		utcNow := b.clock.NowNs()
+		if err := validateHumanReset(state, utcNow, all); err != nil {
+			return err
+		}
+		// B-1 / KV-04 / KV-16: the reset event itself carries the clamped time;
+		// bus.last_now_ns then rebases to utcNow so only the following event may regress ts_ns.
+		clampedTs := max(utcNow, state.LastNowNs)
+		// L8: rebase bus.last_now_ns without modifying existing handoff deadlines.
+		state.Seq++
+		state.LastNowNs = utcNow
+		state.DrainUntilNs = utcNow + cfg.Limits.DefaultClaimTTLS*1e9
+		_, famWIP := computeWIP("", all)
+		ev := model.Event{
+			Seq:       state.Seq,
+			TsNs:      clampedTs,
+			Verb:      "reset",
+			Actor:     actor,
+			Mode:      state.Mode,
+			FamilyWIP: famWIP,
+		}
+		if err := b.store.saveBus(state); err != nil {
+			return err
+		}
+		out = state
+		return b.store.appendEvent(ev)
+	})
+	return out, err
+}
+
+func validateHumanReset(state model.Bus, utcNow int64, all []model.Handoff) error {
+	if state.LastNowNs < state.DrainUntilNs {
+		return errConflict("KV-16", "already in drain window until %d", state.DrainUntilNs)
+	}
+	if utcNow < state.LastNowNs {
+		return nil
+	}
+	for i := range all {
+		if all[i].Status == model.HandoffClaimed || all[i].ReofferCount > 0 {
+			return nil
+		}
+	}
+	return errConflict("KV-16", "reset requires clock regression or claimed/reoffered handoff")
+}
+
+func (b *Bus) maybeAutoDrain(state *model.Bus, cfg model.Config) error {
+	if state.LastNowNs < state.DrainUntilNs {
+		return nil
+	}
+	events, err := b.store.readEvents()
+	if err != nil {
+		return err
+	}
+	cutoff := state.LastNowNs - cfg.Limits.DefaultClaimTTLS*1e9
+	count := 0
+	for i := range events {
+		if events[i].TsNs >= cutoff && (events[i].Verb == "expire" || events[i].Verb == "fail") {
+			count++
+		}
+	}
+	if count < cfg.Limits.DrainTriggerReoffers {
+		return nil
+	}
+	state.DrainUntilNs = state.LastNowNs + cfg.Limits.DefaultClaimTTLS*1e9
+	ev := b.baseEvent(state, "reset", model.ActorBus, nil, nil, nil, nil, nil, map[model.FamilyID]int{})
+	return b.store.appendEvent(ev)
+}
+
+func replaceInSlice(all []model.Handoff, updated model.Handoff) {
+	for i := range all {
+		if all[i].ID == updated.ID {
+			all[i] = updated
+			return
+		}
+	}
+}

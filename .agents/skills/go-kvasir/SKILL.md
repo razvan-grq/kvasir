@@ -75,6 +75,7 @@ Before adding a helper, type, or dependency, walk the 7-rung necessity ladder (`
 
 - `stdout` emits pure machine-parseable JSON (`--json`, or deterministic human table/summary when `--json` is off); all warnings/diagnostics go to `stderr`. Never prompt interactively.
 - **Semantic exit codes (`better-cli`):** `0` success · `1` unexpected runtime/IO failure · `2` CLI flag/usage error · `3` stimulus/handoff not found · `4` actor permission refusal (`KV-01`, `KV-08`, `KV-16`) · `5` protocol state/guard/epoch-fence refusal (`KV-07`..`KV-20`, zero state/seq mutation except committed pre-`claim` `KV-12` `expire`s) · `75` transient lock contention · `78` invalid `kvasir.toml` / `holdouts.toml` (`KV-06`).
+- **`merge.lock` wait policy (§13.5):** `settle` and `land` wait on `merge.lock` up to a bounded duration (default `--lock-wait=30s`), emit a progress message to `stderr` while waiting, and exit `75` on timeout before any guard check or state read so agents can retry cleanly without hitting shell timeouts.
 - **Human-only external verbs (`resume` under `KV-08`, CLI `reset` under `KV-16`):** Refuse unless caller passes an explicit human actor flag (`--actor=human` / `--human`); keep any TTY check behind an injectable CLI IO/env struct on `cmd/kvasir` (never raw `os.Stdin` inside `internal/bus`) so `go test` CLI integration harnesses remain 100% non-interactive and deterministic.
 
 ## 7. Pre-Handoff Verification Gate

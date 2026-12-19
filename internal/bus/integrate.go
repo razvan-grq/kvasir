@@ -1,0 +1,637 @@
+package bus
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/model"
+)
+
+type settleSnapshot struct {
+	state         model.Bus
+	cfg           model.Config
+	stm           model.Stimulus
+	h             model.Handoff
+	e0            model.ClaimEpoch
+	b0            int
+	h0            model.CommitHash
+	reviewCommits []model.CommitHash
+	overlapsRisk  bool
+	evidenceStale bool
+}
+
+// Settle executes two-phase KV-19.1 settle(h):
+//  1. Acquire merge.lock FIRST (bounded wait §13.5, exit 75 on timeout, NO pre-lock guard check).
+//  2. Under bus.lock, verify KV-18 & §4.1 guards and snapshot E_0, B_0, H_0 (release & refuse on mismatch).
+//  3. Release bus.lock; merge & run integration_cmd (+ holdout_cmd if risk_paths) under merge.lock.
+//  4. Re-acquire bus.lock, re-check E_0, B_0, H_0, mode, status & active reviews, persist pending_head, commit.
+func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.FamilyID) (model.Handoff, error) {
+	var out model.Handoff
+	err := b.withMergeLock(ctx, func() error {
+		snap, err := b.settlePhase1(ctx, id, actor)
+		if err != nil {
+			return err
+		}
+		merged, passed := b.runSettleMergeAndTests(ctx, snap)
+		return b.settlePhase2(ctx, snap, actor, merged, passed, &out)
+	})
+	return out, err
+}
+
+func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.FamilyID) (settleSnapshot, error) {
+	var snap settleSnapshot
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		h, err := b.store.loadHandoff(id)
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(h.Stm)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		h0, err := b.git.Head(ctx, integrationRef(stm.ID))
+		if err != nil {
+			return err
+		}
+		if err := checkSettleGuards(state, stm, h, h0, actor, all); err != nil {
+			return err
+		}
+		snap = buildSettleSnapshot(state, cfg, stm, h, h0, all)
+		return nil
+	})
+	return snap, err
+}
+
+func checkSettleGuards(
+	state model.Bus,
+	stm model.Stimulus,
+	h model.Handoff,
+	h0 model.CommitHash,
+	actor model.FamilyID,
+	all []model.Handoff,
+) error {
+	if state.Mode == model.ModeIncident {
+		return errConflict("KV-07", "cannot settle while bus.mode is incident")
+	}
+	if actor != stm.Owner {
+		return errForbidden("KV-01", "only stimulus owner %q may settle %s", stm.Owner, h.ID)
+	}
+	if stm.Status != model.StimulusActive {
+		return errConflict("KV-01", "stimulus %s is %s", stm.ID, stm.Status)
+	}
+	if h.Kind != model.KindImplement || h.Status != model.HandoffDelivered {
+		return errConflict("KV-19", "settle requires delivered implement handoff (got %s/%s)", h.Kind, h.Status)
+	}
+	if h.FailedSettleHead != nil && *h.FailedSettleHead == h0 {
+		return errConflict("KV-19", "integration head %s already failed settle for %s", h0, h.ID)
+	}
+	if model.HasActiveReview(h, all) {
+		return errConflict("KV-18", "cannot settle %s while a review is ready or claimed", h.ID)
+	}
+	if !model.ReviewGateSatisfied(h, all) {
+		return errConflict("KV-18", "review gate unsatisfied for %s round %d", h.ID, h.Round)
+	}
+	return nil
+}
+
+func buildSettleSnapshot(
+	state model.Bus,
+	cfg model.Config,
+	stm model.Stimulus,
+	h model.Handoff,
+	h0 model.CommitHash,
+	all []model.Handoff,
+) settleSnapshot {
+	overlapsRisk := model.ScopesOverlap(h.WriteScope, cfg.RiskPaths) ||
+		model.ScopeOverlapsAnyPath(cfg.RiskPaths, h.TouchedWrite)
+	return settleSnapshot{
+		state:         state,
+		cfg:           cfg,
+		stm:           stm,
+		h:             h,
+		e0:            h.ClaimEpoch,
+		b0:            h.ChildBudget,
+		h0:            h0,
+		reviewCommits: model.ApprovingReviewCommits(h, all),
+		overlapsRisk:  overlapsRisk,
+		evidenceStale: computeEvidenceStale(h, all),
+	}
+}
+
+func computeEvidenceStale(h model.Handoff, all []model.Handoff) bool {
+	for i := range all {
+		peer := &all[i]
+		if peer.Stm != h.Stm || peer.ID == h.ID || peer.Status != model.HandoffSettled {
+			continue
+		}
+		if model.ScopeOverlapsAnyPath(h.ReadScope, peer.TouchedWrite) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Bus) runVerificationCommands(ctx context.Context, cfg model.Config, overlapsRisk bool) bool {
+	if b.runner == nil {
+		return true
+	}
+	timeout := time.Duration(cfg.Limits.IntegrationTimeoutS) * time.Second
+	if err := b.runner.Run(ctx, cfg.IntegrationCmd, timeout, false); err != nil {
+		return false
+	}
+	if !overlapsRisk || b.holds == nil {
+		return true
+	}
+	holdCmd, ok := b.holds.HoldoutCmd()
+	if !ok || len(holdCmd) == 0 {
+		return true
+	}
+	return b.runner.Run(ctx, holdCmd, timeout, true) == nil
+}
+
+func (b *Bus) runSettleMergeAndTests(ctx context.Context, snap settleSnapshot) (model.CommitHash, bool) {
+	others := make([]model.CommitHash, 0, 1+len(snap.reviewCommits))
+	if snap.h.DeliveredCommit != nil {
+		others = append(others, *snap.h.DeliveredCommit)
+	}
+	others = append(others, snap.reviewCommits...)
+	res, err := b.git.MergeInWorktree(ctx, snap.h0, others)
+	if err != nil || res.Conflict {
+		return "", false
+	}
+	return res.Commit, b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+}
+
+func (b *Bus) settlePhase2(
+	ctx context.Context,
+	snap settleSnapshot,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	passed bool,
+	out *model.Handoff,
+) error {
+	return b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(snap.stm.ID)
+		if err != nil {
+			return err
+		}
+		h, err := b.store.loadHandoff(snap.h.ID)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		curHead, err := b.git.Head(ctx, integrationRef(stm.ID))
+		if err != nil {
+			return err
+		}
+		if err := recheckSettleCommit(state, stm, h, curHead, snap, all); err != nil {
+			return err
+		}
+		if !passed {
+			return b.commitRedSettle(&state, &stm, &h, snap, actor, all, out)
+		}
+		return b.commitGreenSettle(ctx, &state, &stm, &h, snap, actor, merged, all, out)
+	})
+}
+
+func recheckSettleCommit(
+	state model.Bus,
+	stm model.Stimulus,
+	h model.Handoff,
+	curHead model.CommitHash,
+	snap settleSnapshot,
+	all []model.Handoff,
+) error {
+	if state.Mode == model.ModeIncident {
+		return errConflict("KV-19", "bus entered incident mode during settle")
+	}
+	if stm.Status != model.StimulusActive {
+		return errConflict("KV-19", "stimulus %s is no longer active", stm.ID)
+	}
+	if h.Status != model.HandoffDelivered {
+		return errConflict("KV-19", "handoff %s is no longer delivered", h.ID)
+	}
+	if h.ClaimEpoch != snap.e0 {
+		return errConflict("KV-19", "handoff %s claim_epoch changed (%d -> %d)", h.ID, snap.e0, h.ClaimEpoch)
+	}
+	if h.ChildBudget != snap.b0 {
+		return errConflict("KV-19", "handoff %s child_budget changed (%d -> %d)", h.ID, snap.b0, h.ChildBudget)
+	}
+	if model.HasActiveReview(h, all) {
+		return errConflict("KV-19", "review became active for %s during settle", h.ID)
+	}
+	if curHead != snap.h0 {
+		return errConflict("KV-19", "integration head moved during settle (%s -> %s)", snap.h0, curHead)
+	}
+	return nil
+}
+
+func (b *Bus) commitRedSettle(
+	state *model.Bus,
+	stm *model.Stimulus,
+	h *model.Handoff,
+	snap settleSnapshot,
+	actor model.FamilyID,
+	all []model.Handoff,
+	out *model.Handoff,
+) error {
+	h0 := snap.h0
+	h.FailedSettleHead = &h0
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, "settle", model.FamilyActor(actor), &stm.ID, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffDelivered)), intPtr(wip), famWIP)
+	populateDeliveryEvent(&ev, h)
+	ev.EvidenceStale = boolPtr(snap.evidenceStale)
+	ev.IntegrationPassed = boolPtr(false)
+	ev.FirstPass = boolPtr(false)
+	if err := b.store.saveHandoff(*h); err != nil {
+		return err
+	}
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	*out = *h
+	return b.store.appendEvent(ev)
+}
+
+func (b *Bus) commitGreenSettle(
+	ctx context.Context,
+	state *model.Bus,
+	stm *model.Stimulus,
+	h *model.Handoff,
+	snap settleSnapshot,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	all []model.Handoff,
+	out *model.Handoff,
+) error {
+	ref := integrationRef(stm.ID)
+	hid := h.ID
+	stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: &hid}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	if err := b.git.UpdateRef(ctx, ref, merged); err != nil {
+		return err
+	}
+	stm.TestedCommit = merged
+	stm.PendingHead = nil
+	h.Status = model.HandoffSettled
+	_ = b.git.RemoveWorktree(ctx, worktreeBranch(stm.ID, h.ID, h.ClaimEpoch))
+
+	replaceInSlice(all, *h)
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, "settle", model.FamilyActor(actor), &stm.ID, h, strPtr(string(model.HandoffDelivered)), strPtr(string(model.HandoffSettled)), intPtr(wip), famWIP)
+	populateDeliveryEvent(&ev, h)
+	ev.EvidenceStale = boolPtr(snap.evidenceStale)
+	ev.IntegrationPassed = boolPtr(true)
+	ev.FirstPass = boolPtr(h.Round == 1)
+	if err := b.store.saveHandoff(*h); err != nil {
+		return err
+	}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	*out = *h
+	return b.store.appendEvent(ev)
+}
+
+type landSnapshot struct {
+	state        model.Bus
+	cfg          model.Config
+	stm          model.Stimulus
+	intHead      model.CommitHash
+	targetHead   model.CommitHash
+	overlapsRisk bool
+}
+
+// Land executes two-phase KV-19.2 land(stm):
+//  1. Acquire merge.lock FIRST (bounded wait §13.5, exit 75 on timeout, NO pre-lock guard check).
+//  2. Under bus.lock, verify §4.2 guards and snapshot I and T (release & refuse on failure).
+//  3. Release bus.lock; fast-path if T ancestor of I, else sync-merge T into I and run tests.
+//  4. Re-acquire bus.lock, re-check mode, status, active handoffs & target head == T, commit single ref.
+func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (model.Stimulus, error) {
+	var out model.Stimulus
+	err := b.withMergeLock(ctx, func() error {
+		snap, err := b.landPhase1(ctx, stmID, actor)
+		if err != nil {
+			return err
+		}
+		merged, outcome := b.runLandMergeAndTests(ctx, snap)
+		return b.landPhase2(ctx, snap, actor, merged, outcome, &out)
+	})
+	return out, err
+}
+
+func (b *Bus) landPhase1(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (landSnapshot, error) {
+	var snap landSnapshot
+	err := b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		cfg, err := b.loadConfig(ctx, state.TargetBranch)
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(stmID)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(true)
+		if err != nil {
+			return err
+		}
+		intHead, err := b.git.Head(ctx, integrationRef(stm.ID))
+		if err != nil {
+			return err
+		}
+		tgtHead, err := b.git.Head(ctx, targetRef(state.TargetBranch))
+		if err != nil {
+			return err
+		}
+		if err := checkLandGuards(state, stm, intHead, actor, all); err != nil {
+			return err
+		}
+		snap = landSnapshot{
+			state:        state,
+			cfg:          cfg,
+			stm:          stm,
+			intHead:      intHead,
+			targetHead:   tgtHead,
+			overlapsRisk: stimulusOverlapsRisk(stm.ID, cfg.RiskPaths, all),
+		}
+		return nil
+	})
+	return snap, err
+}
+
+func checkLandGuards(
+	state model.Bus,
+	stm model.Stimulus,
+	intHead model.CommitHash,
+	actor model.FamilyID,
+	all []model.Handoff,
+) error {
+	if state.Mode == model.ModeIncident {
+		return errConflict("KV-07", "cannot land while bus.mode is incident")
+	}
+	if actor != stm.Owner {
+		return errForbidden("KV-01", "only stimulus owner %q may land %s", stm.Owner, stm.ID)
+	}
+	if stm.Status != model.StimulusActive {
+		return errConflict("KV-01", "stimulus %s is %s", stm.ID, stm.Status)
+	}
+	if err := checkLandHandoffs(stm.ID, all); err != nil {
+		return err
+	}
+	if stm.TestedCommit != intHead {
+		return errConflict("KV-19", "tested_commit %s != integration head %s", stm.TestedCommit, intHead)
+	}
+	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == intHead {
+		return errConflict("KV-19", "integration head %s already failed land", intHead)
+	}
+	return nil
+}
+
+func checkLandHandoffs(stmID model.StimulusID, all []model.Handoff) error {
+	hasSettledImpl := false
+	for i := range all {
+		h := &all[i]
+		if h.Stm != stmID {
+			continue
+		}
+		if h.Status.IsActive() {
+			return errConflict("KV-19", "cannot land %s while handoff %s is %s", stmID, h.ID, h.Status)
+		}
+		if h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
+			hasSettledImpl = true
+		}
+	}
+	if !hasSettledImpl {
+		return errConflict("KV-19", "cannot land %s without >= 1 settled implement handoff", stmID)
+	}
+	return nil
+}
+
+func stimulusOverlapsRisk(stmID model.StimulusID, riskPaths []model.ScopeEntry, all []model.Handoff) bool {
+	for i := range all {
+		h := &all[i]
+		if h.Stm != stmID {
+			continue
+		}
+		if model.ScopesOverlap(h.WriteScope, riskPaths) || model.ScopeOverlapsAnyPath(riskPaths, h.TouchedWrite) {
+			return true
+		}
+	}
+	return false
+}
+
+type landOutcome int
+
+const (
+	landGreen landOutcome = iota
+	landRed
+	landConflict
+)
+
+func (b *Bus) runLandMergeAndTests(ctx context.Context, snap landSnapshot) (model.CommitHash, landOutcome) {
+	anc, err := b.git.IsAncestor(ctx, snap.targetHead, snap.intHead)
+	if err == nil && anc {
+		// Fast-path: T is an ancestor of I; no sync merge or re-test needed (KV-19.2).
+		return snap.intHead, landGreen
+	}
+	res, err := b.git.MergeInWorktree(ctx, snap.intHead, []model.CommitHash{snap.targetHead})
+	if err != nil || res.Conflict {
+		return "", landConflict
+	}
+	if !b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk) {
+		return res.Commit, landRed
+	}
+	return res.Commit, landGreen
+}
+
+func (b *Bus) landPhase2(
+	ctx context.Context,
+	snap landSnapshot,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	outcome landOutcome,
+	out *model.Stimulus,
+) error {
+	return b.withBusLock(ctx, func() error {
+		state, err := b.store.loadBus()
+		if err != nil {
+			return err
+		}
+		stm, err := b.store.loadStimulus(snap.stm.ID)
+		if err != nil {
+			return err
+		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
+		curTarget, err := b.git.Head(ctx, targetRef(state.TargetBranch))
+		if err != nil {
+			return err
+		}
+		if err := recheckLandCommit(state, stm, curTarget, snap, all); err != nil {
+			return err
+		}
+		return b.applyLandOutcome(ctx, &state, &stm, snap, actor, merged, outcome, all, out)
+	})
+}
+
+func recheckLandCommit(
+	state model.Bus,
+	stm model.Stimulus,
+	curTarget model.CommitHash,
+	snap landSnapshot,
+	all []model.Handoff,
+) error {
+	if state.Mode == model.ModeIncident {
+		return errConflict("KV-19", "bus entered incident mode during land")
+	}
+	if stm.Status != model.StimulusActive {
+		return errConflict("KV-19", "stimulus %s is no longer active", stm.ID)
+	}
+	for i := range all {
+		if all[i].Stm == stm.ID && all[i].Status.IsActive() {
+			return errConflict("KV-19", "handoff %s became active during land", all[i].ID)
+		}
+	}
+	if curTarget != snap.targetHead {
+		return errConflict("KV-19", "target_branch moved during land (%s -> %s)", snap.targetHead, curTarget)
+	}
+	return nil
+}
+
+func (b *Bus) applyLandOutcome(
+	ctx context.Context,
+	state *model.Bus,
+	stm *model.Stimulus,
+	snap landSnapshot,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	outcome landOutcome,
+	all []model.Handoff,
+	out *model.Stimulus,
+) error {
+	if outcome == landConflict {
+		if err := b.cascadeEscalate(state, stm, nil, model.FamilyActor(actor), all); err != nil {
+			return err
+		}
+		*out = *stm
+		return nil
+	}
+	if outcome == landGreen {
+		return b.commitGreenLand(ctx, state, stm, snap, actor, merged, all, out)
+	}
+	// Red sync land: escalate if slice_count >= max_slices_per_stimulus, else advance integration & set failed_land_commit.
+	if stm.SliceCount >= snap.cfg.Limits.MaxSlicesPerStimulus {
+		if err := b.cascadeEscalate(state, stm, nil, model.FamilyActor(actor), all); err != nil {
+			return err
+		}
+		*out = *stm
+		return nil
+	}
+	return b.commitRedLand(ctx, state, stm, actor, merged, all, out)
+}
+
+func (b *Bus) commitGreenLand(
+	ctx context.Context,
+	state *model.Bus,
+	stm *model.Stimulus,
+	snap landSnapshot,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	all []model.Handoff,
+	out *model.Stimulus,
+) error {
+	ref := targetRef(state.TargetBranch)
+	stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: nil}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	// B-4: single ref update (target_branch only); integration & tested_commit stay at I.
+	if err := b.git.CASUpdateRef(ctx, ref, snap.targetHead, merged); err != nil {
+		return err
+	}
+	stm.PendingHead = nil
+	stm.Status = model.StimulusSettled
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, "land", model.FamilyActor(actor), &stm.ID, nil, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusSettled)), intPtr(wip), famWIP)
+	ev.IntegrationPassed = boolPtr(true)
+	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	*out = *stm
+	return b.store.appendEvent(ev)
+}
+
+func (b *Bus) commitRedLand(
+	ctx context.Context,
+	state *model.Bus,
+	stm *model.Stimulus,
+	actor model.FamilyID,
+	merged model.CommitHash,
+	all []model.Handoff,
+	out *model.Stimulus,
+) error {
+	ref := integrationRef(stm.ID)
+	stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: nil}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	if err := b.git.UpdateRef(ctx, ref, merged); err != nil {
+		return err
+	}
+	stm.PendingHead = nil
+	c := merged
+	stm.FailedLandCommit = &c
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, "land", model.FamilyActor(actor), &stm.ID, nil, strPtr(string(model.StimulusActive)), strPtr(string(model.StimulusActive)), intPtr(wip), famWIP)
+	ev.IntegrationPassed = boolPtr(false)
+	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
+	if err := b.store.saveStimulus(*stm); err != nil {
+		return err
+	}
+	if err := b.store.saveBus(*state); err != nil {
+		return err
+	}
+	*out = *stm
+	return b.store.appendEvent(ev)
+}
+
+// ValidateFamilyRegistered reports whether actor is registered in kvasir.toml.
+func ValidateFamilyRegistered(cfg model.Config, actor model.FamilyID) bool {
+	_, ok := cfg.Families[actor]
+	return slices.ContainsFunc(cfg.Roles.Implement, func(f model.FamilyID) bool { return f == actor }) || ok
+}
