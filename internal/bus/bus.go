@@ -221,6 +221,9 @@ func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
 		return err
 	}
 	defer releaseLock(f)
+	if err := b.store.repairTornEventTail(); err != nil {
+		return err
+	}
 	if err := b.store.replayTxnIfPresent(); err != nil {
 		return err
 	}
@@ -309,6 +312,7 @@ func (b *Bus) completePendingSettle(txn *txnRecord, state *model.Bus, stm *model
 	ev.EvidenceStale = boolPtr(false)
 	ev.IntegrationPassed = boolPtr(true)
 	ev.FirstPass = boolPtr(h.Round == 1)
+	ev.Recovered = true
 	if err := txn.putHandoff(h); err != nil {
 		return err
 	}
@@ -335,6 +339,7 @@ func (b *Bus) completePendingLand(txn *txnRecord, state *model.Bus, stm *model.S
 	ev.IntegrationPassed = boolPtr(passed)
 	ev.BranchAgeS = int64Ptr(0)
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
+	ev.Recovered = true
 	if err := txn.putBus(*state); err != nil {
 		return err
 	}

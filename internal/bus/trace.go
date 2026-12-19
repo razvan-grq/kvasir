@@ -14,6 +14,7 @@ type traceState struct {
 	nextSeq     model.Seq
 	lastTsNs    int64
 	prevHumanRs bool
+	mode        model.Mode
 	epochs      map[model.HandoffID]model.ClaimEpoch
 	handoffs    map[model.HandoffID]model.EventStatus
 	stimuli     map[model.StimulusID]model.EventStatus
@@ -131,6 +132,9 @@ func (ts *traceState) checkEvent(ev model.Event) error {
 	if err := ts.checkEpoch(ev); err != nil {
 		return err
 	}
+	if ts.mode == "" {
+		ts.mode = ev.Mode
+	}
 	ts.nextSeq++
 	ts.lastTsNs = ev.TsNs
 	ts.prevHumanRs = ev.Verb == model.VerbReset && ev.Actor == model.ActorHuman
@@ -163,29 +167,79 @@ func (ts *traceState) recordInitialStatus(ev model.Event) error {
 	if ev.ToStatus == nil {
 		return nil
 	}
-	if ev.Verb == model.VerbOpen && ev.Stm != nil {
-		ts.stimuli[*ev.Stm] = *ev.ToStatus
+	if ev.Verb == model.VerbOpen {
+		return ts.recordOpen(ev)
 	}
-	if ev.Verb == model.VerbDelegate && ev.HandoffID != nil {
-		ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	if ev.Verb == model.VerbDelegate {
+		return ts.recordDelegate(ev)
 	}
 	return nil
 }
 
+func (ts *traceState) recordOpen(ev model.Event) error {
+	if ev.Stm == nil || *ev.ToStatus != model.EventStatus(model.StimulusActive) {
+		return fmt.Errorf("seq %d: open must set stimulus to_status=active", ev.Seq)
+	}
+	if _, dup := ts.stimuli[*ev.Stm]; dup {
+		return fmt.Errorf("seq %d: duplicate open for stimulus %s", ev.Seq, *ev.Stm)
+	}
+	ts.stimuli[*ev.Stm] = *ev.ToStatus
+	return nil
+}
+
+func (ts *traceState) recordDelegate(ev model.Event) error {
+	if ev.HandoffID == nil || *ev.ToStatus != model.EventStatus(model.HandoffReady) {
+		return fmt.Errorf("seq %d: delegate must set handoff to_status=ready", ev.Seq)
+	}
+	if _, dup := ts.handoffs[*ev.HandoffID]; dup {
+		return fmt.Errorf("seq %d: duplicate delegate for handoff %s", ev.Seq, *ev.HandoffID)
+	}
+	ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	return nil
+}
+
 func (ts *traceState) applyStatusUpdate(ev model.Event) error {
+	if ev.Verb == model.VerbHalt || ev.Verb == model.VerbResume {
+		return ts.applyModeUpdate(ev)
+	}
 	if isStimulusVerb(ev.Verb) && ev.Stm != nil {
-		if prev, ok := ts.stimuli[*ev.Stm]; ok && prev != *ev.FromStatus {
-			return fmt.Errorf("seq %d: stimulus %s from_status=%s mismatches tracked %s", ev.Seq, *ev.Stm, *ev.FromStatus, prev)
-		}
-		ts.stimuli[*ev.Stm] = *ev.ToStatus
-		return nil
+		return ts.applyStimulusStatus(ev)
 	}
 	if isHandoffVerb(ev.Verb) && ev.HandoffID != nil {
-		if prev, ok := ts.handoffs[*ev.HandoffID]; ok && prev != *ev.FromStatus {
-			return fmt.Errorf("seq %d: handoff %s from_status=%s mismatches tracked %s", ev.Seq, *ev.HandoffID, *ev.FromStatus, prev)
-		}
-		ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+		return ts.applyHandoffStatus(ev)
 	}
+	return nil
+}
+
+func (ts *traceState) applyStimulusStatus(ev model.Event) error {
+	prev, ok := ts.stimuli[*ev.Stm]
+	if !ok {
+		return fmt.Errorf("seq %d: unknown stimulus %s for %s", ev.Seq, *ev.Stm, ev.Verb)
+	}
+	if prev != *ev.FromStatus {
+		return fmt.Errorf("seq %d: stimulus %s from_status=%s mismatches tracked %s", ev.Seq, *ev.Stm, *ev.FromStatus, prev)
+	}
+	ts.stimuli[*ev.Stm] = *ev.ToStatus
+	return nil
+}
+
+func (ts *traceState) applyHandoffStatus(ev model.Event) error {
+	prev, ok := ts.handoffs[*ev.HandoffID]
+	if !ok {
+		return fmt.Errorf("seq %d: unknown handoff %s for %s", ev.Seq, *ev.HandoffID, ev.Verb)
+	}
+	if prev != *ev.FromStatus {
+		return fmt.Errorf("seq %d: handoff %s from_status=%s mismatches tracked %s", ev.Seq, *ev.HandoffID, *ev.FromStatus, prev)
+	}
+	ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	return nil
+}
+
+func (ts *traceState) applyModeUpdate(ev model.Event) error {
+	if ts.mode != "" && model.EventStatus(ts.mode) != *ev.FromStatus {
+		return fmt.Errorf("seq %d: %s from_status=%s mismatches tracked mode %s", ev.Seq, ev.Verb, *ev.FromStatus, ts.mode)
+	}
+	ts.mode = model.Mode(*ev.ToStatus)
 	return nil
 }
 

@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -300,5 +301,44 @@ func mustDeliverAndSettle(t *testing.T, b *Bus, git *probeGit, id model.HandoffI
 	}
 	if _, err := b.Settle(ctx, id, "claude"); err != nil {
 		t.Fatalf("Settle %s: %v", id, err)
+	}
+}
+
+func TestGR36TornEventTailRecovery(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	ctx := t.Context()
+
+	if _, err := b.OpenStimulus(ctx, "STM-1", "claude"); err != nil {
+		t.Fatalf("OpenStimulus: %v", err)
+	}
+	appendRaw := func(s string) {
+		f, err := b.store.root.OpenFile(eventsFileName, os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			t.Fatalf("open events: %v", err)
+		}
+		if _, err := f.WriteString(s); err != nil {
+			_ = f.Close()
+			t.Fatalf("write torn tail: %v", err)
+		}
+		_ = f.Close()
+	}
+
+	// Case 1: unterminated partial line (no newline).
+	appendRaw(`{"seq":2,"ts_ns":10`)
+	if _, err := b.Delegate(ctx, DelegateRequest{
+		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
+		Kind: model.KindImplement, Capability: "core",
+		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
+		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
+	}); err != nil {
+		t.Fatalf("GR-36: Delegate after unterminated tail failed: %v", err)
+	}
+	// Case 2: terminated corrupt last line.
+	appendRaw(`{"seq":3,"ts_ns":10` + "\n")
+	if _, err := b.Status(ctx); err != nil {
+		t.Fatalf("GR-36: Status after terminated corrupt tail failed: %v", err)
+	}
+	if _, err := b.ValidateTraceFile(ctx); err != nil {
+		t.Fatalf("GR-36: ValidateTraceFile failed after repair: %v", err)
 	}
 }

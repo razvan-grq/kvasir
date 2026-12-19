@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -190,6 +191,7 @@ func (s *store) commitTxn(txn *txnRecord) error {
 	if err := s.writeJSONAtomic(txnFileName, txn); err != nil {
 		return err
 	}
+	syncDir(s.root)
 	return s.applyTxn(txn)
 }
 
@@ -224,6 +226,7 @@ func (s *store) applyTxn(txn *txnRecord) error {
 	if err := s.root.Remove(txnFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("clear %s: %w", txnFileName, err)
 	}
+	syncDir(s.root)
 	return nil
 }
 
@@ -436,6 +439,62 @@ func (s *store) listHandoffsIn(dir string) ([]model.Handoff, error) {
 		out = append(out, h)
 	}
 	return out, nil
+}
+
+// repairTornEventTail truncates ONLY a torn/unterminated last line in events.jsonl
+// back to the previous newline so txn.json replay can re-append it (GR-36, KV-03).
+// Corruption in any earlier line remains a hard error in ValidateTrace/readEvents.
+func (s *store) repairTornEventTail() error {
+	data, err := s.root.ReadFile(eventsFileName)
+	if errors.Is(err, fs.ErrNotExist) || len(data) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	truncTo, needTrunc := tornTailOffset(data)
+	if !needTrunc {
+		return nil
+	}
+	f, err := s.root.OpenFile(eventsFileName, os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("open %s for tail repair: %w", eventsFileName, err)
+	}
+	if err := f.Truncate(truncTo); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("truncate torn tail in %s: %w", eventsFileName, err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync repaired %s: %w", eventsFileName, err)
+	}
+	return f.Close()
+}
+
+func tornTailOffset(data []byte) (int64, bool) {
+	if data[len(data)-1] != '\n' {
+		lastNL := bytes.LastIndexByte(data, '\n')
+		if lastNL < 0 {
+			return 0, true
+		}
+		return int64(lastNL + 1), true
+	}
+	trimmed := bytes.TrimRight(data, "\r\n")
+	if len(trimmed) == 0 {
+		return 0, false
+	}
+	prevNL := bytes.LastIndexByte(trimmed, '\n')
+	lastLine := trimmed[prevNL+1:]
+	var probe struct {
+		Seq model.Seq `json:"seq"`
+	}
+	if err := json.Unmarshal(lastLine, &probe); err == nil {
+		return 0, false
+	}
+	if prevNL < 0 {
+		return 0, true
+	}
+	return int64(prevNL + 1), true
 }
 
 func (s *store) lastEventSeq() (model.Seq, error) {
