@@ -2,7 +2,6 @@ package bus
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -33,8 +32,12 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		if err != nil {
 			return err
 		}
-		merged, passed, holdoutPassed := b.runSettleMergeAndTests(ctx, snap)
-		pruneBranch, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, &out)
+		merged, passed, holdoutPassed, timings, err := b.runSettleMergeAndTests(ctx, snap)
+		if err != nil {
+			// GR-20: transient git error releases both locks without setting failed_settle_head.
+			return err
+		}
+		pruneBranch, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, timings, &out)
 		if err == nil && pruneBranch != "" {
 			// KV-03: prune settled handoff worktree outside bus.lock.
 			_ = b.git.RemoveWorktree(ctx, pruneBranch)
@@ -42,6 +45,11 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		return err
 	})
 	return out, err
+}
+
+type runTimings struct {
+	setupMs int64
+	wallMs  int64
 }
 
 func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.FamilyID) (settleSnapshot, error) {
@@ -74,8 +82,8 @@ func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.
 		if err := checkSettleGuards(state, stm, h, h0, actor, all); err != nil {
 			return err
 		}
-		snap = buildSettleSnapshot(state, cfg, stm, h, h0, all)
-		return nil
+		snap, err = b.buildSettleSnapshot(ctx, state, cfg, stm, h, h0, all)
+		return err
 	})
 	return snap, err
 }
@@ -112,16 +120,21 @@ func checkSettleGuards(
 	return nil
 }
 
-func buildSettleSnapshot(
+func (b *Bus) buildSettleSnapshot(
+	ctx context.Context,
 	state model.Bus,
 	cfg model.Config,
 	stm model.Stimulus,
 	h model.Handoff,
 	h0 model.CommitHash,
 	all []model.Handoff,
-) settleSnapshot {
+) (settleSnapshot, error) {
 	overlapsRisk := model.ScopesOverlap(h.WriteScope, cfg.RiskPaths) ||
 		model.ScopeOverlapsAnyPath(cfg.RiskPaths, h.TouchedWrite)
+	stale, err := b.computeEvidenceStale(ctx, h, all)
+	if err != nil {
+		return settleSnapshot{}, err
+	}
 	return settleSnapshot{
 		state:         state,
 		cfg:           cfg,
@@ -132,21 +145,37 @@ func buildSettleSnapshot(
 		h0:            h0,
 		reviewCommits: model.ApprovingReviewCommits(h, all),
 		overlapsRisk:  overlapsRisk,
-		evidenceStale: computeEvidenceStale(h, all),
-	}
+		evidenceStale: stale,
+	}, nil
 }
 
-func computeEvidenceStale(h model.Handoff, all []model.Handoff) bool {
+func (b *Bus) isPeerStale(ctx context.Context, h, peer model.Handoff) (bool, error) {
+	if peer.Stm != h.Stm || peer.ID == h.ID || peer.Kind != model.KindImplement || peer.Status != model.HandoffSettled {
+		return false, nil
+	}
+	if !model.ScopeOverlapsAnyPath(h.ReadScope, peer.TouchedWrite) {
+		return false, nil
+	}
+	if peer.DeliveredCommit == nil || b.git == nil {
+		return true, nil
+	}
+	anc, err := b.git.IsAncestor(ctx, *peer.DeliveredCommit, h.BaseCommit)
+	if err != nil {
+		return false, err
+	}
+	return !anc, nil
+}
+
+// computeEvidenceStale flags only settled implement peers whose commit was NOT already
+// contained in h.BaseCommit (GR-22, KV-09).
+func (b *Bus) computeEvidenceStale(ctx context.Context, h model.Handoff, all []model.Handoff) (bool, error) {
 	for i := range all {
-		peer := &all[i]
-		if peer.Stm != h.Stm || peer.ID == h.ID || peer.Status != model.HandoffSettled {
-			continue
-		}
-		if model.ScopeOverlapsAnyPath(h.ReadScope, peer.TouchedWrite) {
-			return true
+		stale, err := b.isPeerStale(ctx, h, all[i])
+		if err != nil || stale {
+			return stale, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (b *Bus) runVerificationCommands(ctx context.Context, cfg model.Config, overlapsRisk bool) (bool, *bool) {
@@ -168,18 +197,27 @@ func (b *Bus) runVerificationCommands(ctx context.Context, cfg model.Config, ove
 	return hp, &hp
 }
 
-func (b *Bus) runSettleMergeAndTests(ctx context.Context, snap settleSnapshot) (model.CommitHash, bool, *bool) {
+func (b *Bus) runSettleMergeAndTests(ctx context.Context, snap settleSnapshot) (model.CommitHash, bool, *bool, runTimings, error) {
+	t0 := b.clock.NowNs()
 	others := make([]model.CommitHash, 0, 1+len(snap.reviewCommits))
 	if snap.h.DeliveredCommit != nil {
 		others = append(others, *snap.h.DeliveredCommit)
 	}
 	others = append(others, snap.reviewCommits...)
 	res, err := b.git.MergeInWorktree(ctx, snap.h0, others)
-	if err != nil || res.Conflict {
-		return "", false, nil
+	if err != nil {
+		return "", false, nil, runTimings{}, err
+	}
+	tMerge := b.clock.NowNs()
+	if res.Conflict {
+		return "", false, nil, runTimings{setupMs: max((tMerge-t0)/1e6, 0)}, nil
 	}
 	passed, hp := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
-	return res.Commit, passed, hp
+	tEnd := b.clock.NowNs()
+	return res.Commit, passed, hp, runTimings{
+		setupMs: max((tMerge-t0)/1e6, 0),
+		wallMs:  max((tEnd-tMerge)/1e6, 0),
+	}, nil
 }
 
 func (b *Bus) settlePhase2(
@@ -189,6 +227,7 @@ func (b *Bus) settlePhase2(
 	merged model.CommitHash,
 	passed bool,
 	holdoutPassed *bool,
+	timings runTimings,
 	out *model.Handoff,
 ) (string, error) {
 	var pruneBranch string
@@ -217,10 +256,10 @@ func (b *Bus) settlePhase2(
 			return err
 		}
 		if !passed {
-			return b.commitRedSettle(&state, &stm, &h, snap, actor, holdoutPassed, all, out)
+			return b.commitRedSettle(&state, &stm, &h, snap, actor, holdoutPassed, timings, all, out)
 		}
 		pruneBranch = worktreeBranch(stm.ID, h.ID, h.ClaimEpoch)
-		return b.commitGreenSettle(ctx, &state, &stm, &h, snap, actor, merged, holdoutPassed, all, out)
+		return b.commitGreenSettle(ctx, &state, &stm, &h, snap, actor, merged, holdoutPassed, timings, all, out)
 	})
 	return pruneBranch, err
 }
@@ -264,6 +303,7 @@ func (b *Bus) commitRedSettle(
 	snap settleSnapshot,
 	actor model.FamilyID,
 	holdoutPassed *bool,
+	timings runTimings,
 	all []model.Handoff,
 	out *model.Handoff,
 ) error {
@@ -276,14 +316,21 @@ func (b *Bus) commitRedSettle(
 	ev.IntegrationPassed = boolPtr(false)
 	ev.HoldoutPassed = holdoutPassed
 	ev.FirstPass = boolPtr(false)
-	if err := b.store.saveHandoff(*h); err != nil {
+	ev.SetupMs = int64Ptr(timings.setupMs)
+	ev.WallMs = int64Ptr(timings.wallMs)
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 func (b *Bus) commitGreenSettle(
@@ -295,6 +342,7 @@ func (b *Bus) commitGreenSettle(
 	actor model.FamilyID,
 	merged model.CommitHash,
 	holdoutPassed *bool,
+	timings runTimings,
 	all []model.Handoff,
 	out *model.Handoff,
 ) error {
@@ -319,17 +367,24 @@ func (b *Bus) commitGreenSettle(
 	ev.IntegrationPassed = boolPtr(true)
 	ev.HoldoutPassed = holdoutPassed
 	ev.FirstPass = boolPtr(h.Round == 1)
-	if err := b.store.saveHandoff(*h); err != nil {
+	ev.SetupMs = int64Ptr(timings.setupMs)
+	ev.WallMs = int64Ptr(timings.wallMs)
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveStimulus(*stm); err != nil {
+	if err := txn.putStimulus(*stm); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 type landSnapshot struct {
@@ -353,8 +408,12 @@ func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.Fami
 		if err != nil {
 			return err
 		}
-		merged, outcome, holdoutPassed := b.runLandMergeAndTests(ctx, snap)
-		return b.landPhase2(ctx, snap, actor, merged, outcome, holdoutPassed, &out)
+		merged, outcome, holdoutPassed, timings, err := b.runLandMergeAndTests(ctx, snap)
+		if err != nil {
+			// GR-20: transient git error releases both locks without escalating stimulus.
+			return err
+		}
+		return b.landPhase2(ctx, snap, actor, merged, outcome, holdoutPassed, timings, &out)
 	})
 	return out, err
 }
@@ -471,21 +530,28 @@ const (
 	landConflict
 )
 
-func (b *Bus) runLandMergeAndTests(ctx context.Context, snap landSnapshot) (model.CommitHash, landOutcome, *bool) {
+func (b *Bus) runLandMergeAndTests(ctx context.Context, snap landSnapshot) (model.CommitHash, landOutcome, *bool, runTimings, error) {
+	t0 := b.clock.NowNs()
 	anc, err := b.git.IsAncestor(ctx, snap.targetHead, snap.intHead)
 	if err == nil && anc {
 		// Fast-path: T is an ancestor of I; no sync merge or re-test needed (KV-19.2).
-		return snap.intHead, landGreen, nil
+		return snap.intHead, landGreen, nil, runTimings{}, nil
 	}
 	res, err := b.git.MergeInWorktree(ctx, snap.intHead, []model.CommitHash{snap.targetHead})
-	if err != nil || res.Conflict {
-		return "", landConflict, nil
+	if err != nil {
+		return "", landConflict, nil, runTimings{}, err
+	}
+	tMerge := b.clock.NowNs()
+	if res.Conflict {
+		return "", landConflict, nil, runTimings{setupMs: max((tMerge-t0)/1e6, 0)}, nil
 	}
 	passed, hp := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+	tEnd := b.clock.NowNs()
+	timings := runTimings{setupMs: max((tMerge-t0)/1e6, 0), wallMs: max((tEnd-tMerge)/1e6, 0)}
 	if !passed {
-		return res.Commit, landRed, hp
+		return res.Commit, landRed, hp, timings, nil
 	}
-	return res.Commit, landGreen, hp
+	return res.Commit, landGreen, hp, timings, nil
 }
 
 func (b *Bus) landPhase2(
@@ -495,6 +561,7 @@ func (b *Bus) landPhase2(
 	merged model.CommitHash,
 	outcome landOutcome,
 	holdoutPassed *bool,
+	timings runTimings,
 	out *model.Stimulus,
 ) error {
 	return b.withBusLock(ctx, func() error {
@@ -517,7 +584,7 @@ func (b *Bus) landPhase2(
 		if err := recheckLandCommit(state, stm, curTarget, snap, all); err != nil {
 			return err
 		}
-		return b.applyLandOutcome(ctx, &state, &stm, snap, actor, merged, outcome, holdoutPassed, all, out)
+		return b.applyLandOutcome(ctx, &state, &stm, snap, actor, merged, outcome, holdoutPassed, timings, all, out)
 	})
 }
 
@@ -554,28 +621,30 @@ func (b *Bus) applyLandOutcome(
 	merged model.CommitHash,
 	outcome landOutcome,
 	holdoutPassed *bool,
+	timings runTimings,
 	all []model.Handoff,
 	out *model.Stimulus,
 ) error {
 	if outcome == landConflict {
-		if err := b.cascadeEscalate(state, stm, nil, model.FamilyActor(actor), all); err != nil {
+		// GR-30: emit verb "land" with to_status "escalated" (not a fake owner escalate).
+		if err := b.cascadeEscalateWithVerb(state, stm, nil, model.VerbLand, model.FamilyActor(actor), all); err != nil {
 			return err
 		}
 		*out = *stm
 		return nil
 	}
 	if outcome == landGreen {
-		return b.commitGreenLand(ctx, state, stm, snap, actor, merged, holdoutPassed, all, out)
+		return b.commitGreenLand(ctx, state, stm, snap, actor, merged, holdoutPassed, timings, all, out)
 	}
 	// Red sync land: escalate if slice_count >= max_slices_per_stimulus, else advance integration & set failed_land_commit.
 	if stm.SliceCount >= snap.cfg.Limits.MaxSlicesPerStimulus {
-		if err := b.cascadeEscalate(state, stm, nil, model.FamilyActor(actor), all); err != nil {
+		if err := b.cascadeEscalateWithVerb(state, stm, nil, model.VerbLand, model.FamilyActor(actor), all); err != nil {
 			return err
 		}
 		*out = *stm
 		return nil
 	}
-	return b.commitRedLand(ctx, state, stm, actor, merged, holdoutPassed, all, out)
+	return b.commitRedLand(ctx, state, stm, actor, merged, holdoutPassed, timings, all, out)
 }
 
 func (b *Bus) commitGreenLand(
@@ -586,6 +655,7 @@ func (b *Bus) commitGreenLand(
 	actor model.FamilyID,
 	merged model.CommitHash,
 	holdoutPassed *bool,
+	timings runTimings,
 	all []model.Handoff,
 	out *model.Stimulus,
 ) error {
@@ -604,16 +674,23 @@ func (b *Bus) commitGreenLand(
 	ev := b.baseEvent(state, model.VerbLand, model.FamilyActor(actor), &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusSettled)), intPtr(wip), famWIP)
 	ev.IntegrationPassed = boolPtr(true)
 	ev.HoldoutPassed = holdoutPassed
+	ev.SetupMs = int64Ptr(timings.setupMs)
+	ev.WallMs = int64Ptr(timings.wallMs)
 	ev.BranchAgeS = int64Ptr(0)
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
-	if err := b.store.saveStimulus(*stm); err != nil {
+	txn := newTxn()
+	if err := txn.putStimulus(*stm); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *stm
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 func (b *Bus) commitRedLand(
@@ -623,6 +700,7 @@ func (b *Bus) commitRedLand(
 	actor model.FamilyID,
 	merged model.CommitHash,
 	holdoutPassed *bool,
+	timings runTimings,
 	all []model.Handoff,
 	out *model.Stimulus,
 ) error {
@@ -641,20 +719,27 @@ func (b *Bus) commitRedLand(
 	ev := b.baseEvent(state, model.VerbLand, model.FamilyActor(actor), &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusActive)), intPtr(wip), famWIP)
 	ev.IntegrationPassed = boolPtr(false)
 	ev.HoldoutPassed = holdoutPassed
+	ev.SetupMs = int64Ptr(timings.setupMs)
+	ev.WallMs = int64Ptr(timings.wallMs)
 	ev.BranchAgeS = int64Ptr(0)
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
-	if err := b.store.saveStimulus(*stm); err != nil {
+	txn := newTxn()
+	if err := txn.putStimulus(*stm); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *stm
-	return b.store.appendEvent(ev)
+	return nil
 }
 
-// ValidateFamilyRegistered reports whether actor is registered in kvasir.toml.
+// ValidateFamilyRegistered reports whether actor is registered in kvasir.toml (GR-32).
 func ValidateFamilyRegistered(cfg model.Config, actor model.FamilyID) bool {
 	_, ok := cfg.Families[actor]
-	return slices.ContainsFunc(cfg.Roles.Implement, func(f model.FamilyID) bool { return f == actor }) || ok
+	return ok
 }

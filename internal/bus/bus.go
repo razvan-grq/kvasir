@@ -221,6 +221,9 @@ func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
 		return err
 	}
 	defer releaseLock(f)
+	if err := b.store.replayTxnIfPresent(); err != nil {
+		return err
+	}
 	if err := b.recoverPendingHeads(ctx); err != nil {
 		return err
 	}
@@ -264,33 +267,78 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus) error
 	if err != nil {
 		return fmt.Errorf("recover pending_head for %s (%s): %w", stm.ID, ph.Ref, err)
 	}
+	txn := newTxn()
 	if head == ph.Commit {
-		if err := b.completePendingCommit(stm, ph); err != nil {
+		if err := b.completePendingCommit(txn, stm, ph); err != nil {
 			return err
 		}
 	}
 	stm.PendingHead = nil
-	return b.store.saveStimulus(*stm)
+	if err := txn.putStimulus(*stm); err != nil {
+		return err
+	}
+	return b.store.commitTxn(txn)
 }
 
-func (b *Bus) completePendingCommit(stm *model.Stimulus, ph *model.PendingHead) error {
-	if ph.HandoffID != nil {
-		// Pending settle commit on kvasir/<stm>/integration (KV-19.1).
-		stm.TestedCommit = ph.Commit
-		h, err := b.store.loadHandoff(*ph.HandoffID)
-		if err != nil {
-			return err
-		}
-		h.Status = model.HandoffSettled
-		return b.store.saveHandoff(h)
+func (b *Bus) completePendingCommit(txn *txnRecord, stm *model.Stimulus, ph *model.PendingHead) error {
+	state, err := b.store.loadBus()
+	if err != nil {
+		return err
 	}
-	// Pending land commit (KV-19.2): integration ref => red land; target ref => green land.
+	all, err := b.store.listHandoffs(false)
+	if err != nil {
+		return err
+	}
+	if ph.HandoffID != nil {
+		return b.completePendingSettle(txn, &state, stm, ph, all)
+	}
+	return b.completePendingLand(txn, &state, stm, ph, all)
+}
+
+func (b *Bus) completePendingSettle(txn *txnRecord, state *model.Bus, stm *model.Stimulus, ph *model.PendingHead, all []model.Handoff) error {
+	stm.TestedCommit = ph.Commit
+	h, err := b.store.loadHandoff(*ph.HandoffID)
+	if err != nil {
+		return err
+	}
+	h.Status = model.HandoffSettled
+	replaceInSlice(all, h)
+	wip, famWIP := computeWIP(stm.ID, all)
+	ev := b.baseEvent(state, model.VerbSettle, model.ActorBus, &stm.ID, &h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffSettled)), intPtr(wip), famWIP)
+	populateDeliveryEvent(&ev, &h)
+	ev.EvidenceStale = boolPtr(false)
+	ev.IntegrationPassed = boolPtr(true)
+	ev.FirstPass = boolPtr(h.Round == 1)
+	if err := txn.putHandoff(h); err != nil {
+		return err
+	}
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	return nil
+}
+
+func (b *Bus) completePendingLand(txn *txnRecord, state *model.Bus, stm *model.Stimulus, ph *model.PendingHead, all []model.Handoff) error {
+	wip, famWIP := computeWIP(stm.ID, all)
+	toStatus := model.StimulusSettled
+	passed := true
 	if ph.Ref == integrationRef(stm.ID) {
 		c := ph.Commit
 		stm.FailedLandCommit = &c
-		return nil
+		toStatus = model.StimulusActive
+		passed = false
+	} else {
+		stm.Status = model.StimulusSettled
 	}
-	stm.Status = model.StimulusSettled
+	ev := b.baseEvent(state, model.VerbLand, model.ActorBus, &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(toStatus)), intPtr(wip), famWIP)
+	ev.IntegrationPassed = boolPtr(passed)
+	ev.BranchAgeS = int64Ptr(0)
+	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
 	return nil
 }
 
@@ -306,14 +354,19 @@ func worktreeBranch(stmID model.StimulusID, hid model.HandoffID, epoch model.Cla
 	return fmt.Sprintf("kvasir/%s/%s/e%d", stmID, hid, epoch)
 }
 
-// nextClock advances bus.Seq and clamps bus.LastNowNs = max(utc_now_ns, bus.LastNowNs) (KV-04).
-func (b *Bus) nextClock(state *model.Bus) (model.Seq, int64) {
-	state.Seq++
+// busNow refreshes and returns bus_now_ns = max(utc_now_ns, bus.last_now_ns) (KV-04, GR-19).
+func (b *Bus) busNow(state *model.Bus) int64 {
 	now := b.clock.NowNs()
 	if now > state.LastNowNs {
 		state.LastNowNs = now
 	}
-	return state.Seq, state.LastNowNs
+	return state.LastNowNs
+}
+
+// nextClock advances bus.Seq and refreshes bus.LastNowNs via busNow (KV-04).
+func (b *Bus) nextClock(state *model.Bus) (model.Seq, int64) {
+	state.Seq++
+	return state.Seq, b.busNow(state)
 }
 
 func (b *Bus) baseEvent(

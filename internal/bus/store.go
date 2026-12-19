@@ -16,6 +16,7 @@ import (
 
 const (
 	busFileName    = "bus.json"
+	txnFileName    = "txn.json"
 	eventsFileName = "events.jsonl"
 	busLockName    = "bus.lock"
 	mergeLockName  = "merge.lock"
@@ -25,9 +26,77 @@ const (
 	defaultLockPol = 10 * time.Millisecond
 )
 
+var errInjectedCrash = errors.New("injected crash during write")
+
+type txnFile struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+}
+
+type txnRecord struct {
+	Files   []txnFile     `json:"files"`
+	Deletes []string      `json:"deletes"`
+	Events  []model.Event `json:"events,omitzero"`
+}
+
+func newTxn() *txnRecord {
+	return &txnRecord{
+		Files:   make([]txnFile, 0, 4),
+		Deletes: make([]string, 0, 1),
+	}
+}
+
+func (t *txnRecord) putJSON(relPath string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", relPath, err)
+	}
+	t.Files = append(t.Files, txnFile{Path: relPath, Data: data})
+	return nil
+}
+
+func (t *txnRecord) putBus(b model.Bus) error {
+	if b.Gates == nil {
+		b.Gates = make(map[model.Capability]model.GateState)
+	}
+	return t.putJSON(busFileName, b)
+}
+
+func (t *txnRecord) putStimulus(stm model.Stimulus) error {
+	p, err := stimulusPath(stm.ID)
+	if err != nil {
+		return err
+	}
+	return t.putJSON(p, stm)
+}
+
+func (t *txnRecord) putHandoff(h model.Handoff) error {
+	hp, err := handoffPath(h.ID)
+	if err != nil {
+		return err
+	}
+	if h.Status == model.HandoffDLQ {
+		dp, err := dlqPath(h.ID)
+		if err != nil {
+			return err
+		}
+		if err := t.putJSON(dp, h); err != nil {
+			return err
+		}
+		t.Deletes = append(t.Deletes, hp)
+		return nil
+	}
+	return t.putJSON(hp, h)
+}
+
+func (t *txnRecord) setEvent(ev model.Event) {
+	t.Events = append(t.Events, ev)
+}
+
 // store wraps *os.Root confinement for all .kvasir/ file and lock operations (KV-03).
 type store struct {
-	root *os.Root
+	root        *os.Root
+	crashAfterN int // test-only crash-injection countdown (>0 fails on Nth write)
 }
 
 func openStore(dir string) (*store, error) {
@@ -49,6 +118,17 @@ func openStore(dir string) (*store, error) {
 
 func (s *store) close() error {
 	return s.root.Close()
+}
+
+func (s *store) tickCrash() error {
+	if s.crashAfterN <= 0 {
+		return nil
+	}
+	s.crashAfterN--
+	if s.crashAfterN == 0 {
+		return errInjectedCrash
+	}
+	return nil
 }
 
 func (s *store) acquireLock(ctx context.Context, name string, wait time.Duration, notify LockWaitNotifier) (*os.File, error) {
@@ -104,10 +184,60 @@ func releaseLock(f *os.File) {
 	_ = f.Close()
 }
 
+// commitTxn persists txn.json atomically as the single commit point, replays all
+// file writes, deletes, and the idempotent event append, then clears txn.json (GR-21).
+func (s *store) commitTxn(txn *txnRecord) error {
+	if err := s.writeJSONAtomic(txnFileName, txn); err != nil {
+		return err
+	}
+	return s.applyTxn(txn)
+}
+
+func (s *store) replayTxnIfPresent() error {
+	var txn txnRecord
+	err := s.readJSON(txnFileName, &txn)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load pending txn: %w", err)
+	}
+	return s.applyTxn(&txn)
+}
+
+func (s *store) applyTxn(txn *txnRecord) error {
+	for i := range txn.Files {
+		if err := s.writeBytesAtomic(txn.Files[i].Path, txn.Files[i].Data); err != nil {
+			return err
+		}
+	}
+	for _, rel := range txn.Deletes {
+		if err := s.root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", rel, err)
+		}
+	}
+	for i := range txn.Events {
+		if err := s.appendEventIdempotent(txn.Events[i]); err != nil {
+			return err
+		}
+	}
+	if err := s.root.Remove(txnFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("clear %s: %w", txnFileName, err)
+	}
+	return nil
+}
+
 func (s *store) writeJSONAtomic(relPath string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", relPath, err)
+	}
+	return s.writeBytesAtomic(relPath, data)
+}
+
+func (s *store) writeBytesAtomic(relPath string, data []byte) error {
+	if err := s.tickCrash(); err != nil {
+		return err
 	}
 	dir := path.Dir(relPath)
 	base := path.Base(relPath)
@@ -220,6 +350,8 @@ func (s *store) saveStimulus(stm model.Stimulus) error {
 	return s.writeJSONAtomic(p, stm)
 }
 
+// loadHandoff reads dlq/ FIRST so a crash between writing dlq/ and removing handoffs/
+// never returns a stale non-terminal copy (GR-21).
 func (s *store) loadHandoff(id model.HandoffID) (model.Handoff, error) {
 	hp, err := handoffPath(id)
 	if err != nil {
@@ -230,40 +362,18 @@ func (s *store) loadHandoff(id model.HandoffID) (model.Handoff, error) {
 		return model.Handoff{}, err
 	}
 	var h model.Handoff
-	err = s.readJSON(hp, &h)
+	err = s.readJSON(dp, &h)
 	if err == nil {
 		return h, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return model.Handoff{}, err
 	}
-	err = s.readJSON(dp, &h)
+	err = s.readJSON(hp, &h)
 	if errors.Is(err, fs.ErrNotExist) {
 		return model.Handoff{}, errNotFound("KV-03", "handoff %q not found", id)
 	}
 	return h, err
-}
-
-func (s *store) saveHandoff(h model.Handoff) error {
-	hp, err := handoffPath(h.ID)
-	if err != nil {
-		return err
-	}
-	if h.Status == model.HandoffDLQ {
-		dp, err := dlqPath(h.ID)
-		if err != nil {
-			return err
-		}
-		if err := s.writeJSONAtomic(dp, h); err != nil {
-			return err
-		}
-		err = s.root.Remove(hp)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	return s.writeJSONAtomic(hp, h)
 }
 
 func (s *store) listStimuli() ([]model.Stimulus, error) {
@@ -282,16 +392,31 @@ func (s *store) listStimuli() ([]model.Stimulus, error) {
 	return out, nil
 }
 
+// listHandoffs deduplicates dlq/ over handoffs/ so a crash mid-move never yields duplicates (GR-21).
 func (s *store) listHandoffs(includeDLQ bool) ([]model.Handoff, error) {
-	out, err := s.listHandoffsIn(handoffsDir)
-	if err != nil || !includeDLQ {
-		return out, err
-	}
 	dead, err := s.listHandoffsIn(dlqDir)
 	if err != nil {
 		return nil, err
 	}
-	return append(out, dead...), nil
+	deadIDs := make(map[model.HandoffID]struct{}, len(dead))
+	for i := range dead {
+		deadIDs[dead[i].ID] = struct{}{}
+	}
+	live, err := s.listHandoffsIn(handoffsDir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.Handoff, 0, len(live)+len(dead))
+	for i := range live {
+		if _, isDead := deadIDs[live[i].ID]; isDead {
+			continue
+		}
+		out = append(out, live[i])
+	}
+	if includeDLQ {
+		out = append(out, dead...)
+	}
+	return out, nil
 }
 
 func (s *store) listHandoffsIn(dir string) ([]model.Handoff, error) {
@@ -313,7 +438,46 @@ func (s *store) listHandoffsIn(dir string) ([]model.Handoff, error) {
 	return out, nil
 }
 
+func (s *store) lastEventSeq() (model.Seq, error) {
+	data, err := s.root.ReadFile(eventsFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return 0, nil
+	}
+	lastLine := trimmed
+	if _, after, ok := strings.CutLast(trimmed, "\n"); ok {
+		lastLine = strings.TrimSpace(after)
+	}
+	var hdr struct {
+		Seq model.Seq `json:"seq"`
+	}
+	if err := json.Unmarshal([]byte(lastLine), &hdr); err != nil {
+		return 0, fmt.Errorf("parse last event seq: %w", err)
+	}
+	return hdr.Seq, nil
+}
+
+func (s *store) appendEventIdempotent(ev model.Event) error {
+	last, err := s.lastEventSeq()
+	if err != nil {
+		return err
+	}
+	if last >= ev.Seq {
+		return nil
+	}
+	return s.appendEvent(ev)
+}
+
 func (s *store) appendEvent(ev model.Event) error {
+	if err := s.tickCrash(); err != nil {
+		return err
+	}
 	line, err := json.Marshal(ev)
 	if err != nil {
 		return fmt.Errorf("marshal event %d: %w", ev.Seq, err)

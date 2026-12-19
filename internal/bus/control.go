@@ -31,6 +31,7 @@ func (b *Bus) releaseOrFail(
 		if err != nil {
 			return err
 		}
+		b.busNow(&state)
 		cfg, err := b.loadConfig(ctx, state.TargetBranch)
 		if err != nil {
 			return err
@@ -42,25 +43,30 @@ func (b *Bus) releaseOrFail(
 		if err := requireHolderFence(h, actor, epoch); err != nil {
 			return err
 		}
-		if err := b.reofferOrDLQ(&state, cfg, &h, verb, model.FamilyActor(actor), retryAfterS); err != nil {
+		txn := newTxn()
+		if err := b.reofferOrDLQ(txn, &state, cfg, &h, verb, model.FamilyActor(actor), retryAfterS); err != nil {
 			return err
 		}
 		if verb == model.VerbFail {
-			if err := b.maybeAutoDrain(&state, cfg); err != nil {
+			if err := b.maybeAutoDrain(txn, &state, cfg); err != nil {
 				return err
 			}
 		}
+		if err := txn.putBus(state); err != nil {
+			return err
+		}
+		if err := b.store.commitTxn(txn); err != nil {
+			return err
+		}
 		out = h
-		return b.store.saveBus(state)
+		return nil
 	})
 	return out, err
 }
 
 func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model.Handoff) error {
-	now := b.clock.NowNs()
-	if now > state.LastNowNs {
-		state.LastNowNs = now
-	}
+	b.busNow(state)
+	txn := newTxn()
 	swept := false
 	for i := range all {
 		h := &all[i]
@@ -70,7 +76,7 @@ func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model
 		if state.LastNowNs < *h.LeaseExpiresAtNs {
 			continue
 		}
-		if err := b.reofferOrDLQ(state, cfg, h, model.VerbExpire, model.ActorBus, 0); err != nil {
+		if err := b.reofferOrDLQ(txn, state, cfg, h, model.VerbExpire, model.ActorBus, 0); err != nil {
 			return err
 		}
 		swept = true
@@ -78,13 +84,17 @@ func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model
 	if !swept {
 		return nil
 	}
-	if err := b.maybeAutoDrain(state, cfg); err != nil {
+	if err := b.maybeAutoDrain(txn, state, cfg); err != nil {
 		return err
 	}
-	return b.store.saveBus(*state)
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	return b.store.commitTxn(txn)
 }
 
 func (b *Bus) reofferOrDLQ(
+	txn *txnRecord,
 	state *model.Bus,
 	cfg model.Config,
 	h *model.Handoff,
@@ -115,10 +125,11 @@ func (b *Bus) reofferOrDLQ(
 		ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
 		ev.BranchAgeS = int64Ptr(max(ageS, 0))
 	}
-	if err := b.store.saveHandoff(*h); err != nil {
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	return b.store.appendEvent(ev)
+	txn.setEvent(ev)
+	return nil
 }
 
 func applyReofferFields(
@@ -163,6 +174,7 @@ func (b *Bus) Rework(ctx context.Context, id model.HandoffID, actor model.Family
 		if err != nil {
 			return err
 		}
+		b.busNow(&state)
 		if state.Mode == model.ModeIncident {
 			return errConflict("KV-07", "cannot rework while bus.mode is incident")
 		}
@@ -223,14 +235,19 @@ func (b *Bus) commitRework(state *model.Bus, h *model.Handoff, actor model.Famil
 	ev := b.baseEvent(state, model.VerbRework, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
-	if err := b.store.saveHandoff(*h); err != nil {
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 // Escalate transitions a stimulus and all its active handoffs atomically to escalated (KV-20).
@@ -247,6 +264,7 @@ func (b *Bus) Escalate(
 		if err != nil {
 			return err
 		}
+		b.busNow(&state)
 		stm, err := b.store.loadStimulus(stmID)
 		if err != nil {
 			return err
@@ -317,26 +335,43 @@ func (b *Bus) cascadeEscalate(
 	actor model.Actor,
 	all []model.Handoff,
 ) error {
+	return b.cascadeEscalateWithVerb(state, stm, targetH, model.VerbEscalate, actor, all)
+}
+
+func (b *Bus) cascadeEscalateWithVerb(
+	state *model.Bus,
+	stm *model.Stimulus,
+	targetH *model.Handoff,
+	verb model.Verb,
+	actor model.Actor,
+	all []model.Handoff,
+) error {
+	txn := newTxn()
 	stm.Status = model.StimulusEscalated
 	for i := range all {
 		if all[i].Stm != stm.ID || !all[i].Status.IsActive() {
 			continue
 		}
 		all[i].Status = model.HandoffEscalated
-		if err := b.store.saveHandoff(all[i]); err != nil {
+		if err := txn.putHandoff(all[i]); err != nil {
 			return err
 		}
 	}
-	if err := b.store.saveStimulus(*stm); err != nil {
+	if err := txn.putStimulus(*stm); err != nil {
 		return err
 	}
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, model.VerbEscalate, actor, &stm.ID, targetH, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusEscalated)), intPtr(wip), famWIP)
+	ev := b.baseEvent(state, verb, actor, &stm.ID, targetH, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusEscalated)), intPtr(wip), famWIP)
 	ev.BranchAgeS = int64Ptr(0)
-	if err := b.store.saveBus(*state); err != nil {
+	if verb == model.VerbLand {
+		ev.IntegrationPassed = boolPtr(false)
+		ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
+	}
+	if err := txn.putBus(*state); err != nil {
 		return err
 	}
-	return b.store.appendEvent(ev)
+	txn.setEvent(ev)
+	return b.store.commitTxn(txn)
 }
 
 // Halt transitions bus.mode to incident from any registered family (KV-08, L9).
@@ -368,11 +403,16 @@ func (b *Bus) Halt(ctx context.Context, actor model.FamilyID, stmID *model.Stimu
 		ev.Reason = &reason
 		// L9: second halt during incident overwrites bus.halt while events.jsonl keeps both.
 		state.Halt = &model.HaltRecord{Caller: actor, Stm: stmID, Reason: reason, Seq: ev.Seq}
-		if err := b.store.saveBus(state); err != nil {
+		txn := newTxn()
+		if err := txn.putBus(state); err != nil {
+			return err
+		}
+		txn.setEvent(ev)
+		if err := b.store.commitTxn(txn); err != nil {
 			return err
 		}
 		out = state
-		return b.store.appendEvent(ev)
+		return nil
 	})
 	return out, err
 }
@@ -408,11 +448,16 @@ func (b *Bus) Resume(ctx context.Context, actor model.Actor, mode model.Mode, ha
 		state.ResumedAtNs = ev.TsNs
 		ev.HaltConfirmed = boolPtr(haltConfirmed)
 		ev.Reason = &reason
-		if err := b.store.saveBus(state); err != nil {
+		txn := newTxn()
+		if err := txn.putBus(state); err != nil {
+			return err
+		}
+		txn.setEvent(ev)
+		if err := b.store.commitTxn(txn); err != nil {
 			return err
 		}
 		out = state
-		return b.store.appendEvent(ev)
+		return nil
 	})
 	return out, err
 }
@@ -437,12 +482,13 @@ func (b *Bus) Reset(ctx context.Context, actor model.Actor) (model.Bus, error) {
 			return err
 		}
 		utcNow := b.clock.NowNs()
-		if err := validateHumanReset(state, utcNow, all); err != nil {
+		busNow := max(utcNow, state.LastNowNs)
+		if err := validateHumanReset(state, utcNow, busNow, all); err != nil {
 			return err
 		}
 		// B-1 / KV-04 / KV-16: the reset event itself carries the clamped time;
 		// bus.last_now_ns then rebases to utcNow so only the following event may regress ts_ns.
-		clampedTs := max(utcNow, state.LastNowNs)
+		clampedTs := busNow
 		// L8: rebase bus.last_now_ns without modifying existing handoff deadlines.
 		state.Seq++
 		state.LastNowNs = utcNow
@@ -456,17 +502,22 @@ func (b *Bus) Reset(ctx context.Context, actor model.Actor) (model.Bus, error) {
 			Mode:      state.Mode,
 			FamilyWIP: famWIP,
 		}
-		if err := b.store.saveBus(state); err != nil {
+		txn := newTxn()
+		if err := txn.putBus(state); err != nil {
+			return err
+		}
+		txn.setEvent(ev)
+		if err := b.store.commitTxn(txn); err != nil {
 			return err
 		}
 		out = state
-		return b.store.appendEvent(ev)
+		return nil
 	})
 	return out, err
 }
 
-func validateHumanReset(state model.Bus, utcNow int64, all []model.Handoff) error {
-	if state.LastNowNs < state.DrainUntilNs {
+func validateHumanReset(state model.Bus, utcNow, busNow int64, all []model.Handoff) error {
+	if busNow < state.DrainUntilNs {
 		return errConflict("KV-16", "already in drain window until %d", state.DrainUntilNs)
 	}
 	if utcNow < state.LastNowNs {
@@ -480,7 +531,7 @@ func validateHumanReset(state model.Bus, utcNow int64, all []model.Handoff) erro
 	return errConflict("KV-16", "reset requires clock regression or claimed/reoffered handoff")
 }
 
-func (b *Bus) maybeAutoDrain(state *model.Bus, cfg model.Config) error {
+func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config) error {
 	if state.LastNowNs < state.DrainUntilNs {
 		return nil
 	}
@@ -500,7 +551,8 @@ func (b *Bus) maybeAutoDrain(state *model.Bus, cfg model.Config) error {
 	}
 	state.DrainUntilNs = state.LastNowNs + cfg.Limits.DefaultClaimTTLS*1e9
 	ev := b.baseEvent(state, model.VerbReset, model.ActorBus, nil, nil, nil, nil, nil, map[model.FamilyID]int{})
-	return b.store.appendEvent(ev)
+	txn.setEvent(ev)
+	return nil
 }
 
 func replaceInSlice(all []model.Handoff, updated model.Handoff) {

@@ -62,13 +62,15 @@ func (b *Bus) commitOpenStimulus(
 		TestedCommit: targetHead,
 		CreatedSeq:   ev.Seq,
 	}
-	if err := b.store.saveStimulus(*out); err != nil {
+	txn := newTxn()
+	if err := txn.putStimulus(*out); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
 		return err
 	}
-	return b.store.appendEvent(ev)
+	txn.setEvent(ev)
+	return b.store.commitTxn(txn)
 }
 
 func (b *Bus) checkOpenLimits(stmID model.StimulusID, cfg model.Config) error {
@@ -121,6 +123,7 @@ func (b *Bus) Delegate(ctx context.Context, req DelegateRequest) (model.Handoff,
 		if err != nil {
 			return err
 		}
+		b.busNow(&state)
 		stm, err := b.store.loadStimulus(req.Stm)
 		if err != nil {
 			return err
@@ -189,8 +192,9 @@ func (b *Bus) executeDelegate(
 	if err != nil {
 		return model.Handoff{}, err
 	}
+	txn := newTxn()
 	if parent != nil {
-		if err := b.store.saveHandoff(*parent); err != nil {
+		if err := txn.putHandoff(*parent); err != nil {
 			return model.Handoff{}, err
 		}
 	}
@@ -199,16 +203,17 @@ func (b *Bus) executeDelegate(
 	h.CreatedSeq = ev.Seq
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
-	if err := b.store.saveHandoff(h); err != nil {
+	if err := txn.putHandoff(h); err != nil {
 		return model.Handoff{}, err
 	}
-	if err := b.store.saveStimulus(*stm); err != nil {
+	if err := txn.putStimulus(*stm); err != nil {
 		return model.Handoff{}, err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
 		return model.Handoff{}, err
 	}
-	return h, b.store.appendEvent(ev)
+	txn.setEvent(ev)
+	return h, b.store.commitTxn(txn)
 }
 
 func (b *Bus) buildDelegatedHandoff(
@@ -449,14 +454,19 @@ func (b *Bus) claimBestReady(
 	rank := slices.Index(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
 	ev := b.baseEvent(state, model.VerbClaim, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffReady)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
 	ev.ClaimRank = intPtr(rank)
-	if err := b.store.saveHandoff(*h); err != nil {
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 func selectBestReady(
@@ -564,14 +574,19 @@ func (b *Bus) commitRenew(
 	}
 	wip, famWIP := computeWIP(h.Stm, all)
 	ev := b.baseEvent(state, model.VerbRenew, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
-	if err := b.store.saveHandoff(*h); err != nil {
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 // DeliverRequest carries inputs to deliver (KV-13, KV-17, KV-09, KV-07).
@@ -689,14 +704,19 @@ func (b *Bus) commitDeliver(
 	wip, famWIP := computeWIP(h.Stm, all)
 	ev := b.baseEvent(state, model.VerbDeliver, model.FamilyActor(req.Actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
 	populateDeliveryEvent(&ev, h)
-	if err := b.store.saveHandoff(*h); err != nil {
+	txn := newTxn()
+	if err := txn.putHandoff(*h); err != nil {
 		return err
 	}
-	if err := b.store.saveBus(*state); err != nil {
+	if err := txn.putBus(*state); err != nil {
+		return err
+	}
+	txn.setEvent(ev)
+	if err := b.store.commitTxn(txn); err != nil {
 		return err
 	}
 	*out = *h
-	return b.store.appendEvent(ev)
+	return nil
 }
 
 func (b *Bus) updateGateOnDeliver(state *model.Bus, cfg model.Config, h *model.Handoff, overlapsRisk bool) error {

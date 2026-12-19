@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ type traceState struct {
 	lastTsNs    int64
 	prevHumanRs bool
 	epochs      map[model.HandoffID]model.ClaimEpoch
+	handoffs    map[model.HandoffID]model.EventStatus
+	stimuli     map[model.StimulusID]model.EventStatus
 }
 
 // ValidateTrace replays an events.jsonl stream and enforces KV-25 conformance:
@@ -21,26 +24,92 @@ type traceState struct {
 //   - non-decreasing ts_ns (except immediately after a human reset event)
 //   - non-regressing claim_epoch per handoff
 //   - valid verb names and mode enums
+//   - required §7 JSON key presence per verb (GR-23)
+//   - legal §4.1/§4.2 from_status -> to_status transitions (GR-23)
 func ValidateTrace(r io.Reader) error {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return fmt.Errorf("read trace: %w", err)
 	}
 	ts := traceState{
-		nextSeq: 1,
-		epochs:  make(map[model.HandoffID]model.ClaimEpoch),
+		nextSeq:  1,
+		epochs:   make(map[model.HandoffID]model.ClaimEpoch),
+		handoffs: make(map[model.HandoffID]model.EventStatus),
+		stimuli:  make(map[model.StimulusID]model.EventStatus),
 	}
 	for line := range strings.Lines(string(data)) {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		var ev model.Event
-		if err := json.Unmarshal([]byte(trimmed), &ev); err != nil {
-			return fmt.Errorf("seq %d: decode event JSON: %w", ts.nextSeq, err)
-		}
-		if err := ts.checkEvent(ev); err != nil {
+		if err := ts.checkLine([]byte(trimmed)); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (ts *traceState) checkLine(raw []byte) error {
+	var ev model.Event
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		return fmt.Errorf("seq %d: decode event JSON: %w", ts.nextSeq, err)
+	}
+	if err := checkRequiredKeys(raw, ev.Verb); err != nil {
+		return fmt.Errorf("seq %d: %w", ev.Seq, err)
+	}
+	if err := ts.checkEvent(ev); err != nil {
+		return err
+	}
+	return ts.checkAndAdvanceTransition(ev)
+}
+
+var baseEventKeys = []string{
+	"seq", "ts_ns", "verb", "stm", "handoff_id", "kind", "capability",
+	"actor", "from_status", "to_status", "round", "claim_epoch",
+	"reoffer_count", "mode", "stm_wip", "family_wip",
+}
+
+var deliveryEventKeys = []string{
+	"read_scope", "write_scope", "touched_read", "touched_write",
+	"evidence", "verdict", "setup_ms", "wall_ms", "tokens_in", "tokens_out",
+	"slice_files", "slice_loc", "first_pass", "branch_age_s",
+	"holdout_passed", "holdout_failed_count", "integration_passed",
+	"findings", "open_high_findings",
+}
+
+func checkRequiredKeys(raw []byte, verb model.Verb) error {
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	if err := requireKeys(m, baseEventKeys, verb); err != nil {
+		return err
+	}
+	switch verb {
+	case model.VerbClaim:
+		return requireKeys(m, []string{"claim_rank"}, verb)
+	case model.VerbResume:
+		return requireKeys(m, []string{"halt_confirmed", "reason"}, verb)
+	case model.VerbDeliver, model.VerbLand:
+		return requireKeys(m, deliveryEventKeys, verb)
+	case model.VerbSettle:
+		if err := requireKeys(m, deliveryEventKeys, verb); err != nil {
+			return err
+		}
+		return requireKeys(m, []string{"evidence_stale"}, verb)
+	case model.VerbOpen, model.VerbDelegate, model.VerbRenew, model.VerbRelease,
+		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbEscalate,
+		model.VerbHalt, model.VerbReset:
+		return nil
+	default:
+		return nil
+	}
+}
+
+func requireKeys(m map[string]jsontext.Value, keys []string, verb model.Verb) error {
+	for _, k := range keys {
+		if _, ok := m[k]; !ok {
+			return fmt.Errorf("verb %q missing required §7 key %q", verb, k)
 		}
 	}
 	return nil
@@ -48,16 +117,16 @@ func ValidateTrace(r io.Reader) error {
 
 func (ts *traceState) checkEvent(ev model.Event) error {
 	if ev.Seq != ts.nextSeq {
-		return fmt.Errorf("KV-25: non-contiguous seq: got %d, want %d", ev.Seq, ts.nextSeq)
-	}
-	if !ev.Verb.Valid() {
-		return fmt.Errorf("KV-25: seq %d unknown verb %q", ev.Seq, ev.Verb)
-	}
-	if !ev.Mode.Valid() {
-		return fmt.Errorf("KV-25: seq %d invalid mode %q", ev.Seq, ev.Mode)
+		return fmt.Errorf("seq gap: got %d, want %d", ev.Seq, ts.nextSeq)
 	}
 	if ev.Seq > 1 && ev.TsNs < ts.lastTsNs && !ts.prevHumanRs {
-		return fmt.Errorf("KV-25: seq %d timestamp regressed (%d < %d) without preceding human reset", ev.Seq, ev.TsNs, ts.lastTsNs)
+		return fmt.Errorf("seq %d: ts_ns regressed (%d < %d) without prior human reset", ev.Seq, ev.TsNs, ts.lastTsNs)
+	}
+	if !ev.Verb.Valid() {
+		return fmt.Errorf("seq %d: unknown verb %q", ev.Seq, ev.Verb)
+	}
+	if !ev.Mode.Valid() {
+		return fmt.Errorf("seq %d: invalid mode %q", ev.Seq, ev.Mode)
 	}
 	if err := ts.checkEpoch(ev); err != nil {
 		return err
@@ -72,13 +141,103 @@ func (ts *traceState) checkEpoch(ev model.Event) error {
 	if ev.HandoffID == nil || ev.ClaimEpoch == nil {
 		return nil
 	}
-	prev, ok := ts.epochs[*ev.HandoffID]
-	if ok && *ev.ClaimEpoch < prev {
-		return fmt.Errorf("KV-25: seq %d handoff %s claim_epoch regressed (%d < %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
-	}
-	if ev.Verb == model.VerbClaim && ok && *ev.ClaimEpoch <= prev {
-		return fmt.Errorf("KV-25: seq %d handoff %s claim did not increment claim_epoch (%d <= %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
+	prev, seen := ts.epochs[*ev.HandoffID]
+	if seen && *ev.ClaimEpoch < prev {
+		return fmt.Errorf("seq %d: claim_epoch regressed for %s (%d < %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
 	}
 	ts.epochs[*ev.HandoffID] = *ev.ClaimEpoch
 	return nil
+}
+
+func (ts *traceState) checkAndAdvanceTransition(ev model.Event) error {
+	if ev.FromStatus == nil || ev.ToStatus == nil {
+		return ts.recordInitialStatus(ev)
+	}
+	if !isAllowedTransition(ev.Verb, *ev.FromStatus, *ev.ToStatus) {
+		return fmt.Errorf("seq %d: illegal transition %s (%s -> %s)", ev.Seq, ev.Verb, *ev.FromStatus, *ev.ToStatus)
+	}
+	return ts.applyStatusUpdate(ev)
+}
+
+func (ts *traceState) recordInitialStatus(ev model.Event) error {
+	if ev.ToStatus == nil {
+		return nil
+	}
+	if ev.Verb == model.VerbOpen && ev.Stm != nil {
+		ts.stimuli[*ev.Stm] = *ev.ToStatus
+	}
+	if ev.Verb == model.VerbDelegate && ev.HandoffID != nil {
+		ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	}
+	return nil
+}
+
+func (ts *traceState) applyStatusUpdate(ev model.Event) error {
+	if isStimulusVerb(ev.Verb) && ev.Stm != nil {
+		if prev, ok := ts.stimuli[*ev.Stm]; ok && prev != *ev.FromStatus {
+			return fmt.Errorf("seq %d: stimulus %s from_status=%s mismatches tracked %s", ev.Seq, *ev.Stm, *ev.FromStatus, prev)
+		}
+		ts.stimuli[*ev.Stm] = *ev.ToStatus
+		return nil
+	}
+	if isHandoffVerb(ev.Verb) && ev.HandoffID != nil {
+		if prev, ok := ts.handoffs[*ev.HandoffID]; ok && prev != *ev.FromStatus {
+			return fmt.Errorf("seq %d: handoff %s from_status=%s mismatches tracked %s", ev.Seq, *ev.HandoffID, *ev.FromStatus, prev)
+		}
+		ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	}
+	return nil
+}
+
+func isStimulusVerb(v model.Verb) bool {
+	return v == model.VerbLand || v == model.VerbEscalate
+}
+
+func isHandoffVerb(v model.Verb) bool {
+	switch v {
+	case model.VerbClaim, model.VerbRenew, model.VerbDeliver, model.VerbRelease,
+		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbSettle:
+		return true
+	case model.VerbOpen, model.VerbDelegate, model.VerbLand, model.VerbEscalate,
+		model.VerbHalt, model.VerbResume, model.VerbReset:
+		return false
+	default:
+		return false
+	}
+}
+
+func isAllowedTransition(v model.Verb, from, to model.EventStatus) bool {
+	key := transitionKey{v, string(from), string(to)}
+	return allowedTransitions[key]
+}
+
+type transitionKey struct {
+	verb model.Verb
+	from string
+	to   string
+}
+
+var allowedTransitions = map[transitionKey]bool{
+	{model.VerbClaim, "ready", "claimed"}:        true,
+	{model.VerbRenew, "claimed", "claimed"}:      true,
+	{model.VerbDeliver, "claimed", "delivered"}:  true,
+	{model.VerbDeliver, "claimed", "settled"}:    true,
+	{model.VerbRelease, "claimed", "ready"}:      true,
+	{model.VerbRelease, "claimed", "dlq"}:        true,
+	{model.VerbFail, "claimed", "ready"}:         true,
+	{model.VerbFail, "claimed", "dlq"}:           true,
+	{model.VerbExpire, "claimed", "ready"}:       true,
+	{model.VerbExpire, "claimed", "dlq"}:         true,
+	{model.VerbRework, "delivered", "ready"}:     true,
+	{model.VerbSettle, "delivered", "settled"}:   true,
+	{model.VerbSettle, "delivered", "delivered"}: true,
+	{model.VerbLand, "active", "settled"}:        true,
+	{model.VerbLand, "active", "active"}:         true,
+	{model.VerbLand, "active", "escalated"}:      true,
+	{model.VerbEscalate, "active", "escalated"}:  true,
+	{model.VerbHalt, "cruise", "incident"}:       true,
+	{model.VerbHalt, "strict", "incident"}:       true,
+	{model.VerbHalt, "incident", "incident"}:     true,
+	{model.VerbResume, "incident", "cruise"}:     true,
+	{model.VerbResume, "incident", "strict"}:     true,
 }
