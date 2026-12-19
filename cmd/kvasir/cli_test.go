@@ -139,7 +139,7 @@ func TestCLIExitCodesAndHaltResume(t *testing.T) {
 
 func assertUsageErrors(t *testing.T, base []string) {
 	t.Helper()
-	for _, sub := range []string{"halt", "settle", "land"} {
+	for _, sub := range []string{"halt", "settle", "land", "resume", "reset"} {
 		if code, _, _ := runCLI(t, append(base, sub)...); code != bus.ExitUsage {
 			t.Fatalf("%s missing flags exit=%d, want %d", sub, code, bus.ExitUsage)
 		}

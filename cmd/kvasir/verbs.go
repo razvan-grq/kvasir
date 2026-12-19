@@ -187,11 +187,17 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return p.usageErr(err.Error(), "Check --id, --actor, --commit, --fidelity, --permanence, and --findings.")
 	}
-	b, _, err := openBus(opts)
+	b, ga, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
+	// GR-26: resolve revision to canonical 40/64-hex commit hash at CLI boundary.
+	resolved, err := ga.ResolveCommit(ctx, string(req.DeliveredCommit))
+	if err != nil {
+		return p.usageErr(err.Error(), "Pass a valid git commit hash to --commit.")
+	}
+	req.DeliveredCommit = resolved
 	h, err := b.Deliver(ctx, req)
 	if err != nil {
 		return p.fail(err, "")
@@ -433,7 +439,7 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 	var actor, mode, reason string
 	var confirm bool
 	if !parseSubFlags(opts, "resume", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&actor, "actor", "human", "must be human")
+		fs.StringVar(&actor, "actor", "", "must explicitly pass human (GR-25)")
 		fs.StringVar(&mode, "mode", "cruise", "cruise | strict")
 		fs.BoolVar(&confirm, "confirm", false, "confirm halt resolution")
 		fs.StringVar(&reason, "reason", "", "non-empty resume reason")
@@ -441,8 +447,8 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	if reason == "" {
-		return p.usageErr("--reason is required", "Example: kvasir resume --actor human --mode cruise --confirm --reason \"resolved\"")
+	if actor == "" || reason == "" {
+		return p.usageErr("--actor and --reason are required", "Example: kvasir resume --actor human --mode cruise --confirm --reason \"resolved\"")
 	}
 	b, _, err := openBus(opts)
 	if err != nil {
@@ -459,11 +465,14 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 func cmdReset(ctx context.Context, opts globalOpts, args []string) int {
 	var actor string
 	if !parseSubFlags(opts, "reset", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&actor, "actor", "human", "must be human")
+		fs.StringVar(&actor, "actor", "", "must explicitly pass human (GR-25)")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
+	if actor == "" {
+		return p.usageErr("--actor human is required", "Example: kvasir reset --actor human")
+	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
