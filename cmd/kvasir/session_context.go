@@ -303,6 +303,10 @@ func failSessionErr(p printer, err error, fix string) int {
 		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "CONTEXT_MISSING", Msg: err.Error()}, "Publish matching source.json and brief before delegating.")
 	case errors.Is(err, session.ErrAuthFailure):
 		return p.fail(&bus.Error{Kind: bus.KindForbidden, Rule: "AUTH_FAILURE", Msg: err.Error()}, "Re-authenticate the provider CLI.")
+	case errors.Is(err, session.ErrIncompleteTurn):
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_TURN", Msg: err.Error()}, "Inspect the worktree and session diagnostic before releasing or waiting for lease expiry.")
+	case errors.Is(err, session.ErrPostCheckFailed):
+		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic; do not assume completion.")
 	default:
 		return p.fail(err, fix)
 	}

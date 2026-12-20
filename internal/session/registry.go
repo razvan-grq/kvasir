@@ -35,6 +35,8 @@ var (
 	ErrMissingCLI      = errors.New("MISSING_CLI: provider CLI binary not found")
 	ErrContextMissing  = errors.New("CONTEXT_MISSING: required source or brief missing or inconsistent")
 	ErrAuthFailure     = errors.New("AUTH_FAILURE: provider authentication or permission failed")
+	ErrIncompleteTurn  = errors.New("INCOMPLETE_TURN: worker exited 0 while assignment remains claimed")
+	ErrPostCheckFailed = errors.New("POST_CHECK_FAILED: unable to confirm assignment state after worker exit")
 )
 
 // Role distinguishes owner sessions from worker handoff roles.

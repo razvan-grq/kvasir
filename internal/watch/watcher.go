@@ -774,6 +774,13 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 			job.ev.Key, backoff, err)
 		return
 	}
+	// GR-78: incomplete worker turns never retry in a loop; existing lease sweep governs reoffer.
+	if isIncompleteTurnError(err) {
+		st.exhausted = true
+		w.logf("watch: %s incomplete turn (no automatic retry; existing lease sweep governs reoffer): %s\n",
+			job.ev.Key, err)
+		return
+	}
 	st.attempts++
 	if st.attempts >= w.maxRetries {
 		st.exhausted = true
@@ -813,6 +820,12 @@ func isContextMissingError(err error) bool {
 		strings.Contains(msg, "required source or brief missing")
 }
 
+func isIncompleteTurnError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "incomplete_turn") ||
+		strings.Contains(msg, "post_check_failed")
+}
+
 func classifyWakeError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout — inspect hung command or raise --wake-timeout"
@@ -820,8 +833,15 @@ func classifyWakeError(err error) string {
 	if errors.Is(err, exec.ErrNotFound) {
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	}
-	msg := strings.ToLower(err.Error())
+	return classifyWakeErrorMsg(strings.ToLower(err.Error()))
+}
+
+func classifyWakeErrorMsg(msg string) string {
 	switch {
+	case strings.Contains(msg, "incomplete_turn"):
+		return "incomplete worker turn — inspect worktree, bus status, and session diagnostic"
+	case strings.Contains(msg, "post_check_failed"):
+		return "post-turn bus check failed — inspect kvasir status and session diagnostic"
 	case strings.Contains(msg, "missing_cli") || strings.Contains(msg, "not found"):
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	case strings.Contains(msg, "context_missing"):
