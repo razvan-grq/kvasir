@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -196,7 +197,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return nil
 	}
-	_, err = a.invokeWithRebuild(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil)
+	_, _, err = a.invokeWithRebuild(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil)
 	return err
 }
 
@@ -310,12 +311,57 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 		Kind: h.Kind, Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 		Reason: fmt.Sprintf("assigned %s %s", h.Kind, h.ID),
 	}
-	started, err := a.invokeWithRebuild(ctx, entry, wtDir, ctxDir, ev, prompt, &h)
+	started, diagRef, err := a.invokeWithRebuild(ctx, entry, wtDir, ctxDir, ev, prompt, &h)
 	if err != nil && !started {
 		// GR-59: release ONLY when provider never started; after start, preserve epoch for partial progress.
 		releaseClaim("provider failed to start")
+		return err
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return a.verifyWorkerCompletion(ctx, family, h, wtDir, diagRef)
+}
+
+func isSameLiveClaim(cur model.Handoff, assigned model.Handoff, family model.FamilyID) bool {
+	return cur.Status == model.HandoffClaimed &&
+		cur.Round == assigned.Round &&
+		cur.ClaimEpoch == assigned.ClaimEpoch &&
+		cur.ClaimedBy != nil &&
+		*cur.ClaimedBy == family
+}
+
+func (a *WorkerAdapter) verifyWorkerCompletion(
+	ctx context.Context,
+	family model.FamilyID,
+	h model.Handoff,
+	wtDir string,
+	diagRef string,
+) error {
+	if diagRef == "" {
+		diagRef = "unavailable"
+	}
+	snap, err := a.bus.Status(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %s/%s/r%d/e%d (%w); diagnostic=%s; run `kvasir status` before acting",
+			ErrPostCheckFailed, h.Stm, h.ID, h.Round, h.ClaimEpoch, err, diagRef)
+	}
+	cur, ok := findHandoffForStm(snap.Handoffs, h.Stm, h.ID)
+	if !ok {
+		return fmt.Errorf("%w: %s/%s/r%d/e%d missing from bus snapshot; diagnostic=%s; run `kvasir status`",
+			ErrPostCheckFailed, h.Stm, h.ID, h.Round, h.ClaimEpoch, diagRef)
+	}
+	if !isSameLiveClaim(cur, h, family) {
+		return nil
+	}
+	expiry := "unknown"
+	if cur.LeaseExpiresAtNs != nil && *cur.LeaseExpiresAtNs > 0 {
+		expiry = time.Unix(0, *cur.LeaseExpiresAtNs).UTC().Format(time.RFC3339)
+	}
+	return fmt.Errorf(
+		"%w: %s/%s/r%d/e%d holder=%s status=%s lease_expires=%s worktree=%s diagnostic=%s; inspect worktree and diagnostic before releasing or waiting for lease expiry",
+		ErrIncompleteTurn, h.Stm, h.ID, h.Round, h.ClaimEpoch, family, cur.Status, expiry, wtDir, diagRef,
+	)
 }
 
 func (a *WorkerAdapter) prepareWorkerPrompt(family model.FamilyID, h model.Handoff) (string, string, error) {
@@ -350,28 +396,41 @@ func (a *WorkerAdapter) invokeWithRebuild(
 	ev watch.WakeEvent,
 	prompt string,
 	assigned *model.Handoff,
-) (bool, error) {
+) (bool, string, error) {
 	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
+	attempt := 1
+	rebuilt := false
+	startAt := time.Now().UTC()
 	res, assignedID, err := a.runOnce(ctx, entry, dir, extraEnv, prompt)
+	finishAt := time.Now().UTC()
 	if err != nil {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-		return false, err
+		diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+		return false, diagRef, err
 	}
 	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
-	if res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res) {
+	lost := res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res)
+	if lost {
 		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
+			_ = a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
 			if err := a.registry.ClearChildPID(entry.Key, entry.InvocationID); err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				return res.Started, err
+				return res.Started, "", err
 			}
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
+			attempt = 2
+			rebuilt = true
+			lost = false
+			startAt = time.Now().UTC()
 			res, assignedID, err = a.runOnce(ctx, entry, dir, extraEnv, refreshedPrompt)
+			finishAt = time.Now().UTC()
 			if err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				return res.Started, err
+				diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+				return res.Started, diagRef, err
 			}
 		}
 	}
@@ -384,7 +443,61 @@ func (a *WorkerAdapter) invokeWithRebuild(
 		}
 	}
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
-	return res.Started, res.Err
+	outcome := a.classifyDiagnosticOutcome(ctx, ev.Family, assigned, res.Err)
+	diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
+	return res.Started, diagRef, res.Err
+}
+
+func (a *WorkerAdapter) classifyDiagnosticOutcome(
+	ctx context.Context,
+	family model.FamilyID,
+	assigned *model.Handoff,
+	runErr error,
+) string {
+	if assigned == nil {
+		if runErr != nil {
+			return "owner_error"
+		}
+		return "owner_exit_ok"
+	}
+	if runErr != nil {
+		return "provider_error"
+	}
+	snap, err := a.bus.Status(ctx)
+	if err != nil {
+		return "post_check_failed"
+	}
+	cur, ok := findHandoffForStm(snap.Handoffs, assigned.Stm, assigned.ID)
+	if !ok {
+		return "post_check_failed"
+	}
+	if isSameLiveClaim(cur, *assigned, family) {
+		return "incomplete_claimed"
+	}
+	return "completed_transition"
+}
+
+func (a *WorkerAdapter) persistAttemptDiagnostic(
+	entry Entry,
+	assigned *model.Handoff,
+	attempt int,
+	rebuilt bool,
+	startedAt, finishedAt time.Time,
+	res ExecResult,
+	sessionLost bool,
+	busOutcome string,
+) string {
+	d := buildAttemptDiagnostic(entry, attempt, rebuilt, startedAt, finishedAt, res, sessionLost, busOutcome)
+	if assigned != nil {
+		d.Round = assigned.Round
+		d.Epoch = assigned.ClaimEpoch
+	}
+	path, err := a.registry.writeDiagnostic(d)
+	if err != nil {
+		_, _ = fmt.Fprintf(a.logger, "session: failed to write diagnostic for %s attempt %d: %v\n", entry.LogicalName, attempt, err)
+		return fmt.Sprintf("unavailable (%v)", err)
+	}
+	return path
 }
 
 // reverifyBeforeRebuild reloads live bus state for BOTH workers (GR-49) and owners (GR-69)

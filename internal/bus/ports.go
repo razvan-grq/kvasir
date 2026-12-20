@@ -2,6 +2,8 @@ package bus
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -54,6 +56,7 @@ type GitRepo interface {
 	MergeInWorktree(ctx context.Context, base model.CommitHash, others []model.CommitHash) (MergeResult, error)
 	UpdateRef(ctx context.Context, ref string, commit model.CommitHash) error
 	CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error
+	WorktreesWithRef(ctx context.Context, ref string) ([]string, error)
 	CreateWorktree(ctx context.Context, branch string, base model.CommitHash) error
 	RemoveWorktree(ctx context.Context, branch string) error
 	DeleteRef(ctx context.Context, ref string) error
@@ -63,6 +66,24 @@ type GitRepo interface {
 type Runner interface {
 	Run(ctx context.Context, cmd []string, timeout time.Duration, discardOutput bool) error
 }
+
+// RefUpdateRefusedError signals that CASUpdateRef refused to advance Ref BEFORE
+// launching git update-ref (GR-81.1). Callers may clear a newly persisted pending_head
+// only when errors.As matches this type.
+type RefUpdateRefusedError struct {
+	Ref     string
+	Holders []string
+	Err     error
+}
+
+func (e *RefUpdateRefusedError) Error() string {
+	if len(e.Holders) > 0 {
+		return fmt.Sprintf("refusing to advance %s: checked out in worktree(s): %s", e.Ref, strings.Join(e.Holders, ", "))
+	}
+	return fmt.Sprintf("refusing to advance %s: failed to inspect git worktrees: %v", e.Ref, e.Err)
+}
+
+func (e *RefUpdateRefusedError) Unwrap() error { return e.Err }
 
 // LockWaitNotifier receives progress updates when waiting for merge.lock (§13.5, better-cli #13).
 type LockWaitNotifier func(lockName string, waited time.Duration)

@@ -274,15 +274,83 @@ func (g *GitAdapter) UpdateRef(ctx context.Context, ref string, commit model.Com
 }
 
 // CASUpdateRef atomically advances a KV-05-allowed ref from expected to next.
+// For the configured target branch, it refuses if any worktree currently has that exact ref checked out (GR-81).
 func (g *GitAdapter) CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error {
 	if err := g.validateAllowedRef(ref); err != nil {
 		return err
+	}
+	if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
+		if err := g.requireRefFree(ctx, ref); err != nil {
+			return err
+		}
 	}
 	_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected))
 	if err != nil {
 		return fmt.Errorf("git cas update-ref %s: %w", ref, err)
 	}
 	return nil
+}
+
+// WorktreesWithRef returns paths of all git worktrees whose HEAD is attached to the exact full ref
+// (e.g. refs/heads/main). Detached HEADs and other branches are ignored (GR-81).
+func (g *GitAdapter) WorktreesWithRef(ctx context.Context, ref string) ([]string, error) {
+	out, err := g.runGit(ctx, g.repoDir, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git worktree list: %w", err)
+	}
+	return parseWorktreesWithRef(out, ref)
+}
+
+func (g *GitAdapter) requireRefFree(ctx context.Context, ref string) error {
+	holders, err := g.WorktreesWithRef(ctx, ref)
+	if err != nil {
+		return &bus.RefUpdateRefusedError{Ref: ref, Err: err}
+	}
+	if len(holders) > 0 {
+		return &bus.RefUpdateRefusedError{Ref: ref, Holders: holders}
+	}
+	return nil
+}
+
+func parseWorktreesWithRef(raw []byte, targetRef string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("empty git worktree list output")
+	}
+	fields := bytes.Split(raw, []byte{0})
+	var (
+		holders []string
+		wtPath  string
+		branch  string
+		seen    int
+	)
+	flush := func() {
+		if wtPath == "" {
+			return
+		}
+		seen++
+		if branch == targetRef {
+			holders = append(holders, wtPath)
+		}
+		wtPath = ""
+		branch = ""
+	}
+	for _, f := range fields {
+		if len(f) == 0 {
+			flush()
+			continue
+		}
+		line := string(f)
+		if p, ok := strings.CutPrefix(line, "worktree "); ok {
+			wtPath = p
+		} else if b, ok := strings.CutPrefix(line, "branch "); ok {
+			branch = b
+		}
+	}
+	flush()
+	if seen == 0 {
+		return nil, errors.New("unparseable git worktree list output: no worktree entries")
+	}
+	return holders, nil
 }
 
 // DeleteRef removes a Kvasir-managed ref under refs/heads/kvasir/*.

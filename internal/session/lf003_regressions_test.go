@@ -1,0 +1,413 @@
+package session
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/razvan-grq/kvasir/internal/brief"
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/watch"
+)
+
+func testNow() time.Time {
+	return time.Date(2026, 12, 20, 7, 6, 0, 0, time.UTC)
+}
+
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestGR78IncompleteTurnAndTransitions(t *testing.T) {
+	fam := model.FamilyID("codex")
+	other := model.FamilyID("claude")
+	cases := []struct {
+		name      string
+		handoff   model.Handoff
+		statusErr error
+		wantErr   error
+	}{
+		{
+			name:    "same_claim_incomplete",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed, ClaimedBy: &fam, LeaseExpiresAtNs: int64Ptr(1797752161000000000)},
+			wantErr: ErrIncompleteTurn,
+		},
+		{
+			name:    "delivered_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffDelivered, ClaimedBy: &fam},
+		},
+		{
+			name:    "settled_review_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindVerify, Round: 1, ClaimEpoch: 1, Status: model.HandoffSettled},
+		},
+		{
+			name:    "released_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffReady},
+		},
+		{
+			name:    "dlq_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffDLQ},
+		},
+		{
+			name:    "escalated_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffEscalated},
+		},
+		{
+			name:    "changed_epoch_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 2, Status: model.HandoffClaimed, ClaimedBy: &fam},
+		},
+		{
+			name:    "changed_holder_ok",
+			handoff: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed, ClaimedBy: &other},
+		},
+		{
+			name:      "status_unreadable",
+			handoff:   model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed, ClaimedBy: &fam},
+			statusErr: errors.New("bus unreadable"),
+			wantErr:   ErrPostCheckFailed,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fb := &fakeBus{
+				cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"codex": {MaxWIP: 1}}},
+				snap: bus.Snapshot{
+					Bus:      model.Bus{Mode: model.ModeCruise},
+					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "gemini", Status: model.StimulusActive}},
+					Handoffs: []model.Handoff{tc.handoff},
+				},
+				statusErr: tc.statusErr,
+				claimRet:  model.Handoff{ID: "H-1", Stm: "STM-1", Kind: tc.handoff.Kind, Capability: "core", Round: 1, ClaimEpoch: 1},
+			}
+			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}`)}}}
+			ad, cs, reg := setupAdapter(t, fb, fr, "codex")
+			_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-1", HandoffID: "H-1", Round: 1, ObjectiveRevision: 1, Kind: tc.handoff.Kind, Assignment: "do"})
+			err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "codex", Stm: "STM-1"})
+			if tc.wantErr == nil && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got err=%v, want %v", err, tc.wantErr)
+			}
+			if len(fb.releases) != 0 {
+				t.Fatalf("GR-78: must never auto-release after started turn, releases=%v", fb.releases)
+			}
+			entries, _ := reg.List()
+			if len(entries) != 1 || entries[0].ActivePID != 0 || entries[0].ChildPID != 0 {
+				t.Fatalf("GR-78: slot must be freed after exit: %+v", entries)
+			}
+		})
+	}
+}
+
+func TestGR79DiagnosticsSignalsRedactionAndBounds(t *testing.T) {
+	reg := mustOpenReg(t, t.TempDir())
+	secret := "sk-supersecret1234567890"
+	rawUUID := "11111111-2222-4333-8444-555555555555"
+	stdout := `{"type":"item.completed","item":{"type":"command_execution","command":"curl -H 'Authorization: Bearer tok123'","exit_code":128}}` + "\n" +
+		`{"subtype":"success","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"token=` + secret + `"}}],"usage":{"input_tokens":120,"output_tokens":30,"cache_read_tokens":50},"total_cost_usd":0.12,"result":"RAW_TRANSCRIPT_SHOULD_NOT_APPEAR ` + secret + `","session_id":"` + rawUUID + `"}`
+	d := buildAttemptDiagnostic(
+		Entry{InvocationID: "inv-1", Role: RoleVerify, Family: "claude", Provider: "claude", Stm: "STM-1", HandoffID: "H-2", Epoch: 3},
+		2, true,
+		testNow(), testNow(),
+		ExecResult{Started: true, Stdout: []byte(stdout), Stderr: []byte("sandbox denied " + rawUUID), Err: errors.New("exit status 1 token=" + secret)},
+		false, "provider_error",
+	)
+	path, err := reg.writeDiagnostic(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, forbid := range []string{secret, rawUUID, "RAW_TRANSCRIPT_SHOULD_NOT_APPEAR", "tok123"} {
+		if strings.Contains(text, forbid) {
+			t.Fatalf("GR-79: diagnostic leaked sensitive value %q: %s", forbid, text)
+		}
+	}
+	var parsed AttemptDiagnostic
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	assertRedactedParsedDiag(t, path, parsed)
+}
+
+func assertRedactedParsedDiag(t *testing.T, path string, parsed AttemptDiagnostic) {
+	t.Helper()
+	if parsed.Attempt != 2 || !parsed.Rebuilt || parsed.SignalState != "parsed" {
+		t.Fatalf("GR-79: unexpected metadata: %+v", parsed)
+	}
+	if len(parsed.ToolDenials) != 1 || len(parsed.FailedCommands) != 1 || parsed.Usage == nil || parsed.Usage.InputTokens != 120 {
+		t.Fatalf("GR-79: unexpected extracted signals: %+v", parsed)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("GR-79: expected mode 0600, got %v err=%v", info.Mode().Perm(), err)
+	}
+}
+
+func TestGR79DiagnosticsEmptyMalformedLargeParallelAndUnwritable(t *testing.T) {
+	reg := mustOpenReg(t, t.TempDir())
+	eDiag := buildAttemptDiagnostic(Entry{InvocationID: "empty"}, 1, false, testNow(), testNow(), ExecResult{Started: true}, false, "incomplete_claimed")
+	mDiag := buildAttemptDiagnostic(Entry{InvocationID: "mal"}, 1, false, testNow(), testNow(), ExecResult{Started: true, Stdout: []byte("not json\n")}, false, "incomplete_claimed")
+	if eDiag.SignalState != "empty" || mDiag.SignalState != "malformed" {
+		t.Fatalf("GR-79: unexpected signal states empty=%q mal=%q", eDiag.SignalState, mDiag.SignalState)
+	}
+	assertDiagTruncationAndRetention(t, reg)
+	assertUnwritableDiagDoesNotHideResult(t)
+}
+
+func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
+	t.Helper()
+	huge := strings.Repeat("x", maxDiagnosticBytes*2)
+	bigDiag := buildAttemptDiagnostic(Entry{InvocationID: "big"}, 1, false, testNow(), testNow(), ExecResult{Started: true, Err: errors.New(huge)}, false, "provider_error")
+	pBig, err := reg.writeDiagnostic(bigDiag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBig, _ := os.ReadFile(pBig)
+	if len(rawBig) > maxDiagnosticBytes || !strings.Contains(string(rawBig), `"truncated":true`) {
+		t.Fatalf("GR-79: large diagnostic not bounded (len=%d)", len(rawBig))
+	}
+	var wg sync.WaitGroup
+	for i := range maxDiagnosticFiles + 10 {
+		wg.Go(func() {
+			id := "par-" + string(rune('a'+(i%26))) + "-" + string(rune('0'+(i/26)))
+			d := buildAttemptDiagnostic(Entry{InvocationID: id}, 1, false, testNow(), testNow(), ExecResult{Started: true}, false, "owner_exit_ok")
+			_, _ = reg.writeDiagnostic(d)
+		})
+	}
+	wg.Wait()
+	files, err := os.ReadDir(reg.DiagnosticsDir())
+	if err != nil || len(files) > maxDiagnosticFiles {
+		t.Fatalf("GR-79: expected <= %d diagnostic files, got %d err=%v", maxDiagnosticFiles, len(files), err)
+	}
+}
+
+func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
+	t.Helper()
+	fb := &fakeBus{
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		snap: bus.Snapshot{
+			Bus:      model.Bus{Mode: model.ModeCruise},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
+		},
+	}
+	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"ok-sid"}`)}}}
+	ad, _, reg2 := setupAdapter(t, fb, fr, "claude")
+	if err := os.WriteFile(reg2.DiagnosticsDir(), []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logBuf bytes.Buffer
+	ad.logger = &logBuf
+	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+	if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 1 {
+		t.Fatalf("GR-79: diagnostic write error must not hide success or replay (err=%v calls=%d)", err, len(fr.calls))
+	}
+	if !strings.Contains(logBuf.String(), "failed to write diagnostic") {
+		t.Fatalf("GR-79: expected visible diagnostic write failure log, got %q", logBuf.String())
+	}
+}
+
+func TestGR80PromptsSelfContainedAndRoleScoped(t *testing.T) {
+	src := brief.SourceSnapshot{Stm: "STM-9", Revision: 2, OwnerObjective: "Fix edge case", AcceptanceCases: []string{"case-a", "case-b"}}
+	br := brief.Brief{
+		Stm: "STM-9", HandoffID: "H-7", Round: 2, ObjectiveRevision: 2, Kind: model.KindImplement,
+		Assignment: "Complete handler", Deliverables: []string{"handler.go"},
+		Rework: &brief.ReworkPointer{FindingIDs: []string{"F-9"}, ReproducerCommit: "deadbeef", FailingTest: "TestEdge", Summary: "overflow"},
+	}
+	h := model.Handoff{ID: "H-7", Stm: "STM-9", Kind: model.KindImplement, Round: 2, ClaimEpoch: 4, WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("handler.go")}}
+	impl := BuildImplementPrompt(h, "codex", src, br, "/ctx/STM-9", "/wt/H-7")
+	assertContainsAll(t, "implement", impl,
+		"GUIDE.md", "handler.go", "git rev-parse HEAD", "kvasir context publish-report --file",
+		"kvasir deliver --id H-7 --actor codex --epoch 4", "kvasir status",
+		"kvasir renew --id H-7 --actor codex --epoch 4", "kvasir fail --id H-7 --actor codex --epoch 4",
+		"kvasir escalate --stm STM-9 --id H-7 --actor codex --epoch 4",
+		"Rework findings: [F-9]", "do NOT merge integration", "Do NOT call kvasir claim",
+	)
+	if strings.Contains(impl, "LF-003") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
+		t.Fatalf("GR-80 implement prompt leaked fixture literal:\n%s", impl)
+	}
+	iCommit := strings.Index(impl, "git rev-parse HEAD")
+	iReport := strings.Index(impl, "kvasir context publish-report --file")
+	iDeliver := strings.Index(impl, "kvasir deliver --id H-7")
+	iStatus := strings.Index(impl, "Confirm the bus outcome via kvasir status")
+	if iCommit >= iReport || iReport >= iDeliver || iDeliver >= iStatus {
+		t.Fatalf("GR-80 implement prompt step ordering broken: %d %d %d %d", iCommit, iReport, iDeliver, iStatus)
+	}
+
+	revH := model.Handoff{ID: "H-8", Stm: "STM-9", Kind: model.KindVerify, Round: 1, ClaimEpoch: 5, WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("handler_test.go")}}
+	rc := brief.ReviewPromptContext{
+		Source: src, Brief: brief.Brief{ObjectiveRevision: 2, Assignment: "Verify independently"}, DeliveredCommit: "abc123",
+	}
+	rev := BuildReviewPrompt(revH, "claude", rc, "/ctx/STM-9", filepath.Join("/wt", "H-8"))
+	assertContainsAll(t, "review", rev,
+		"Source-first rule", "git diff kvasir/STM-9/integration...HEAD", "GUIDE.md",
+		"kvasir context publish-report --file", "--verdict <approve|reject>", "--findings",
+		"kvasir status", "Do NOT call kvasir claim",
+	)
+	if strings.Contains(rev, "secret impl rationale") {
+		t.Fatalf("GR-80 review prompt leaked rationale")
+	}
+}
+
+func TestGR78RebuildThenIncompleteAndOwnerWake(t *testing.T) {
+	fam := model.FamilyID("claude")
+	fb := &fakeBus{
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		snap: bus.Snapshot{
+			Bus:      model.Bus{Mode: model.ModeCruise},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 2, Status: model.HandoffClaimed, ClaimedBy: &fam}},
+		},
+		claimRet: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 1, ClaimEpoch: 2},
+	}
+	fr := &fakeRunner{results: []ExecResult{
+		{Started: true, Stderr: []byte("Error: No conversation found with session ID: old-sid\n"), Err: errors.New("exit status 1")},
+		{Started: true, Stdout: []byte(`{"session_id":"new-sid"}`)},
+	}}
+	ad, cs, reg := setupAdapter(t, fb, fr, "claude")
+	_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-1", HandoffID: "H-1", Round: 1, ObjectiveRevision: 1, Kind: model.KindImplement, Assignment: "do"})
+	key := Key(ad.primaryRepo, "claude", "STM-1", RoleImplement, "H-1")
+	e, _ := reg.Acquire(Entry{Key: key, LogicalName: LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleImplement, "H-1"), Family: "claude", Provider: "claude", Role: RoleImplement, Stm: "STM-1"})
+	_ = reg.Release(key, e.InvocationID, "old-sid")
+
+	err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"})
+	if !errors.Is(err, ErrIncompleteTurn) || len(fr.calls) != 2 {
+		t.Fatalf("GR-78/GR-79: expected rebuild-then-incomplete (calls=%d err=%v)", len(fr.calls), err)
+	}
+	assertRebuildDiagPair(t, reg.DiagnosticsDir())
+
+	// Owner wake does not apply worker same-claim incomplete check.
+	fb.snap.Handoffs[0].Status = model.HandoffDelivered
+	ad.runner = &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"owner-sid"}`)}}}
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2}); err != nil {
+		t.Fatalf("GR-78: owner wake must not trigger worker incomplete check: %v", err)
+	}
+}
+
+func assertRebuildDiagPair(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("GR-79: expected 2 attempt diagnostics for rebuild, got %v err=%v", entries, err)
+	}
+	var sawOrig, sawRebuilt bool
+	for _, de := range entries {
+		d := readAttemptDiagnostic(t, filepath.Join(dir, de.Name()))
+		sawOrig = sawOrig || isOriginalRebuildDiag(d)
+		sawRebuilt = sawRebuilt || isSecondRebuildDiag(d)
+	}
+	if !sawOrig || !sawRebuilt {
+		t.Fatalf("GR-79: expected original+rebuilt diagnostic pair (orig=%v rebuilt=%v)", sawOrig, sawRebuilt)
+	}
+}
+
+func TestGR79DiagnosticByteCapAllMetadata(t *testing.T) {
+	reg := mustOpenReg(t, t.TempDir())
+	cases := []struct {
+		name      string
+		entry     Entry
+		res       ExecResult
+		wantTrunc bool
+	}{
+		{
+			name:  "normal",
+			entry: Entry{InvocationID: "cap-normal", Family: "codex", Provider: "codex", Role: RoleImplement, Stm: "STM-1", HandoffID: "H-1"},
+			res:   ExecResult{Started: true},
+		},
+		{
+			name:      "family_4096",
+			entry:     Entry{InvocationID: "cap-fam", Family: model.FamilyID(strings.Repeat("a", 4096)), Provider: "codex", Role: RoleImplement, Stm: "STM-1", HandoffID: "H-1"},
+			res:       ExecResult{Started: true},
+			wantTrunc: true,
+		},
+		{
+			name: "escaped_and_multibyte",
+			entry: Entry{
+				InvocationID: "cap-esc",
+				Family:       model.FamilyID(strings.Repeat(`"\"\\🚀中é`, 300)),
+				Provider:     strings.Repeat(`p"\\`, 400),
+				Role:         RoleVerify,
+				Stm:          model.StimulusID(strings.Repeat("é中", 600)),
+				HandoffID:    model.HandoffID(strings.Repeat(`h"`, 600)),
+			},
+			res:       ExecResult{Started: true, Err: errors.New(strings.Repeat(`err\"中🚀`, 300))},
+			wantTrunc: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := buildAttemptDiagnostic(tc.entry, 1, false, testNow(), testNow(), tc.res, false, "incomplete_claimed")
+			p, err := reg.writeDiagnostic(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := readAndCheckDiagFile(t, p, tc.entry.InvocationID, tc.wantTrunc)
+			if len(raw) > maxDiagnosticBytes {
+				t.Fatalf("GR-79: %s wrote %d bytes > %d", tc.name, len(raw), maxDiagnosticBytes)
+			}
+		})
+	}
+}
+
+func readAndCheckDiagFile(t *testing.T, p, wantInv string, wantTrunc bool) []byte {
+	t.Helper()
+	st, err := os.Stat(p)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("GR-79: bad file or mode: %v err=%v", st, err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > maxDiagnosticBytes || !utf8.Valid(raw) {
+		t.Fatalf("GR-79: invalid/oversized diagnostic (len=%d utf8=%v)", len(raw), utf8.Valid(raw))
+	}
+	var parsed AttemptDiagnostic
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("GR-79: invalid JSON: %v", err)
+	}
+	if parsed.InvocationID != wantInv || parsed.BusOutcome != "incomplete_claimed" || parsed.Truncated != wantTrunc {
+		t.Fatalf("GR-79: unexpected fields: inv=%q outcome=%q trunc=%v (want trunc=%v)", parsed.InvocationID, parsed.BusOutcome, parsed.Truncated, wantTrunc)
+	}
+	return raw
+}
+
+func readAttemptDiagnostic(t *testing.T, p string) AttemptDiagnostic {
+	t.Helper()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d AttemptDiagnostic
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func isOriginalRebuildDiag(d AttemptDiagnostic) bool {
+	return d.Attempt == 1 && !d.Rebuilt && d.SessionLost && d.BusOutcome == "session_lost_rebuilding"
+}
+
+func isSecondRebuildDiag(d AttemptDiagnostic) bool {
+	return d.Attempt == 2 && d.Rebuilt && !d.SessionLost && d.BusOutcome == "incomplete_claimed"
+}
+
+func assertContainsAll(t *testing.T, label, hay string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(hay, want) {
+			t.Fatalf("GR-80 %s prompt missing %q:\n%s", label, want, hay)
+		}
+	}
+}

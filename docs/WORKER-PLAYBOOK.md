@@ -50,3 +50,26 @@ Verify both a fresh turn and a resumed turn on each installed CLI before startin
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
+
+## 7. Attempt Diagnostics (`GR-79`)
+Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kvasir/sessions/diagnostics/<invocation_id>-a<attempt>.json` (directory `0700`, files `0600`), outside shared context and `events.jsonl`.
+- **Bounds:** max `4 KiB` per record (`truncated: true` when trimmed) and max `64` retained records (oldest pruned).
+- **Contents:** correlation metadata (role, family, assignment, invocation, attempt, `rebuilt`, timestamps, `bus_outcome`), exit code, concise stderr signal, allowlisted provider status/API error/tool denial names/failed command exit codes, and numeric usage counters. Raw transcripts, reasoning, prompts, credentials, env dumps, and raw session IDs are excluded and redacted.
+- **Inspection:** After an `INCOMPLETE_TURN` or `POST_CHECK_FAILED` wake failure, inspect the referenced diagnostic file together with `kvasir status` and the handoff worktree before releasing or waiting for lease expiry. Do not share diagnostics with reviewers.
+
+## 8. Safe Local Landing & Working Branch Setup (`GR-81`)
+`kvasir land` refuses to advance `refs/heads/<target_branch>` whenever that exact branch is checked out in **any** worktree (primary or linked, clean or dirty), or if `git worktree list` fails. It never runs `checkout`, `detach`, `stash`, `clean`, `reset`, or index updates on your behalf.
+
+- **Recommended setup before delegating:** Keep `kvasir.toml` committed on `target_branch` (`KV-06`), then leave `target_branch` free in all checkouts:
+  ```bash
+  git worktree list
+  git switch -c work/operator main   # or: git checkout --detach main
+  ```
+  Verify the configured target branch is no longer attached (`git worktree list --porcelain`), then bootstrap and run `kvasir watch`.
+- **Verifying a landed ref:** Confirm the landed commit directly via `git rev-parse refs/heads/<target_branch>` and test a clean archive/checkout of that ref. A detached `HEAD` or unrelated branch at the old SHA is safe and untouched by `land`.
+- **Recovering from a refusal:** If `kvasir land` fails with `KV-19` naming the holding worktree, the stimulus remains `active` with no `pending_head`, `failed_land_commit`, or false settlement. Switch or detach that checkout and re-run:
+  ```bash
+  kvasir land --stm <stm> --actor <owner>
+  ```
+  No re-delivery or bus edits are required.
+- **Concurrency caveat:** `git update-ref` CAS checks the target commit SHA only—it does not lock worktree checkout membership against an independent concurrent `git checkout <target_branch>` started between the worktree check and ref update. Avoid attaching `target_branch` in external shells while `kvasir land` is running.
