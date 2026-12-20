@@ -1,0 +1,345 @@
+package session
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/razvan-grq/kvasir/internal/brief"
+	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/watch"
+)
+
+type seqBus struct {
+	fakeBus
+	snaps    []bus.Snapshot
+	errAfter int
+	postErr  error
+	calls    int
+}
+
+func (b *seqBus) Status(context.Context) (bus.Snapshot, error) {
+	b.calls++
+	if b.errAfter > 0 && b.calls >= b.errAfter {
+		return bus.Snapshot{}, b.postErr
+	}
+	if len(b.snaps) == 0 {
+		return b.snap, nil
+	}
+	idx := min(b.calls-1, len(b.snaps)-1)
+	return b.snaps[idx], nil
+}
+
+func gr83BaseSnap(mode model.Mode, verdict model.Verdict, requiresVerify bool) bus.Snapshot {
+	fix := model.CommitHash("7fb5ef58b67293b91e960be8065ed745bc984f7c")
+	rev := model.CommitHash("9081da6f999a5e9629def25b197384065444d6a4")
+	parentID := model.HandoffID("H-0001")
+	codex := model.FamilyID("codex")
+	claude := model.FamilyID("claude")
+	v := verdict
+	return bus.Snapshot{
+		Bus:     model.Bus{Seq: 14, Mode: mode},
+		Stimuli: []model.Stimulus{{ID: "STM-0776", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "c0128993"}},
+		Handoffs: []model.Handoff{
+			{
+				ID: "H-0001", Stm: "STM-0776", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1,
+				Status: model.HandoffDelivered, ClaimedBy: &codex, RequiresVerify: requiresVerify, DeliveredCommit: &fix,
+			},
+			{
+				ID: "H-0002", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindVerify, Round: 1, ClaimEpoch: 2,
+				Status: model.HandoffSettled, ClaimedBy: &claude, BaseCommit: fix, DeliveredCommit: &rev, Verdict: &v,
+				Evidence: model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated},
+			},
+		},
+	}
+}
+
+func gr83ReviewEvent() watch.WakeEvent {
+	return watch.WakeEvent{
+		Type: watch.WakeReviewSettled, Family: "gemini", Stm: "STM-0776",
+		HandoffID: "H-0002", Kind: model.KindVerify, Round: 1, Epoch: 2,
+	}
+}
+
+func readLatestDiag(t *testing.T, reg *Registry) (AttemptDiagnostic, os.FileInfo) {
+	t.Helper()
+	entries, err := os.ReadDir(reg.DiagnosticsDir())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected diagnostic file, entries=%v err=%v", entries, err)
+	}
+	p := filepath.Join(reg.DiagnosticsDir(), entries[len(entries)-1].Name())
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d AttemptDiagnostic
+	if err := json.Unmarshal(data, &d); err != nil {
+		t.Fatalf("invalid diagnostic JSON: %v", err)
+	}
+	return d, info
+}
+
+func TestGR83SettledRejectAndApproveExitZeroFail(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    model.Mode
+		verdict model.Verdict
+		bumpSeq bool
+	}{
+		{"r1_reject_brief_and_decision_only", model.ModeCruise, model.VerdictReject, false},
+		{"false_progress_unrelated_seq_advance", model.ModeCruise, model.VerdictReject, true},
+		{"unresolved_approve", model.ModeCruise, model.VerdictApprove, false},
+		{"strict_mode_reject", model.ModeStrict, model.VerdictReject, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pre := gr83BaseSnap(tc.mode, tc.verdict, true)
+			post := gr83BaseSnap(tc.mode, tc.verdict, true)
+			if tc.bumpSeq {
+				post.Bus.Seq = 99
+				post.Stimuli = append(post.Stimuli, model.Stimulus{ID: "STM-OTHER", Owner: "gemini", Status: model.StimulusActive})
+				post.Handoffs = append(post.Handoffs, model.Handoff{ID: "H-OTHER", Stm: "STM-OTHER", Kind: model.KindImplement, Status: model.HandoffSettled})
+			}
+			sb := &seqBus{
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				snaps:   []bus.Snapshot{pre, pre, post},
+			}
+			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-gr83-1","status":"SUCCESS"}`)}}}
+			ad, cs, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+			ad.bus = sb
+			_, _ = cs.PublishSource(brief.SourceSnapshot{Stm: "STM-0776", Revision: 1, OwnerObjective: "fix 776"})
+			_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-0776", HandoffID: "H-0001", Round: 2, ObjectiveRevision: 1, Kind: model.KindImplement, Assignment: "fix R776-01"})
+			_ = cs.AppendDecision(brief.Decision{Stm: "STM-0776", Actor: "gemini", Summary: "triggering rework"})
+
+			err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+			assertIncompleteOwnerResult(t, err, reg)
+		})
+	}
+}
+
+func assertIncompleteOwnerResult(t *testing.T, err error, reg *Registry) {
+	t.Helper()
+	if !errors.Is(err, ErrIncompleteOwnerDecision) {
+		t.Fatalf("expected ErrIncompleteOwnerDecision, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "diagnostics") || !strings.Contains(err.Error(), "H-0002/r1/e2") {
+		t.Fatalf("error must include correlation and diagnostic path, got %v", err)
+	}
+	assertIncompleteOwnerDiag(t, reg)
+	list, _ := reg.List()
+	if len(list) != 1 || list[0].ProviderSessionID != "conv-gr83-1" {
+		t.Fatalf("session continuity lost: %+v", list)
+	}
+}
+
+func assertIncompleteOwnerDiag(t *testing.T, reg *Registry) {
+	t.Helper()
+	d, info := readLatestDiag(t, reg)
+	if d.BusOutcome != "incomplete_owner_decision" || d.ExitCode == nil || *d.ExitCode != 0 {
+		t.Fatalf("unexpected diagnostic: outcome=%q exit=%v", d.BusOutcome, d.ExitCode)
+	}
+	if d.HandoffID != "H-0002" || d.Round != 1 || d.Epoch != 2 {
+		t.Fatalf("bad diagnostic metadata: %+v", d)
+	}
+	if info.Mode().Perm() != 0o600 || info.Size() > maxDiagnosticBytes {
+		t.Fatalf("bad diagnostic bounds/mode: size=%d mode=%v", info.Size(), info.Mode().Perm())
+	}
+}
+
+func TestGR83LegitimateProgressAndIdleDeliveredWake(t *testing.T) {
+	t.Run("r1_idle_delivered_with_active_review", func(t *testing.T) {
+		snap := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+		snap.Handoffs[1].Status = model.HandoffClaimed
+		sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: snap}}
+		fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-idle","status":"SUCCESS"}`)}}}
+		ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+		ad.bus = sb
+		ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "gemini", Stm: "STM-0776", HandoffID: "H-0001", Round: 1, Epoch: 1}
+		if err := ad.HandleWake(t.Context(), ev); err != nil {
+			t.Fatalf("legitimate idle delivered wake must pass: %v", err)
+		}
+		d, _ := readLatestDiag(t, reg)
+		if d.BusOutcome != "owner_exit_ok" {
+			t.Fatalf("expected owner_exit_ok, got %q", d.BusOutcome)
+		}
+	})
+
+	cases := []struct {
+		name   string
+		mutate func(*bus.Snapshot)
+	}{
+		{"reworked_to_round_2", func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffReady; s.Handoffs[0].Round = 2 }},
+		{"settled_parent", func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffSettled }},
+		{"escalated_stimulus", func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated }},
+		{"followup_active_review", func(s *bus.Snapshot) {
+			p := model.HandoffID("H-0001")
+			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &p, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffReady})
+		}},
+		{"failed_settle_guard", func(s *bus.Snapshot) {
+			h := s.Stimuli[0].TestedCommit
+			s.Handoffs[0].FailedSettleHead = &h
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+			post := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+			tc.mutate(&post)
+			sb := &seqBus{
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				snaps:   []bus.Snapshot{pre, pre, post},
+			}
+			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-ok","status":"SUCCESS"}`)}}}
+			ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+			ad.bus = sb
+			if err := ad.HandleWake(t.Context(), gr83ReviewEvent()); err != nil {
+				t.Fatalf("%s should clear cleanly, got %v", tc.name, err)
+			}
+			d, _ := readLatestDiag(t, reg)
+			if d.BusOutcome != "owner_exit_ok" {
+				t.Fatalf("expected owner_exit_ok, got %q", d.BusOutcome)
+			}
+		})
+	}
+}
+
+func TestGR83StaleConcurrentAndKV18Cases(t *testing.T) {
+	approve := model.VerdictApprove
+	parentID := model.HandoffID("H-0001")
+	fix := model.CommitHash("7fb5ef58b67293b91e960be8065ed745bc984f7c")
+	tbCommit := model.CommitHash("1111111111111111111111111111111111111111")
+
+	cases := []struct {
+		name    string
+		opt     bool
+		mutate  func(*bus.Snapshot)
+		wantErr error
+	}{
+		{"optional_review_does_not_gate", false, func(*bus.Snapshot) {}, nil},
+		{"governing_tiebreak_supersedes_verify", true, func(s *bus.Snapshot) {
+			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffSettled, BaseCommit: fix, DeliveredCommit: &tbCommit, Verdict: &approve, Evidence: model.Evidence{Fidelity: model.FidelityReproduced}})
+		}, nil},
+		{"dlq_tiebreak_falls_back_to_verify", true, func(s *bus.Snapshot) {
+			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffDLQ, BaseCommit: fix})
+		}, ErrIncompleteOwnerDecision},
+		{"newer_settled_verify_supersedes_old", true, func(s *bus.Snapshot) {
+			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindVerify, Round: 1, Status: model.HandoffSettled, BaseCommit: fix, DeliveredCommit: &tbCommit, Verdict: &approve})
+		}, nil},
+		{"owner_changed_concurrently", true, func(s *bus.Snapshot) { s.Stimuli[0].Owner = "codex" }, nil},
+		{"mode_changed_to_incident", true, func(s *bus.Snapshot) { s.Bus.Mode = model.ModeIncident }, nil},
+		{"delivered_commit_changed", true, func(s *bus.Snapshot) {
+			nc := model.CommitHash("2222222222222222222222222222222222222222")
+			s.Handoffs[0].DeliveredCommit = &nc
+		}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, tc.opt)
+			post := gr83BaseSnap(model.ModeCruise, model.VerdictReject, tc.opt)
+			tc.mutate(&post)
+			sb := &seqBus{
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				snaps:   []bus.Snapshot{pre, pre, post},
+			}
+			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-kv18","status":"SUCCESS"}`)}}}
+			ad, _, _ := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+			ad.bus = sb
+			err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("%s: want %v, got %v", tc.name, tc.wantErr, err)
+			}
+		})
+	}
+
+	t.Run("read_tiebreak_override_governing_tiebreak_still_actionable", func(t *testing.T) {
+		pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+		pre.Handoffs = append(pre.Handoffs, model.Handoff{
+			ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1,
+			Status: model.HandoffSettled, BaseCommit: fix, DeliveredCommit: &tbCommit, Verdict: &approve,
+			Evidence: model.Evidence{Fidelity: model.FidelityRead},
+		})
+		sb := &seqBus{
+			fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre},
+		}
+		fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-tb","status":"SUCCESS"}`)}}}
+		ad, _, _ := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+		ad.bus = sb
+		ev := watch.WakeEvent{Type: watch.WakeReviewSettled, Family: "gemini", Stm: "STM-0776", HandoffID: "H-0003", Kind: model.KindTiebreak, Round: 1, Epoch: 1}
+		if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) {
+			t.Fatalf("governing overridden tiebreak must fail if unresolved, got %v", err)
+		}
+	})
+}
+
+func TestGR83PostCheckFailureAndRebuildAndMarkers(t *testing.T) {
+	t.Run("status_error_returns_post_check_failed", assertGR83StatusErrorPostCheck)
+	t.Run("rebuild_then_incomplete_still_detected", assertGR83RebuildThenIncomplete)
+	t.Run("ordinary_error_with_marker_preserves_owner_error", assertGR83OrdinaryErrorWithMarker)
+}
+
+func assertGR83StatusErrorPostCheck(t *testing.T) {
+	pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+	sb := &seqBus{
+		fakeBus:  fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre},
+		errAfter: 3,
+		postErr:  errors.New("bus read I/O error"),
+	}
+	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-io","status":"SUCCESS"}`)}}}
+	ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+	ad.bus = sb
+	err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+	if !errors.Is(err, ErrOwnerPostCheckFailed) {
+		t.Fatalf("expected ErrOwnerPostCheckFailed, got %v", err)
+	}
+	d, _ := readLatestDiag(t, reg)
+	if d.BusOutcome != "owner_post_check_failed" || d.ExitCode == nil || *d.ExitCode != 0 {
+		t.Fatalf("unexpected diagnostic: outcome=%q exit=%v", d.BusOutcome, d.ExitCode)
+	}
+	list, _ := reg.List()
+	if len(list) != 1 || list[0].ProviderSessionID != "conv-io" {
+		t.Fatalf("session ID must survive post-check error: %+v", list)
+	}
+}
+
+func assertGR83RebuildThenIncomplete(t *testing.T) {
+	pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre}}
+	fr := &fakeRunner{results: []ExecResult{
+		{Started: true, Stderr: []byte("error: conversation \"old-conv-1\" not found\n"), Err: errors.New("exit status 1")},
+		{Started: true, Stdout: []byte(`{"conversation_id":"new-conv-2","status":"SUCCESS"}`)},
+	}}
+	ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+	ad.bus = sb
+	key := Key(ad.primaryRepo, "gemini", "STM-0776", RoleOwner, "")
+	e, _ := reg.Acquire(Entry{Key: key, LogicalName: "gemini-owner", Family: "gemini", Provider: "gemini", Role: RoleOwner, Stm: "STM-0776"})
+	_ = reg.Release(key, e.InvocationID, "old-conv-1")
+
+	err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+	if !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 2 {
+		t.Fatalf("expected 1 rebuild then ErrIncompleteOwnerDecision, calls=%d err=%v", len(fr.calls), err)
+	}
+}
+
+func assertGR83OrdinaryErrorWithMarker(t *testing.T) {
+	pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre}}
+	fr := &fakeRunner{results: []ExecResult{{Started: true, Stderr: []byte("INCOMPLETE_OWNER_DECISION quoted\n"), Err: errors.New("exit status 1")}}}
+	ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+	ad.bus = sb
+	err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+	if err == nil || errors.Is(err, ErrIncompleteOwnerDecision) || errors.Is(err, ErrOwnerPostCheckFailed) {
+		t.Fatalf("ordinary failure must not map to incomplete owner error, got %v", err)
+	}
+	d, _ := readLatestDiag(t, reg)
+	if d.BusOutcome != "owner_error" {
+		t.Fatalf("expected owner_error, got %q", d.BusOutcome)
+	}
+}
