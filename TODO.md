@@ -72,12 +72,12 @@ Keep the frozen `0.1.2` protocol intact. Use adapters and local files under `.kv
 
 ### C. Prove the loop before #776
 
-The first three items have partial evidence. Section G parks their remaining coverage gaps outside Round 3 unless they affect a required check. The live fixture remains mandatory before #776.
+**CLOSED · LF-004 passed on 2026-12-20.** GR-58 is closed for the tested macOS configuration. See [verification §4](docs/STEP-3.5-VERIFICATION.md) and local `notes/STEP-4-TRIALS.md`. The first three items below retain partial coverage. Their unchecked cases remain parked under Section G.
 
 - [ ] Use deterministic fake adapters to test slow, hung and failed commands, duplicate wakes, busy sessions, restart, lost sessions and changed worktrees. Assert sweeps continue, hangs receive no automatic renewal, pending work recovers and stale epochs cannot deliver after reassignment. *(Unit/fake coverage + real Unix `ExecNotifier` timeout test + real CLI worktree/renew check; dedicated hang `Renew==0` test and live-subprocess exit-code matrix noted in `docs/STEP-3.5-VERIFICATION.md` §4.)*
 - [ ] Test a wake for A that claims B, one family switching roles, and a fresh review after rework. Verify context paths from worktrees, missing briefs, interrupted publication, stale reports and retention through `doctor` and `prune`. *(Parallel publication, swapped briefs, report immutability, live-bus `match-report`, and `doctor`/`prune` covered; archive-to-current crash injection and live `IsSessionLost` strings still untested — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
 - [ ] Crash the owner after a red `settle` and before `rework`. Recover the outstanding decision with and without a watcher restart. Cover the corresponding failed `land` path and verify no duplicate merge or endless wake loop. *(Watcher-level `failed_settle`/`failed_land` head-comparison recovery tested in `internal/watch/regressions_test.go`; multi-process live-repo owner crash test still open — see §4.)*
-- [ ] Run repository checks per AGENTS.md. Run a disposable Git fixture with all three real CLIs and a worker without ticket access. Reject with a reproducer, rework, reverify, settle, land locally and run `doctor`. Record CLI versions, commands, results, manual interventions, wake failures, elapsed time and available usage alongside the trace. Report any untested provider explicitly and leave the live gate open until verified. *(Repo checks green; live 3-CLI fixture run remains OPEN — see `docs/STEP-3.5-VERIFICATION.md` §4.)*
+- [x] Run repository checks per AGENTS.md and the disposable Git fixture with all three real CLIs and a worker without ticket access. LF-004 on `4b6783a` completed rejection with a reproducer, rework, fresh verification, settlement, local landing, clean landed tests and `doctor` in a run with no reported manual relay or rescue. Delegation to landing took 11m 51s.
 
 ### D. Deferred Go maintenance (separate from the A–C gate)
 
@@ -142,8 +142,13 @@ This continues the manual review in E. Both reviewers may read the same Round 1 
 | GR-70 | Two simultaneous invocations through real and symlink paths to one repository launch only one owner. Separate forks remain independent. |
 | GR-71 | At capacity one, a surviving provider keeps its slot after wrapper death. Another task waits until child exit, then proceeds without manual registry edits. |
 
-- [ ] Freeze one revised SHA. Follow E’s worktree and statement procedure using unused `-v3` sibling paths. Give the owner one message for both reviewers with the v2→v3 diff, this scope, evidence paths and exact commands. Run the repository checks in §11.3 and the six targeted cases. Record unavailable checks explicitly.
-- [ ] **Codex and Claude** — Independently verify the same six cases and inspect the fix diff for consequential regressions only. Return one report each with pass, fail or unverified per case and supporting evidence. Do not reopen the full GR-45–63 list. Reconcile once in the ledger and local trial journal.
+- [x] Freeze one revised SHA. Follow E’s worktree and statement procedure using unused `-v3` sibling paths. Give the owner one message for both reviewers with the v2→v3 diff, this scope, evidence paths and exact commands. Run the repository checks in §11.3 and the six targeted cases. Record unavailable checks explicitly.
+- [x] **Codex and Claude** — Independently verify the same six cases and inspect the fix diff for consequential regressions only. Return one report each with pass, fail or unverified per case and supporting evidence. Do not reopen the full GR-45–63 list. Reconcile once in the ledger and local trial journal.
+
+**Reconciled on `cd69f49` — HOLD.** Four of six mandatory checks passed. GR-66 and GR-71 failed under additional inputs. Claude’s strict-mode owner stall is GR-74, a separate regression. See local `notes/GO-REVIEW.md` §15 for reproduction and acceptance checks.
+
+- [ ] **Gemini** — One final focused repair for GR-66, GR-71 and GR-74 only. Preserve GR-69’s stale-decision guards. Return one fixed SHA and one clean detached retest worktree.
+- [ ] **One reviewer** — Rerun the three affected cases, GR-69 controls and required repository suite. Record the decision separately in S4-001 and apply stop rules 2–4.
 
 **A new finding blocks only if** a reproducer or concrete code path shows that the fixes can lose or duplicate work, violate ownership or isolation, corrupt state or evidence, stall an otherwise viable run, or break a required build or test. Record the impact and compare against v2. Park speculative risks and unrelated failures.
 
@@ -159,6 +164,8 @@ This continues the manual review in E. Both reviewers may read the same Round 1 
 
 ### A. Prove the workflow
 
+- [x] Resolve GR-81 and GR-81.1. Real Git tests passed on `abb100a` for primary and linked checkouts, refusal, retry and recovery. See local `notes/GO-REVIEW.md` §29.
+- [x] **Step 3.5 integration gate closed (2026-12-20).** Verified `e7f92ff` + `abb100a` at `1b97f2ceffc76f2191e4daf0196549e9a186677f`. Local main advanced to that exact SHA. See local `notes/GO-REVIEW.md` §31. S4-002 is ready for one fork-only attempt per `notes/SDK-776-HANDOFF.md`.
 - [ ] Run `kvasir init` on the owner’s openEHR SDK fork. This is the second, unrelated brownfield repository.
 - [ ] Start with [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork only. Use Codex, Gemini and Claude with the openEHR specification skill. Reproduce the three reported failures and check semantic round trips, FLAT compatibility and invalid-input handling. Record SDK and server-level results separately.
 - [ ] Record bootstrap time from starting `init` to a working `doctor` and watcher (target under two minutes). Report prerequisite setup separately. Pass the workflow gate when a real fix lands locally, passes the agreed checks and needs no human message relay. Document any failures and rerun before advancing.
@@ -167,8 +174,9 @@ This continues the manual review in E. Both reviewers may read the same Round 1 
 
 - [x] Record S4-001 in the local journal `notes/STEP-4-TRIALS.md` as a manually coordinated baseline for the Step 3.5 review. Keep #776 as the first live workflow trial.
 - [x] After Gemini replies to GR-45–63, record the response, evidence-based verdict and independent fix verification separately per ID. Preserve original attribution and report confirmed, rejected and unresolved counts by reviewer overlap. Count the coverage gap separately.
-- [ ] After #776, collect multiple runs per project across the SDK and at least one unrelated codebase. Include distinct tasks in each project. Label repeat attempts on the same task separately so retries do not inflate the number of independent examples.
-- [ ] Use stable project and task IDs plus a unique run ID in each local journal. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
+- [ ] After the #776 pilot, collect **60 distinct tasks across 6 projects**, including the SDK. Select **25 of the 60 tasks** for the controlled comparisons in C before seeing implementation quality. Spread them across projects and risk groups. Count each task once, including failures. Link retries, revisions and additional reviewers to the original task.
+- [ ] Analyze cumulative results after **15, 30 and 45 tasks**, then summarize at **60**. Use the local trial journal to track project mix, completed and incomplete comparisons, quality, cost, operator time and evidence gaps. Treat these as planning targets. Leave unsupported conclusions open.
+- [ ] Use the [trial schema and methodology](spec/measurements/README.md) in local `notes/measurements/trials.jsonl` with stable project and task IDs and a unique run ID per attempt. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
 - [ ] Before assigning each task, record the base commit, task type, expected difficulty, acceptance checks and budget. Compare Kvasir with manually coordinated families and a single family using its native workers. Match comparable tasks and rotate assignments within each task type. For repeat runs use the same starting commit, fresh sessions and no access to prior solutions.
 - [ ] Join `events.jsonl` to a local trial journal by run, stimulus, handoff, round and epoch where applicable. Record actual family, role, model/version, reasoning effort, CLI version, skills and observable subagent use. Keep the frozen event schema unchanged. Mark missing data unknown.
 
@@ -181,6 +189,27 @@ This continues the manual review in E. Both reviewers may read the same Round 1 
 
 - [ ] Report distinct tasks, attempts, successes and failures by project and task type, with medians, ranges, missing observations and later defects over a common follow-up window. Compare within projects first, then identify patterns that recur or reverse across projects. Flag comparisons dominated by one repository.
 - [ ] State which hypotheses the data support, contradict or leave unresolved. Treat #776 as one pilot. Keep routing manual pending [CS-11 and CS-12](docs/COLD-BACKLOG.md).
+
+### C. Compare review strategies at equal total budget
+
+Run this comparison on selected fixes across projects after the workflow pilot. Use isolated experimental reviews and record results in the trial journal. Preserve [KV-11 and KV-18](spec/PROTOCOL-V2.md). Internal reviews cannot satisfy mandatory cross-family verification.
+
+| Strategy | Reviewers for a candidate implemented by family A | Budget per reviewer |
+|---|---|---|
+| Same family | Two independent sessions of the same model from A | Half each |
+| Different families | One session each from B and C | Half each |
+| Higher effort | One fresh session of the same model from A at higher reasoning effort | Full |
+
+- [ ] Before review, classify changes by module count, impact and sensitive paths. Freeze the candidate SHA, brief, acceptance checks, tool access and deadline. Give reviewers separate worktrees and fresh contexts without implementation discussions or other verdicts. Collect all reports before applying fixes.
+- [ ] Set one total spend cap per strategy, including retries and subagents. If spend is unavailable, use the same aggregate worker-minute allowance and label it a time comparison. Record actual cost, tokens, elapsed time, operator effort and budget overruns separately. Mark unobservable usage unknown.
+- [ ] Rotate family assignments across comparable tasks. To isolate reviewer diversity from independence of the implementer, repeat a subset with two B reviewers versus B and C. Hold planning and implementation fixed within each comparison.
+- [ ] Adjudicate findings without reviewer labels where practical. Compare distinct confirmed defects by severity, consequential misses, false alarms, unresolved claims and overlap within each pair. Use the same holdouts and follow-up window. Count shared catches once per strategy and compare outcomes on the same candidate.
+- [ ] By risk group, report when internal review appears sufficient and what extra catches, cost or delay cross-family review adds. Define acceptable miss rates before running. Leave conclusions open where evidence is sparse. Evaluate planner → implementer → reviewer combinations separately on matched tasks, recording model and effort per role.
+
+### D. Optional replication on contributors’ personal projects
+
+- [ ] Once the local baseline is useful, pilot an opt-in, versioned summary export. Let contributors inspect a local file before sharing it with an owner-designated private collection. Keep code, prompts, raw traces, repository identifiers and credentials local.
+- [ ] Record OS/architecture, Kvasir and CLI versions, project characteristics, available providers and actual model assignments. Accept partial comparisons and mark unavailable arms explicitly. Report external results separately before comparing matched environments and strategies.
 
 ## Phase 2 — Remote Release, Identity & Adaptive Math *(only after Step 4 succeeds)*
 - [ ] Push repository to GitHub, wire single-runner 5-target Go release workflow + provenance

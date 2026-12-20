@@ -45,17 +45,17 @@
 | `GR-55` | Identical report retry is idempotent; conflicting overwrite returns `ErrReportConflict` | `internal/brief/regressions_test.go` `TestReportImmutableRetryAndConflict` | `PASS` |
 | `GR-56` | Windows direct-child-only kill warning logged on `watch` startup (documented in `docs/PROTOCOL-NOTES.md`; no runtime Windows test on macOS host) | Static inspection of `internal/watch/proc_windows.go` + `GOOS=windows` build | `WARN/DOC` |
 | `GR-57` | Actionable exit codes/markers preserved across subprocess boundary (`SESSION_BUSY`/`CAPACITY_FULL` -> exit 75, `MISSING_CLI` -> 78, `CONTEXT_MISSING` -> 5, `AUTH_FAILURE` -> 4); human `session list` prints `active_pid`/`child_pid` | `cmd/kvasir/session_context.go` `failSessionErr`, `sessionList`; `internal/watch/watcher.go` `classifyWakeError` | `PASS (unit/code)` |
-| `GR-58` | Least-privilege headless setup & preflight documented (no blanket permission bypass) | `docs/WORKER-PLAYBOOK.md` §5 | `DOC (live pending)` |
+| `GR-58` | Scoped headless setup, fresh/resume preflight and autonomous three-provider cycle | `docs/WORKER-PLAYBOOK.md` §5 and LF-004 below | `PASS (tested macOS setup)` |
 | `GR-59` | Known setup failures (missing CLI / missing hinted brief / full slot) preflighted BEFORE `claim`; genuinely unstartable `KV-12` switched claim releases with logged error; post-start non-zero exit preserves claim | `internal/session/regressions_test.go` `TestGR59PreflightPreventsClaimAndReleasesUnstartableSwitch`, `TestOrdinaryFailureDoesNotDiscardSessionOrReplay` | `PASS` |
 | `GR-60` | Busy owner wakes stay pending indefinitely without consuming retry budget | `internal/watch/regressions_test.go` `TestBusyOwnerWakeRemainsPendingWithoutExhaustion` | `PASS` |
 | `GR-61` | Alerts bypass saturated worker slots; `WakeTimeout` documented independently of lease renewal | `internal/watch/regressions_test.go` `TestAlertsBypassSaturatedWorkerSlots` | `PASS` |
 | `GR-62` | Dead `lastHaltSeq` removed, volatile rank omitted from ready key, historical reviews of settled parents skipped, obsolete state keys pruned | `internal/watch/regressions_test.go` `TestHistoricalSettledReviewSkipped` | `PASS` |
 | `GR-63` | Real `ExecNotifier` timeout kills hung shell script promptly (Unix) | `internal/watch/regressions_test.go` `TestRealExecNotifierTimeoutKillsSubprocess` | `PASS` |
 
-## 4. Untested / Open Items (Explicit Disclosure)
+## 4. Live fixture result and remaining coverage gaps
 
-- **Live 3-CLI disposable Git fixture (`TODO.md` §3.5 C bullet 4) — NOT YET RUN (live gate remains OPEN):**
-  - `codex` (`0.179.0`), `claude` (`2.1.353`), and `agy` (`1.6.1`) were version-, `--help`-, and no-token nonexistent-ID-probed only (`GR-75`/`GR-76`); standalone `gemini` is not installed. Live LLM turns have not been run.
+- **LF-004 · PASS · Step 3.5 C and GR-58 closed on 2026-12-20.** On macOS arm64, `4b6783aefa35c305f2ef0755fac4a2ce8cfc43b1` ran Codex 0.179.0, Claude Code 2.1.353 and agy 1.6.1 with scoped launchers. All three passed fresh/resume preflight. Codex delivered a deliberately partial patch. Claude rejected it with a failing test, Codex repaired it and a fresh Claude session approved. Gemini settled and landed `b2dde2c` in the disposable repository 711.2 s after delegation. Clean landed tests and `doctor` passed (17 events). The supervisor reported zero relays or rescues. Evidence is local in `notes/fixtures/LF-004/`.
+- **GR-81 and GR-81.1 closed on `abb100a`.** Offline retests confirmed safe refusal when the target branch is checked out, preservation of user changes, and recovery after a failed cleanup write or uncertain ref update. Leave the target free throughout landing as described in the [worker playbook](WORKER-PLAYBOOK.md). Verify the integrated commit before #776.
 - **Windows runtime behavior (`GR-56`):**
   - Only `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` was verified on this macOS host; Windows descendant cleanup remains unsupported until a Job Object is implemented.
 - **Simulated-only coverage still relying on unit fakes (explicitly noted for reverification):**
