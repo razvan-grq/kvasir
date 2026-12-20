@@ -304,10 +304,10 @@ func (g *GitAdapter) WorktreesWithRef(ctx context.Context, ref string) ([]string
 func (g *GitAdapter) requireRefFree(ctx context.Context, ref string) error {
 	holders, err := g.WorktreesWithRef(ctx, ref)
 	if err != nil {
-		return err
+		return &bus.RefUpdateRefusedError{Ref: ref, Err: err}
 	}
 	if len(holders) > 0 {
-		return fmt.Errorf("KV-19: refusing to advance %s: checked out in worktree(s): %s", ref, strings.Join(holders, ", "))
+		return &bus.RefUpdateRefusedError{Ref: ref, Holders: holders}
 	}
 	return nil
 }
