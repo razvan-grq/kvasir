@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -308,6 +309,77 @@ func assertRebuildDiagPair(t *testing.T, dir string) {
 	if !sawOrig || !sawRebuilt {
 		t.Fatalf("GR-79: expected original+rebuilt diagnostic pair (orig=%v rebuilt=%v)", sawOrig, sawRebuilt)
 	}
+}
+
+func TestGR79DiagnosticByteCapAllMetadata(t *testing.T) {
+	reg := mustOpenReg(t, t.TempDir())
+	cases := []struct {
+		name      string
+		entry     Entry
+		res       ExecResult
+		wantTrunc bool
+	}{
+		{
+			name:  "normal",
+			entry: Entry{InvocationID: "cap-normal", Family: "codex", Provider: "codex", Role: RoleImplement, Stm: "STM-1", HandoffID: "H-1"},
+			res:   ExecResult{Started: true},
+		},
+		{
+			name:      "family_4096",
+			entry:     Entry{InvocationID: "cap-fam", Family: model.FamilyID(strings.Repeat("a", 4096)), Provider: "codex", Role: RoleImplement, Stm: "STM-1", HandoffID: "H-1"},
+			res:       ExecResult{Started: true},
+			wantTrunc: true,
+		},
+		{
+			name: "escaped_and_multibyte",
+			entry: Entry{
+				InvocationID: "cap-esc",
+				Family:       model.FamilyID(strings.Repeat(`"\"\\🚀中é`, 300)),
+				Provider:     strings.Repeat(`p"\\`, 400),
+				Role:         RoleVerify,
+				Stm:          model.StimulusID(strings.Repeat("é中", 600)),
+				HandoffID:    model.HandoffID(strings.Repeat(`h"`, 600)),
+			},
+			res:       ExecResult{Started: true, Err: errors.New(strings.Repeat(`err\"中🚀`, 300))},
+			wantTrunc: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := buildAttemptDiagnostic(tc.entry, 1, false, testNow(), testNow(), tc.res, false, "incomplete_claimed")
+			p, err := reg.writeDiagnostic(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := readAndCheckDiagFile(t, p, tc.entry.InvocationID, tc.wantTrunc)
+			if len(raw) > maxDiagnosticBytes {
+				t.Fatalf("GR-79: %s wrote %d bytes > %d", tc.name, len(raw), maxDiagnosticBytes)
+			}
+		})
+	}
+}
+
+func readAndCheckDiagFile(t *testing.T, p, wantInv string, wantTrunc bool) []byte {
+	t.Helper()
+	st, err := os.Stat(p)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("GR-79: bad file or mode: %v err=%v", st, err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > maxDiagnosticBytes || !utf8.Valid(raw) {
+		t.Fatalf("GR-79: invalid/oversized diagnostic (len=%d utf8=%v)", len(raw), utf8.Valid(raw))
+	}
+	var parsed AttemptDiagnostic
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("GR-79: invalid JSON: %v", err)
+	}
+	if parsed.InvocationID != wantInv || parsed.BusOutcome != "incomplete_claimed" || parsed.Truncated != wantTrunc {
+		t.Fatalf("GR-79: unexpected fields: inv=%q outcome=%q trunc=%v (want trunc=%v)", parsed.InvocationID, parsed.BusOutcome, parsed.Truncated, wantTrunc)
+	}
+	return raw
 }
 
 func readAttemptDiagnostic(t *testing.T, p string) AttemptDiagnostic {
