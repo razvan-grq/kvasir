@@ -164,33 +164,39 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 		c.Dir = n.Dir
 	}
 	c.Env = append(os.Environ(), extraEnv...)
-	var stderrBuf tailBuffer
-	c.Stdout = os.Stderr
+	stderrBuf := tailBuffer{limit: maxCapturedStderr}
+	stdoutBuf := tailBuffer{limit: maxCapturedStdout}
+	c.Stdout = io.MultiWriter(os.Stderr, &stdoutBuf)
 	c.Stderr = io.MultiWriter(os.Stderr, &stderrBuf)
 	err := c.Run()
 	if err == nil {
 		return nil
 	}
-	detail := strings.TrimSpace(stderrBuf.String())
-	if detail == "" {
-		return err
-	}
-	return fmt.Errorf("%w: %s", err, detail)
+	return newExecWakeError(err, stderrBuf.buf.Bytes(), stdoutBuf.buf.Bytes())
 }
 
 type tailBuffer struct {
-	buf bytes.Buffer
+	buf   bytes.Buffer
+	limit int
+}
+
+func (t *tailBuffer) capLimit() int {
+	if t.limit > 0 {
+		return t.limit
+	}
+	return maxCapturedStderr
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	if n >= maxCapturedStderr {
+	limit := t.capLimit()
+	if n >= limit {
 		t.buf.Reset()
-		t.buf.Write(p[n-maxCapturedStderr:])
+		t.buf.Write(p[n-limit:])
 		return n, nil
 	}
-	if t.buf.Len()+n > maxCapturedStderr {
-		drop := t.buf.Len() + n - maxCapturedStderr
+	if t.buf.Len()+n > limit {
+		drop := t.buf.Len() + n - limit
 		t.buf.Next(drop)
 	}
 	t.buf.Write(p)
@@ -411,26 +417,32 @@ func (w *Watcher) Tick(ctx context.Context) error {
 		return err
 	}
 	now := max(w.clock.NowNs(), snap.Bus.LastNowNs)
-	jobs := w.collectAlerts(snap, cfg)
+	alerts := w.collectAlerts(snap, cfg)
+	stmByID := indexStimuli(snap.Stimuli)
+	hByID := indexHandoffs(snap.Handoffs)
+	wip := claimedCountByFamily(snap.Handoffs)
+	readySig := computeReadySignature(snap.Handoffs)
+	workJobs := w.collectReadyWakes(snap, cfg, stmByID, wip, now, readySig)
+	workJobs = append(workJobs, w.collectOwnerWakes(snap, cfg, stmByID, hByID)...)
+	jobs := alerts
+	// GR-83.1: keep work dispatch paused during drain/incident while retaining still-valid
+	// wake state so paused holds (e.g. exhausted rev: keys) are not cleared and replayed on resume.
 	if snap.Bus.Mode != model.ModeIncident && now >= snap.Bus.DrainUntilNs {
-		stmByID := indexStimuli(snap.Stimuli)
-		hByID := indexHandoffs(snap.Handoffs)
-		wip := claimedCountByFamily(snap.Handoffs)
-		readySig := computeReadySignature(snap.Handoffs)
-		jobs = append(jobs, w.collectReadyWakes(snap, cfg, stmByID, wip, now, readySig)...)
-		jobs = append(jobs, w.collectOwnerWakes(snap, cfg, stmByID, hByID)...)
+		jobs = append(append([]dispatchJob(nil), alerts...), workJobs...)
 	}
-	w.pruneObsoleteStates(jobs)
+	w.pruneObsoleteStates(alerts, workJobs)
 	for _, job := range jobs {
 		w.tryDispatch(ctx, cfg, job, now)
 	}
 	return nil
 }
 
-func (w *Watcher) pruneObsoleteStates(jobs []dispatchJob) {
-	live := make(map[string]struct{}, len(jobs))
-	for _, j := range jobs {
-		live[j.ev.Key] = struct{}{}
+func (w *Watcher) pruneObsoleteStates(groups ...[]dispatchJob) {
+	live := make(map[string]struct{})
+	for _, group := range groups {
+		for _, j := range group {
+			live[j.ev.Key] = struct{}{}
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -756,6 +768,13 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 		return
 	}
 	st.lastErr = err.Error()
+	// GR-83.2: authoritative settled-review owner rules take precedence over broad
+	// busy/context substrings that may appear inside repo or diagnostic paths.
+	if reason, ok := incompleteOwnerDecisionReason(job, err); ok {
+		st.exhausted = true
+		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
+		return
+	}
 	// GR-60: busy sessions/capacity stay pending without consuming retry budget.
 	if isBusyError(err) {
 		st.nextRetryNs = now + int64(w.retryBackoff)
@@ -780,12 +799,6 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 		st.exhausted = true
 		w.logf("watch: %s incomplete turn (no automatic retry; existing lease sweep governs reoffer): %s\n",
 			job.ev.Key, err)
-		return
-	}
-	// GR-83: authoritative incomplete/unverifiable settled-review owner turns never replay the same key.
-	if reason, ok := incompleteOwnerDecisionReason(job, err); ok {
-		st.exhausted = true
-		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
 		return
 	}
 	st.attempts++
@@ -843,7 +856,7 @@ func incompleteOwnerDecisionReason(job dispatchJob, err error) (string, bool) {
 	if job.isAlert || job.ev.Type != WakeReviewSettled || err == nil {
 		return "", false
 	}
-	rule, ok := trailingCLIRule(err.Error())
+	rule, ok := authoritativeCLIRule(err)
 	if !ok {
 		return "", false
 	}
@@ -906,7 +919,7 @@ func classifyWakeError(err error) string {
 	if errors.Is(err, exec.ErrNotFound) {
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	}
-	if rule, ok := trailingCLIRule(err.Error()); ok {
+	if rule, ok := authoritativeCLIRule(err); ok {
 		if msg, matched := classifyCLIRule(rule, err); matched {
 			return msg
 		}
