@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/kvasir-dark.png" alt="Kvasir" width="160" />
+</p>
+
 # Kvasir
 
 A local-first, capability-routed async coordination bus for running **2, 3, or N independent AI model families** (e.g., Gemini/Antigravity, Claude, Codex, local models) together on real software repositories—without forcing them into one monolith or synchronous review ping-pong.
