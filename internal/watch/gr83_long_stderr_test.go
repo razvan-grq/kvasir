@@ -91,8 +91,16 @@ func assertGR832LongStderrCase(t *testing.T, budget int, rule string, code int, 
 	if !strings.Contains(out, wantLog) || strings.Contains(out, "deferred (") || strings.Contains(out, "exhausted ") || strings.Contains(out, "handled wake") {
 		t.Fatalf("GR-83.2: unexpected log %q", out)
 	}
-	if cn.lastErr != nil && len(cn.lastErr.Error()) > maxCapturedStderr+64 {
-		t.Fatalf("GR-83.2: error string exceeded bound: %d bytes", len(cn.lastErr.Error()))
+	assertGR832LongStderrError(t, cn.lastErr, rule)
+}
+
+func assertGR832LongStderrError(t *testing.T, err error, rule string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "error ["+rule+"]: ") {
+		t.Fatalf("GR-83.2: error must preserve rule %s when stderr truncated, got %v", rule, err)
+	}
+	if len(err.Error()) > maxCapturedStderr+128 {
+		t.Fatalf("GR-83.2: error string exceeded bound: %d bytes", len(err.Error()))
 	}
 }
 

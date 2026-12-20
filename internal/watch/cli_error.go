@@ -121,6 +121,9 @@ type execWakeError struct {
 
 func (e *execWakeError) Error() string {
 	if e.stderr != "" {
+		if e.stderrRule != "" && !strings.Contains(e.stderr, "error ["+e.stderrRule+"]: ") {
+			return fmt.Sprintf("%s: error [%s]: %s", e.err, e.stderrRule, e.stderr)
+		}
 		return fmt.Sprintf("%s: %s", e.err, e.stderr)
 	}
 	if e.jsonCode != "" {
