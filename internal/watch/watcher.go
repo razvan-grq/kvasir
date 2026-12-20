@@ -774,8 +774,9 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 			job.ev.Key, backoff, err)
 		return
 	}
-	// GR-78: incomplete worker turns never retry in a loop; existing lease sweep governs reoffer.
-	if isIncompleteTurnError(err) {
+	// GR-78: authoritative incomplete/post-check failures on ready worker wakes never retry in a loop.
+	// Owner wakes, alerts, and ordinary failures quoting those strings keep normal retry behavior.
+	if isIncompleteTurnError(job, err) {
 		st.exhausted = true
 		w.logf("watch: %s incomplete turn (no automatic retry; existing lease sweep governs reoffer): %s\n",
 			job.ev.Key, err)
@@ -820,10 +821,58 @@ func isContextMissingError(err error) bool {
 		strings.Contains(msg, "required source or brief missing")
 }
 
-func isIncompleteTurnError(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "incomplete_turn") ||
-		strings.Contains(msg, "post_check_failed")
+func isIncompleteTurnError(job dispatchJob, err error) bool {
+	if job.isAlert || job.ev.Type != WakeReady || err == nil {
+		return false
+	}
+	rule, ok := trailingCLIRule(err.Error())
+	if !ok {
+		return false
+	}
+	return (rule == "INCOMPLETE_TURN" && hasExitCode(err, bus.ExitConflict)) ||
+		(rule == "POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal))
+}
+
+func hasExitCode(err error, want int) bool {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode() == want
+	}
+	return strings.HasPrefix(err.Error(), fmt.Sprintf("exit status %d: ", want))
+}
+
+func trailingCLIRule(msg string) (string, bool) {
+	lines := strings.Split(msg, "\n")
+	skippedFix := false
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if !skippedFix && strings.HasPrefix(line, "Fix: ") {
+			skippedFix = true
+			continue
+		}
+		return parseCLIRuleLine(line)
+	}
+	return "", false
+}
+
+func parseCLIRuleLine(line string) (string, bool) {
+	if rest, ok := strings.CutPrefix(line, "exit status "); ok {
+		if _, after, found := strings.Cut(rest, ": "); found {
+			line = after
+		}
+	}
+	rest, ok := strings.CutPrefix(line, "error [")
+	if !ok {
+		return "", false
+	}
+	rule, _, found := strings.Cut(rest, "]: ")
+	if !found || rule == "" {
+		return "", false
+	}
+	return rule, true
 }
 
 func classifyWakeError(err error) string {
@@ -833,15 +882,19 @@ func classifyWakeError(err error) string {
 	if errors.Is(err, exec.ErrNotFound) {
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	}
+	if rule, ok := trailingCLIRule(err.Error()); ok {
+		if rule == "INCOMPLETE_TURN" && hasExitCode(err, bus.ExitConflict) {
+			return "incomplete worker turn — inspect worktree, bus status, and session diagnostic"
+		}
+		if rule == "POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal) {
+			return "post-turn bus check failed — inspect kvasir status and session diagnostic"
+		}
+	}
 	return classifyWakeErrorMsg(strings.ToLower(err.Error()))
 }
 
 func classifyWakeErrorMsg(msg string) string {
 	switch {
-	case strings.Contains(msg, "incomplete_turn"):
-		return "incomplete worker turn — inspect worktree, bus status, and session diagnostic"
-	case strings.Contains(msg, "post_check_failed"):
-		return "post-turn bus check failed — inspect kvasir status and session diagnostic"
 	case strings.Contains(msg, "missing_cli") || strings.Contains(msg, "not found"):
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	case strings.Contains(msg, "context_missing"):
