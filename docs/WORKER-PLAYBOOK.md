@@ -50,3 +50,9 @@ Verify both a fresh turn and a resumed turn on each installed CLI before startin
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
+
+## 7. Attempt Diagnostics (`GR-79`)
+Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kvasir/sessions/diagnostics/<invocation_id>-a<attempt>.json` (directory `0700`, files `0600`), outside shared context and `events.jsonl`.
+- **Bounds:** max `4 KiB` per record (`truncated: true` when trimmed) and max `64` retained records (oldest pruned).
+- **Contents:** correlation metadata (role, family, assignment, invocation, attempt, `rebuilt`, timestamps, `bus_outcome`), exit code, concise stderr signal, allowlisted provider status/API error/tool denial names/failed command exit codes, and numeric usage counters. Raw transcripts, reasoning, prompts, credentials, env dumps, and raw session IDs are excluded and redacted.
+- **Inspection:** After an `INCOMPLETE_TURN` or `POST_CHECK_FAILED` wake failure, inspect the referenced diagnostic file together with `kvasir status` and the handoff worktree before releasing or waiting for lease expiry. Do not share diagnostics with reviewers.
