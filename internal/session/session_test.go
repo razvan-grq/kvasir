@@ -88,17 +88,21 @@ func TestRegistryOneActiveInvocationAndTakeover(t *testing.T) {
 }
 
 type fakeBus struct {
-	mu       sync.Mutex
-	snap     bus.Snapshot
-	cfg      model.Config
-	claimRet model.Handoff
-	claims   int
-	releases []model.HandoffID
+	mu        sync.Mutex
+	snap      bus.Snapshot
+	cfg       model.Config
+	claimRet  model.Handoff
+	claims    int
+	releases  []model.HandoffID
+	statusErr error
 }
 
 func (f *fakeBus) Status(context.Context) (bus.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.statusErr != nil {
+		return bus.Snapshot{}, f.statusErr
+	}
 	return f.snap, nil
 }
 
@@ -193,8 +197,11 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	fb := &fakeBus{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 2}, "codex": {MaxWIP: 2}}},
 		snap: bus.Snapshot{
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
-			Handoffs: []model.Handoff{{ID: "H-A", Stm: "STM-1", Status: model.HandoffReady}},
+			Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{
+				{ID: "H-A", Stm: "STM-1", Status: model.HandoffReady},
+				{ID: "H-B", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 3, Status: model.HandoffDelivered},
+			},
 		},
 		// KV-12 returns H-B even though wake hint named H-A!
 		claimRet: model.Handoff{ID: "H-B", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 1, ClaimEpoch: 3},
@@ -261,8 +268,8 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 		Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed,
 		ClaimedBy: famPtr("claude"), BaseCommit: "c1",
 	}}
-	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); err != nil {
-		t.Fatalf("expected rebuild to succeed, got %v", err)
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); !errors.Is(err, ErrIncompleteTurn) {
+		t.Fatalf("expected rebuild to run and GR-78 to flag still-claimed handoff, got %v", err)
 	}
 	if len(fr.calls) != 2 {
 		t.Fatalf("expected 2 invocations (expired resume + fresh rebuild), got %d", len(fr.calls))

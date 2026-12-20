@@ -140,8 +140,11 @@ func TestGR59PreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 
 func TestGR45PrimaryRepoExported(t *testing.T) {
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
-		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
+		snap: bus.Snapshot{
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffDelivered}},
+		},
 		claimRet: model.Handoff{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 1, ClaimEpoch: 1},
 	}
 	fr := &fakeRunner{}
@@ -235,13 +238,14 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 	}
 
 	// Positive: unambiguous anchored provider stderr matching expected session ID rebuilds once while authorized.
+	// Because fakeBus keeps H-A claimed, GR-78 reports ErrIncompleteTurn after the rebuilt exit 0.
 	frPos := &fakeRunner{results: []ExecResult{
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: round1-session\n"), Err: errors.New("exit status 1")},
 		{Started: true, Stdout: []byte(`{"session_id":"rebuilt-session"}`)},
 	}}
 	ad.runner = frPos
-	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); err != nil {
-		t.Fatalf("GR-66: expected explicit provider loss to rebuild once, got %v", err)
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); !errors.Is(err, ErrIncompleteTurn) {
+		t.Fatalf("GR-66/GR-78: expected explicit provider loss to rebuild once and flag incomplete claim, got %v", err)
 	}
 	if len(frPos.calls) != 2 {
 		t.Fatalf("GR-66: expected 2 calls (resume + 1 rebuild), got %d", len(frPos.calls))
@@ -300,7 +304,7 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ProviderSessionID = "old-owner-sid"
-	_, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", watch.WakeEvent{Stm: "STM-1", Family: "claude"}, "old decision", nil)
+	_, _, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", watch.WakeEvent{Stm: "STM-1", Family: "claude"}, "old decision", nil)
 	if len(fr.calls) != 1 {
 		t.Fatalf("GR-69: settled stimulus replayed owner turn (%d calls)", len(fr.calls))
 	}
@@ -466,7 +470,7 @@ func TestSetChildPIDFailureKillsChild(t *testing.T) {
 	ad, _, _ := setupAdapter(t, &fakeBus{}, &fakeRunner{}, "claude")
 	ad.runner = pr
 	staleEntry := Entry{Key: "missing", InvocationID: "stale", LogicalName: "s"}
-	_, err := ad.invokeWithRebuild(t.Context(), staleEntry, ad.primaryRepo, "", watch.WakeEvent{}, "p", nil)
+	_, _, err := ad.invokeWithRebuild(t.Context(), staleEntry, ad.primaryRepo, "", watch.WakeEvent{}, "p", nil)
 	if !pr.canceled || err == nil {
 		t.Fatalf("GR-71: expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", pr.canceled, err)
 	}
@@ -616,7 +620,7 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: strict-rebuilt\n"), Err: errors.New("exit status 1")},
 	}}
 	ad.runner = frObs
-	_, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", ev, "old", nil)
+	_, _, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", ev, "old", nil)
 	if len(frObs.calls) != 1 {
 		t.Fatalf("GR-74: strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
 	}
