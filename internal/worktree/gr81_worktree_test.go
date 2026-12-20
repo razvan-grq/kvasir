@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
@@ -45,8 +47,10 @@ func TestGR81WorktreesWithRefAndCASGuard(t *testing.T) {
 	if err != nil || len(holders) != 1 {
 		t.Fatalf("expected 1 holder for main, got %v err=%v", holders, err)
 	}
-	if err := ga.CASUpdateRef(t.Context(), "refs/heads/main", base, next); err == nil || !strings.Contains(err.Error(), "refs/heads/main") {
-		t.Fatalf("expected CASUpdateRef refusal on checked-out main, got %v", err)
+	err = ga.CASUpdateRef(t.Context(), "refs/heads/main", base, next)
+	var refused *bus.RefUpdateRefusedError
+	if !errors.As(err, &refused) || refused.Ref != "refs/heads/main" || len(refused.Holders) != 1 {
+		t.Fatalf("expected *bus.RefUpdateRefusedError on checked-out main, got %v", err)
 	}
 
 	// Kvasir refs remain unaffected by target checkout guard.
@@ -72,8 +76,10 @@ func assertLinkedSpacedWorktreeGuard(t *testing.T, ga *GitAdapter, repo string, 
 	if err != nil || len(holders) != 1 || !strings.HasSuffix(holders[0], "linked wt with spaces") {
 		t.Fatalf("expected spaced linked holder, got %v err=%v", holders, err)
 	}
-	if err := ga.CASUpdateRef(t.Context(), "refs/heads/main", base, next); err == nil || !strings.Contains(err.Error(), "linked wt with spaces") {
-		t.Fatalf("expected CASUpdateRef refusal naming linked worktree, got %v", err)
+	err = ga.CASUpdateRef(t.Context(), "refs/heads/main", base, next)
+	var refused *bus.RefUpdateRefusedError
+	if !errors.As(err, &refused) || len(refused.Holders) != 1 || !strings.HasSuffix(refused.Holders[0], "linked wt with spaces") {
+		t.Fatalf("expected *bus.RefUpdateRefusedError naming linked worktree, got %v", err)
 	}
 
 	// Free main by switching linked worktree to another branch -> CASUpdateRef succeeds.

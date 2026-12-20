@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 func TestGR81CLISafeLandEndToEnd(t *testing.T) {
@@ -133,4 +135,86 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestGR811CLISecondInspectionRefusal(t *testing.T) {
+	dir := setupGitRepo(t)
+	base := []string{"--repo", dir, "--json"}
+	mustRunOK(t, base, "init", "--branch", "main")
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d1",
+		"--kind", "implement", "--cap", "core", "--write", "hello.txt,hello_test.go", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
+	commit := commitGR81Fix(t, wt)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
+		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
+	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	oldMain := gitOut(t, dir, "rev-parse", "refs/heads/main")
+	wantLanded := gitOut(t, dir, "rev-parse", "refs/heads/kvasir/STM-1/integration")
+	gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"second", "attach"} {
+		t.Run(mode, func(t *testing.T) {
+			runGR811WrapperCase(t, dir, base, realGit, mode, oldMain)
+		})
+		if mode == "attach" {
+			gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
+		}
+	}
+	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
+	if got := gitOut(t, dir, "rev-parse", "refs/heads/main"); got != wantLanded {
+		t.Fatalf("expected landed main=%s, got %s", wantLanded, got)
+	}
+	assertJSONOK(t, mustRunOK(t, base, "doctor"))
+}
+
+func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode, oldMain string) {
+	t.Helper()
+	stub := t.TempDir()
+	wrapper := filepath.Join(stub, "git")
+	script := "#!/bin/sh\n" +
+		"if [ \"$3 $4\" = \"worktree list\" ]; then\n" +
+		"  echo list >> \"$REC/list\"\n" +
+		"  n=$(wc -l < \"$REC/list\" | tr -d ' ')\n" +
+		"  case \"$MODE:$n\" in\n" +
+		"    second:2) echo 'injected second failure' >&2; exit 1;;\n" +
+		"    attach:2) \"$REAL\" -C \"$2\" switch -q main || exit 99;;\n" +
+		"  esac\n" +
+		"fi\n" +
+		"if [ \"$3\" = update-ref ] && [ \"$5\" = refs/heads/main ]; then echo cas >> \"$REC/cas\"; fi\n" +
+		"exec \"$REAL\" \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REAL", realGit)
+	t.Setenv("MODE", mode)
+	t.Setenv("REC", stub)
+	wantDetail := "KV-19"
+	if mode == "attach" {
+		wantDetail = filepath.Base(dir)
+	}
+	assertLandRefused(t, base, "refs/heads/main", wantDetail)
+	if _, err := os.Stat(filepath.Join(stub, "cas")); err == nil {
+		t.Fatalf("%s: git update-ref must not be launched on refusal", mode)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ".kvasir", "stimuli", "STM-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stm model.Stimulus
+	if err := json.Unmarshal(raw, &stm); err != nil {
+		t.Fatal(err)
+	}
+	if stm.PendingHead != nil || stm.Status != model.StimulusActive {
+		t.Fatalf("%s: expected cleared pending_head and active status on disk before status, got %+v", mode, stm)
+	}
+	if got := gitOut(t, dir, "rev-parse", "refs/heads/main"); got != oldMain {
+		t.Fatalf("%s: main moved unexpectedly: %s -> %s", mode, oldMain, got)
+	}
 }
