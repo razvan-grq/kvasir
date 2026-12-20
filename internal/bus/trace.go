@@ -133,12 +133,22 @@ func (ts *traceState) checkEvent(ev model.Event) error {
 		return err
 	}
 	if ts.mode == "" {
-		ts.mode = ev.Mode
+		ts.mode = modeBefore(ev)
 	}
 	ts.nextSeq++
 	ts.lastTsNs = ev.TsNs
 	ts.prevHumanRs = ev.Verb == model.VerbReset && ev.Actor == model.ActorHuman
 	return nil
+}
+
+// modeBefore returns bus.mode as it stood before ev. halt and resume carry the mode they
+// leave in from_status and the mode they enter in ev.Mode, so a trace that starts with
+// either must be seeded from from_status.
+func modeBefore(ev model.Event) model.Mode {
+	if (ev.Verb == model.VerbHalt || ev.Verb == model.VerbResume) && ev.FromStatus != nil {
+		return model.Mode(*ev.FromStatus)
+	}
+	return ev.Mode
 }
 
 func (ts *traceState) checkEpoch(ev model.Event) error {

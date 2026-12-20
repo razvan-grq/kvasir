@@ -167,9 +167,9 @@ USAGE
 EXAMPLES
   kvasir init --branch main --write-config     Initialize .kvasir/ and starter kvasir.toml
   kvasir open --stm STM-0001 --actor claude    Open a new stimulus owned by claude
-  kvasir claim --actor gemini --json           Claim the highest-WSJF ready handoff
+  kvasir --json claim --actor gemini           Claim the highest-WSJF ready handoff
 
-GLOBAL FLAGS
+GLOBAL FLAGS (before <command>)
   --repo string        Repository root directory (env: KVASIR_REPO, default ".")
   --json               Emit structured JSON envelope on stdout
   --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)

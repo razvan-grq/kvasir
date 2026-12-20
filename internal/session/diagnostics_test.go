@@ -1,0 +1,90 @@
+package session
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// Provider stderr and command lines routinely echo environment-style credentials, so
+// redaction must cover prefixed and suffixed secret names, bare vendor tokens and URL
+// credentials, not only a bare `token=` or `api_key=`.
+func TestSanitizeDiagTextRedactsCredentials(t *testing.T) {
+	cases := []struct {
+		in, secret, want string
+	}{
+		{"OPENAI_API_KEY=abc123def", "abc123def", "OPENAI_API_KEY=<redacted>"},
+		{"export ANTHROPIC_API_KEY='abc123def'", "abc123def", "export ANTHROPIC_API_KEY=<redacted>"},
+		{"GEMINI_API_KEY: abc123def", "abc123def", "GEMINI_API_KEY=<redacted>"},
+		{"GITHUB_TOKEN=abc123def next", "abc123def", "GITHUB_TOKEN=<redacted> next"},
+		{"DB_PASSWORD=hunter2;", "hunter2", "DB_PASSWORD=<redacted>;"},
+		{"AWS_SECRET_ACCESS_KEY=abc123def", "abc123def", "AWS_SECRET_ACCESS_KEY=<redacted>"},
+		{"aws_access_key_id = AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE", "aws_access_key_id=<redacted>"},
+		{"client-secret=abc123def", "abc123def", "client-secret=<redacted>"},
+		{"api_key=abc123def", "abc123def", "api_key=<redacted>"},
+		{"pushed with ghp_0123456789abcdefghijABCDEFGHIJ012345 ok", "ghp_0123456789", "pushed with <redacted-key> ok"},
+		{"key AIzaSyA0123456789abcdefghijklmnopqrstuv rejected", "AIzaSyA0123456789", "key <redacted-key> rejected"},
+		{"id AKIAIOSFODNN7EXAMPLE denied", "AKIAIOSFODNN7EXAMPLE", "id <redacted-key> denied"},
+		{"fetch https://alice:hunter2@example.com/repo.git failed", "hunter2", "fetch https://<redacted>@example.com/repo.git failed"},
+	}
+	for _, tc := range cases {
+		got, _ := sanitizeDiagText(tc.in, 0)
+		if strings.Contains(got, tc.secret) || got != tc.want {
+			t.Errorf("sanitizeDiagText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// Usage counters and ordinary URLs share words with secret names and must stay readable.
+func TestSanitizeDiagTextKeepsNonSecrets(t *testing.T) {
+	for _, in := range []string{
+		"max_tokens=4096",
+		"total_tokens: 1200 tokens_in=800",
+		"token limit reached",
+		"GET https://example.com:8443/v1/items@latest 404",
+		"git@github.com:org/repo.git",
+	} {
+		if got, _ := sanitizeDiagText(in, 0); got != in {
+			t.Errorf("sanitizeDiagText(%q) = %q, want it unchanged", in, got)
+		}
+	}
+}
+
+// registry.json and capacity.json hold provider session IDs, so they and their directory are
+// owner-only, including a sessions directory created 0755 by an earlier version.
+func TestRegistryFilesAreOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits are not meaningful on Windows")
+	}
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".kvasir", "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("pre-create sessions dir: %v", err)
+	}
+	reg, err := OpenRegistry(repo)
+	if err != nil {
+		t.Fatalf("OpenRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	if err := reg.ReserveSlot("claude", 1, "inv-1", "test"); err != nil {
+		t.Fatalf("ReserveSlot: %v", err)
+	}
+	if _, err := reg.List(); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	for name, want := range map[string]os.FileMode{
+		"":               0o700,
+		registryFileName: 0o600,
+		capacityFileName: 0o600,
+	} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("stat %q: %v", name, err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("mode of sessions/%s = %v, want %v", name, got, want)
+		}
+	}
+}

@@ -368,6 +368,11 @@ func (w *Watcher) LastError(key string) (string, bool) {
 
 // Run ticks immediately, then on every interval until ctx is canceled.
 // On cancellation, in-flight wake contexts are canceled and Run waits for them to exit.
+//
+// Only the first tick can end Run with an error, and only for a failure other than lock
+// contention: that is a setup problem (no bus, invalid kvasir.toml) the operator must see.
+// Once the watcher is up, a failed tick is logged and retried on the next interval, so a
+// bus.lock timeout behind a long settle or a passing git error never stops the daemon.
 func (w *Watcher) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -378,8 +383,12 @@ func (w *Watcher) Run(ctx context.Context) error {
 		w.warnedOS = true
 		w.logf("%s\n", msg)
 	}
-	if err := w.Tick(runCtx); err != nil && runCtx.Err() == nil {
-		return err
+	var health tickHealth
+	if err := w.Tick(runCtx); runCtx.Err() == nil {
+		if err != nil && bus.ExitCodeOf(err) != bus.ExitLockBusy {
+			return err
+		}
+		health.observe(w, err)
 	}
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
@@ -388,10 +397,32 @@ func (w *Watcher) Run(ctx context.Context) error {
 		case <-runCtx.Done():
 			return nil
 		case <-ticker.C:
-			if err := w.Tick(runCtx); err != nil && runCtx.Err() == nil {
-				return err
+			if err := w.Tick(runCtx); runCtx.Err() == nil {
+				health.observe(w, err)
 			}
 		}
+	}
+}
+
+// tickHealth tracks consecutive failed ticks in Run so a persistent failure is logged once
+// per distinct message instead of once per interval, and its recovery is logged too.
+type tickHealth struct {
+	failed  int
+	lastMsg string
+}
+
+func (h *tickHealth) observe(w *Watcher, err error) {
+	if err == nil {
+		if h.failed > 0 {
+			w.logf("watch: tick recovered after %d failed attempt(s)\n", h.failed)
+		}
+		*h = tickHealth{}
+		return
+	}
+	h.failed++
+	if msg := err.Error(); msg != h.lastMsg {
+		h.lastMsg = msg
+		w.logf("watch: tick failed; retrying every %s: %s\n", w.interval, msg)
 	}
 }
 

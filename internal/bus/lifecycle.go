@@ -139,6 +139,11 @@ func (b *Bus) Delegate(ctx context.Context, req DelegateRequest) (model.Handoff,
 			out = *dup
 			return nil
 		}
+		// A handoff ID names one record for its whole life, DLQ included: reusing it would
+		// overwrite that record and reset claim_epoch (KV-21, KV-22).
+		if existing := findHandoff(all, req.ID); existing != nil {
+			return errConflict("KV-11", "handoff %s already exists under %s (status=%s)", existing.ID, existing.Stm, existing.Status)
+		}
 		if err := b.checkDelegatePreconditions(&state, stm, req); err != nil {
 			return err
 		}

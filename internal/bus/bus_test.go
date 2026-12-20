@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -342,8 +344,51 @@ func TestPreClaimExpireSweepHaltResetAndRace(t *testing.T) {
 	if _, err := b.Reset(ctx, model.ActorHuman); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	runConcurrentDelegates(ctx, b)
+	// Delegates are refused for the whole drain window, so step past it: otherwise every
+	// concurrent call below fails at the KV-16 guard and nothing runs concurrently.
+	clk.Advance(101 * time.Second)
+	assertConcurrentDelegatesRespectWIP(t, b, 3)
 	assertValidTrace(t, dir)
+}
+
+// halt may be the first event of a trace: `init` appends none, so a bus halted before any
+// stimulus opens must still pass KV-25 validation, as must the resume and second halt after it.
+func TestHaltAsFirstEventKeepsTraceValid(t *testing.T) {
+	t.Parallel()
+	b, _, _, _, dir := openTestBus(t)
+	ctx := t.Context()
+
+	if _, err := b.Halt(ctx, "claude", nil, "first"); err != nil {
+		t.Fatalf("Halt on a fresh bus: %v", err)
+	}
+	assertValidTrace(t, dir)
+	if _, err := b.Resume(ctx, model.ActorHuman, model.ModeCruise, true, "cleared"); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if _, err := b.Halt(ctx, "gemini", nil, "second"); err != nil {
+		t.Fatalf("second Halt: %v", err)
+	}
+	if n, err := b.ValidateTraceFile(ctx); err != nil || n != 3 {
+		t.Fatalf("ValidateTraceFile: got %d events, err %v; want 3 valid events", n, err)
+	}
+
+	// Mode tracking stays live after the seed: the second halt leaves cruise, not incident.
+	events := readEvents(t, dir)
+	const fromCruise = `"from_status":"cruise"`
+	last := strings.LastIndex(events, fromCruise)
+	bad := events[:last] + `"from_status":"incident"` + events[last+len(fromCruise):]
+	if err := bus.ValidateTrace(strings.NewReader(bad)); err == nil {
+		t.Fatal("ValidateTrace accepted a halt whose from_status contradicts the tracked mode")
+	}
+}
+
+func readEvents(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatalf("read events.jsonl: %v", err)
+	}
+	return string(data)
 }
 
 func TestRejectsTraversalRecordIDs(t *testing.T) {
@@ -372,19 +417,136 @@ func TestRejectsTraversalRecordIDs(t *testing.T) {
 	}
 }
 
-func runConcurrentDelegates(ctx context.Context, b *bus.Bus) {
+// A handoff ID is never reusable: delegating it again under a new dedupe key must refuse and
+// leave the existing record untouched, whether that record is live, in another stimulus, or in dlq/.
+func TestDelegateRejectsExistingHandoffID(t *testing.T) {
+	t.Parallel()
+	b, clk, _, _, dir := openTestBus(t)
+	ctx := t.Context()
+	implement := func(id model.HandoffID, stm model.StimulusID, key, path string) bus.DelegateRequest {
+		return bus.DelegateRequest{
+			ID: id, Stm: stm, Actor: "claude", DedupeKey: model.DedupeKey(key),
+			Kind: model.KindImplement, Capability: "core",
+			WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(path)},
+			Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
+		}
+	}
+	for _, stm := range []model.StimulusID{"STM-1", "STM-2"} {
+		if _, err := b.OpenStimulus(ctx, stm, "claude"); err != nil {
+			t.Fatalf("OpenStimulus(%s): %v", stm, err)
+		}
+	}
+	if _, err := b.Delegate(ctx, implement("H-1", "STM-1", "k1", "pkg/a.go")); err != nil {
+		t.Fatalf("Delegate(H-1): %v", err)
+	}
+	claimed, err := b.Claim(ctx, "gemini")
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+
+	collisions := []struct {
+		name string
+		req  bus.DelegateRequest
+	}{
+		{"same stimulus, new dedupe key", implement("H-1", "STM-1", "k2", "pkg/b.go")},
+		{"other stimulus", implement("H-1", "STM-2", "k1", "pkg/c.go")},
+	}
+	for _, tc := range collisions {
+		if _, err := b.Delegate(ctx, tc.req); bus.ExitCodeOf(err) != bus.ExitConflict {
+			t.Fatalf("%s: Delegate on a claimed handoff ID should fail with ExitConflict, got %v", tc.name, err)
+		}
+	}
+	assertHandoffUnchanged(t, b, claimed)
+
+	// The idempotent duplicate (same stimulus and dedupe key) still returns the existing record.
+	if again, err := b.Delegate(ctx, implement("H-1", "STM-1", "k1", "pkg/a.go")); err != nil || again.ClaimEpoch != claimed.ClaimEpoch {
+		t.Fatalf("idempotent Delegate: got epoch %d, err %v; want epoch %d", again.ClaimEpoch, err, claimed.ClaimEpoch)
+	}
+
+	dead := failUntilDLQ(t, b, clk, claimed)
+	if _, err := b.Delegate(ctx, implement("H-1", "STM-1", "k3", "pkg/d.go")); bus.ExitCodeOf(err) != bus.ExitConflict {
+		t.Fatalf("Delegate on a dlq handoff ID should fail with ExitConflict, got %v", err)
+	}
+	assertHandoffUnchanged(t, b, dead)
+	assertValidTrace(t, dir)
+}
+
+func assertHandoffUnchanged(t *testing.T, b *bus.Bus, want model.Handoff) {
+	t.Helper()
+	snap, err := b.Status(t.Context())
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if len(snap.Handoffs) != 1 {
+		t.Fatalf("want exactly 1 handoff, got %d", len(snap.Handoffs))
+	}
+	got := snap.Handoffs[0]
+	if got.Stm != want.Stm || got.DedupeKey != want.DedupeKey || got.Status != want.Status ||
+		got.ClaimEpoch != want.ClaimEpoch || !slices.Equal(got.WriteScope, want.WriteScope) {
+		t.Fatalf("handoff %s was mutated by a refused delegate:\n got %+v\nwant %+v", want.ID, got, want)
+	}
+}
+
+// failUntilDLQ fails the claimed handoff, then re-claims and fails it until reoffers run out.
+func failUntilDLQ(t *testing.T, b *bus.Bus, clk *fakeClock, h model.Handoff) model.Handoff {
+	t.Helper()
+	ctx := t.Context()
+	for range 8 {
+		failed, err := b.Fail(ctx, h.ID, *h.ClaimedBy, h.ClaimEpoch)
+		if err != nil {
+			t.Fatalf("Fail(%s): %v", h.ID, err)
+		}
+		if failed.Status == model.HandoffDLQ {
+			return failed
+		}
+		clk.Advance(time.Hour)
+		if h, err = claimByAny(ctx, b); err != nil {
+			t.Fatalf("re-claim %s: %v", failed.ID, err)
+		}
+	}
+	t.Fatalf("handoff %s never reached dlq", h.ID)
+	return model.Handoff{}
+}
+
+func claimByAny(ctx context.Context, b *bus.Bus) (model.Handoff, error) {
+	var lastErr error
+	for _, family := range []model.FamilyID{"gemini", "claude", "codex"} {
+		h, err := b.Claim(ctx, family)
+		if err == nil {
+			return h, nil
+		}
+		lastErr = err
+	}
+	return model.Handoff{}, lastErr
+}
+
+// assertConcurrentDelegatesRespectWIP races six delegates on one *Bus (run under -race) and
+// checks that exactly wantOK fit under limits.max_wip_per_stimulus while the rest refuse with KV-12.
+func assertConcurrentDelegatesRespectWIP(t *testing.T, b *bus.Bus, wantOK int) {
+	t.Helper()
+	errs := make([]error, 6)
 	var wg sync.WaitGroup
-	for i := range 6 {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			_, _ = b.Delegate(ctx, bus.DelegateRequest{
-				ID: model.HandoffID(fmt.Sprintf("HP-%d", idx)), Stm: "STM-1", Actor: "claude",
-				DedupeKey: model.DedupeKey(fmt.Sprintf("kp-%d", idx)), Kind: model.KindImplement, Capability: "core",
-				WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(fmt.Sprintf("pkg/p%d.go", idx))},
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = b.Delegate(t.Context(), bus.DelegateRequest{
+				ID: model.HandoffID(fmt.Sprintf("HP-%d", i)), Stm: "STM-1", Actor: "claude",
+				DedupeKey: model.DedupeKey(fmt.Sprintf("kp-%d", i)), Kind: model.KindImplement, Capability: "core",
+				WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(fmt.Sprintf("race/p%d.go", i))},
 				Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
 			})
-		}(i)
+		})
 	}
 	wg.Wait()
+	ok := 0
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case bus.ExitCodeOf(err) != bus.ExitConflict || !strings.Contains(err.Error(), "KV-12"):
+			t.Fatalf("concurrent delegate %d: want success or a KV-12 WIP refusal, got %v", i, err)
+		}
+	}
+	if ok != wantOK {
+		t.Fatalf("concurrent delegates: %d succeeded, want %d: %v", ok, wantOK, errs)
+	}
 }

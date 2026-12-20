@@ -190,7 +190,7 @@ func OpenRegistry(primaryRepo string) (*Registry, error) {
 		return nil, err
 	}
 	dir := filepath.Join(canonRepo, ".kvasir", "sessions")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := ensurePrivateSessionsDir(dir); err != nil {
 		return nil, fmt.Errorf("create sessions dir: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -210,6 +210,19 @@ func OpenRegistry(primaryRepo string) (*Registry, error) {
 		pidFn:    os.Getpid,
 		aliveFn:  pidAlive,
 	}, nil
+}
+
+// ensurePrivateSessionsDir creates dir readable by its owner only: registry.json and
+// capacity.json hold provider session IDs that let anyone who reads them resume a session.
+// A directory left 0755 by an earlier version is tightened in place.
+func ensurePrivateSessionsDir(dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
 }
 
 // Close releases the underlying *os.Root handle.
@@ -742,7 +755,7 @@ func (r *Registry) saveJSONLocked(name string, v any) error {
 		return err
 	}
 	tmp := fmt.Sprintf(".%s.%d.tmp", name, time.Now().UnixNano())
-	f, err := r.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+	f, err := r.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

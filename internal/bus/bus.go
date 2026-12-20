@@ -40,7 +40,6 @@ type Bus struct {
 	configs ConfigLoader
 	holds   HoldoutProvider
 	runner  Runner
-	cfg     model.Config
 
 	lockWait    time.Duration
 	busLockWait time.Duration
@@ -209,7 +208,6 @@ func (b *Bus) loadConfig(ctx context.Context, targetBranch string) (model.Config
 	if err := cfg.Validate(targetBranch); err != nil {
 		return model.Config{}, errConfig("KV-06", "%v", err)
 	}
-	b.cfg = cfg
 	return cfg, nil
 }
 

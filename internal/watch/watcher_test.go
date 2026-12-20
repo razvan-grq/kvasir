@@ -16,22 +16,30 @@ import (
 )
 
 type fakeStore struct {
-	mu     sync.Mutex
-	sweeps int
-	snap   bus.Snapshot
-	cfg    model.Config
+	mu        sync.Mutex
+	sweeps    int
+	statuses  int
+	sweepErrs []error // returned by successive SweepExpired calls; nil once exhausted
+	snap      bus.Snapshot
+	cfg       model.Config
 }
 
 func (f *fakeStore) SweepExpired(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweeps++
-	return nil
+	if len(f.sweepErrs) == 0 {
+		return nil
+	}
+	err := f.sweepErrs[0]
+	f.sweepErrs = f.sweepErrs[1:]
+	return err
 }
 
 func (f *fakeStore) Status(context.Context) (bus.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.statuses++
 	return f.snap, nil
 }
 
@@ -265,6 +273,64 @@ func TestWatcherRunDeterministicSynctest(t *testing.T) {
 		fs.mu.Unlock()
 		if got != 4 {
 			t.Fatalf("sweeps = %d, want 4", got)
+		}
+	})
+}
+
+// A tick that fails after startup (bus.lock held past the wait, a passing git or I/O error)
+// must not end the daemon: Run logs it once per distinct message and keeps ticking.
+func TestWatcherRunSurvivesFailedTicks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lockBusy := &bus.Error{Kind: bus.KindLockBusy, Rule: "KV-03", Msg: "bus.lock busy"}
+		gitDown := errors.New("git status: exit status 128")
+		fs := &fakeStore{
+			cfg:       sampleConfig(),
+			snap:      bus.Snapshot{Bus: model.Bus{Mode: model.ModeCruise}},
+			sweepErrs: []error{lockBusy, nil, gitDown, gitDown, nil},
+		}
+		var logs bytes.Buffer
+		w := watch.New(fs, &fakeNotifier{}, 5*time.Second, watch.WithLogger(&logs))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- w.Run(ctx) }()
+
+		synctest.Wait()
+		time.Sleep(22 * time.Second)
+		synctest.Wait()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run returned %v after transient tick failures, want nil on cancel", err)
+		}
+		if fs.sweeps != 5 || fs.statuses != 2 {
+			t.Fatalf("got %d sweeps and %d completed ticks, want 5 and 2", fs.sweeps, fs.statuses)
+		}
+		for want, n := range map[string]int{
+			"tick failed; retrying every 5s: KV-03: bus.lock busy":        1,
+			"tick failed; retrying every 5s: git status: exit status 128": 1,
+			"tick recovered after 1 failed attempt(s)":                    1,
+			"tick recovered after 2 failed attempt(s)":                    1,
+		} {
+			if got := bytes.Count(logs.Bytes(), []byte(want)); got != n {
+				t.Errorf("log line %q appears %d times, want %d\n%s", want, got, n, logs.String())
+			}
+		}
+	})
+}
+
+// A first tick that fails for anything but lock contention is a setup problem, so Run still
+// reports it instead of retrying forever.
+func TestWatcherRunReturnsFirstTickSetupError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		noBus := &bus.Error{Kind: bus.KindConfig, Rule: "KV-06", Msg: "no kvasir.toml on main"}
+		fs := &fakeStore{cfg: sampleConfig(), sweepErrs: []error{noBus}}
+		w := watch.New(fs, &fakeNotifier{}, 5*time.Second, watch.WithLogger(&bytes.Buffer{}))
+
+		if err := w.Run(t.Context()); !errors.Is(err, noBus) {
+			t.Fatalf("Run = %v, want the first tick's setup error", err)
+		}
+		if fs.sweeps != 1 {
+			t.Fatalf("sweeps = %d, want 1 (no retry after a setup error)", fs.sweeps)
 		}
 	})
 }

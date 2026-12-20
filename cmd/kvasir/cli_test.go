@@ -181,3 +181,37 @@ func TestCLIContextSurvivesDoctorAndPrune(t *testing.T) {
 		t.Fatalf("expected source.json to survive doctor/prune: %v", err)
 	}
 }
+
+// Agents learn invocation syntax from `kvasir --help`, so every EXAMPLES line must at least
+// parse: run in order against a fresh repo, none may end in a usage error.
+func TestRootHelpExamplesAreNotUsageErrors(t *testing.T) {
+	repo := setupGitRepo(t)
+	code, help, _ := runCLI(t, "help")
+	if code != bus.ExitOK {
+		t.Fatalf("kvasir help exit=%d", code)
+	}
+	examples := rootHelpExamples(help)
+	if len(examples) < 3 {
+		t.Fatalf("found %d EXAMPLES lines in root help, want at least 3:\n%s", len(examples), help)
+	}
+	for _, example := range examples {
+		args := append([]string{"--repo", repo}, strings.Fields(example)[1:]...)
+		if code, out, stderr := runCLI(t, args...); code == bus.ExitUsage {
+			t.Errorf("help example %q is a usage error\nstdout=%s\nstderr=%s", example, out, stderr)
+		}
+	}
+}
+
+// rootHelpExamples returns the command column of each line in the EXAMPLES section.
+func rootHelpExamples(help string) []string {
+	_, section, _ := strings.Cut(help, "\nEXAMPLES\n")
+	section, _, _ = strings.Cut(section, "\n\n")
+	var out []string
+	for line := range strings.Lines(section) {
+		command, _, _ := strings.Cut(strings.TrimSpace(line), "  ")
+		if strings.HasPrefix(command, "kvasir ") {
+			out = append(out, command)
+		}
+	}
+	return out
+}
