@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kvasir trial v1 \u2014 one JSONL record",
+  "oneOf": [{"$ref": "#/$defs/project"}, {"$ref": "#/$defs/task"}, {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/execution"}, {"$ref": "#/$defs/finding"}, {"$ref": "#/$defs/adjudication"}, {"$ref": "#/$defs/check"}],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "count": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+    "version": {"anyOf": [{"type": "string", "pattern": "^[0-9]{1,4}([.][0-9]{1,4}){1,3}$"}, {"type": "null"}]},
+    "family": {"enum": ["codex", "claude", "gemini", "local", "other"]},
+    "result": {"enum": ["pass", "fail", "unverified", "skipped", "unavailable"]},
+    "cost": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["elapsed_ms", "worker_ms", "tokens_in", "tokens_out", "tokens_cached", "cost_usd", "coverage"],
+      "properties": {
+        "elapsed_ms": {"$ref": "#/$defs/count"},
+        "worker_ms": {"$ref": "#/$defs/count"},
+        "tokens_in": {"$ref": "#/$defs/count"},
+        "tokens_out": {"$ref": "#/$defs/count"},
+        "tokens_cached": {"$ref": "#/$defs/count"},
+        "cost_usd": {"$ref": "#/$defs/cost"},
+        "coverage": {"enum": ["complete", "partial", "unknown"]}
+      }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "contributor_id", "cohort", "language", "project_type", "size", "maturity"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "project"},
+        "id": {"$ref": "#/$defs/id"},
+        "contributor_id": {"$ref": "#/$defs/id"},
+        "cohort": {"enum": ["internal", "external"]},
+        "language": {
+          "enum": ["go", "kotlin", "java", "python", "javascript", "typescript", "rust", "csharp", "cpp", "other", "mixed"]
+        },
+        "project_type": {"enum": ["cli", "library", "service", "frontend", "infrastructure", "other"]},
+        "size": {"anyOf": [{"enum": ["under_10k", "10k_50k", "50k_250k", "over_250k"]}, {"type": "null"}]},
+        "maturity": {"anyOf": [{"enum": ["greenfield", "brownfield"]}, {"type": "null"}]}
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "project_id", "study", "category", "capability", "difficulty", "risk", "sensitive_paths", "module_count", "spec_available", "controlled", "miss_tolerance", "follow_up_days"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "task"},
+        "id": {"$ref": "#/$defs/id"},
+        "project_id": {"$ref": "#/$defs/id"},
+        "study": {"enum": ["baseline", "fixture", "pilot", "local_60", "replication"]},
+        "category": {"enum": ["feature", "bugfix", "refactor", "maintenance", "review", "other"]},
+        "capability": {
+          "enum": ["concurrency", "serialization", "integration", "ui", "data", "tooling", "other", "mixed"]
+        },
+        "difficulty": {"anyOf": [{"enum": ["low", "medium", "high"]}, {"type": "null"}]},
+        "risk": {"anyOf": [{"enum": ["low", "medium", "high"]}, {"type": "null"}]},
+        "sensitive_paths": {"type": ["boolean", "null"]},
+        "module_count": {"$ref": "#/$defs/count"},
+        "spec_available": {"type": ["boolean", "null"]},
+        "controlled": {"type": "boolean"},
+        "miss_tolerance": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]},
+        "follow_up_days": {"$ref": "#/$defs/count"}
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "task_id", "candidate_id", "attempt", "phase", "coordination", "strategy", "budget", "os", "arch", "kvasir_version", "available_families", "outcome", "usage", "operator_ms", "coordination_ms", "engineering_ms", "operator_interventions", "wake_failures", "lease_expirations", "rework_rounds", "integration", "holdout", "implementer", "budget_exceeded", "independence"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "run"},
+        "id": {"$ref": "#/$defs/id"},
+        "task_id": {"$ref": "#/$defs/id"},
+        "candidate_id": {"$ref": "#/$defs/id"},
+        "attempt": {"type": "integer", "minimum": 1},
+        "phase": {"enum": ["delivery", "review", "recheck", "retest", "acceptance", "fixture"]},
+        "coordination": {"enum": ["manual", "native", "kvasir"]},
+        "strategy": {"enum": ["same_pair", "mixed_pair", "higher_effort", "external_pair", "single", "other"]},
+        "budget": {
+          "anyOf": [{"type": "object", "additionalProperties": false, "required": ["unit", "limit"], "properties": {"unit": {"enum": ["usd", "worker_ms"]}, "limit": {"type": "number", "exclusiveMinimum": 0}}}, {"type": "null"}]
+        },
+        "os": {"enum": ["macos", "linux", "windows", "other"]},
+        "arch": {"enum": ["arm64", "amd64", "other"]},
+        "kvasir_version": {"$ref": "#/$defs/version"},
+        "available_families": {
+          "anyOf": [{"type": "array", "items": {"$ref": "#/$defs/family"}, "uniqueItems": true, "minItems": 1}, {"type": "null"}]
+        },
+        "outcome": {
+          "enum": ["completed", "changes_requested", "hold", "fixture_ready", "settled", "escalated", "failed", "unavailable", "skipped"]
+        },
+        "usage": {"$ref": "#/$defs/usage"},
+        "operator_ms": {"$ref": "#/$defs/count"},
+        "coordination_ms": {"$ref": "#/$defs/count"},
+        "engineering_ms": {"$ref": "#/$defs/count"},
+        "operator_interventions": {"$ref": "#/$defs/count"},
+        "wake_failures": {"$ref": "#/$defs/count"},
+        "lease_expirations": {"$ref": "#/$defs/count"},
+        "rework_rounds": {"$ref": "#/$defs/count"},
+        "integration": {"$ref": "#/$defs/result"},
+        "holdout": {"$ref": "#/$defs/result"},
+        "implementer": {"anyOf": [{"$ref": "#/$defs/family"}, {"type": "null"}]},
+        "budget_exceeded": {"type": ["boolean", "null"]},
+        "independence": {"enum": ["blind", "shared_evidence", "partial", "unknown"]}
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "run_id", "family", "role", "scope", "model", "cli_version", "effort", "fresh_session", "subagents", "billing", "rate_limited", "usage", "outcome", "raw_findings"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "execution"},
+        "id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "family": {"$ref": "#/$defs/family"},
+        "role": {"enum": ["planner", "owner", "implementer", "reviewer", "tiebreak", "supervisor"]},
+        "scope": {"enum": ["invocation", "role_summary"]},
+        "model": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "cli_version": {"$ref": "#/$defs/version"},
+        "effort": {
+          "anyOf": [{"enum": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "other"]}, {"type": "null"}]
+        },
+        "fresh_session": {"type": ["boolean", "null"]},
+        "subagents": {"$ref": "#/$defs/count"},
+        "billing": {"anyOf": [{"enum": ["subscription", "metered", "local", "mixed"]}, {"type": "null"}]},
+        "rate_limited": {"type": ["boolean", "null"]},
+        "usage": {"$ref": "#/$defs/usage"},
+        "outcome": {"enum": ["completed", "failed", "unavailable", "skipped", "unknown"]},
+        "raw_findings": {"$ref": "#/$defs/count"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "run_id", "execution_id", "defect_id", "origin", "category", "priority", "evidence"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "finding"},
+        "id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "execution_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "defect_id": {"$ref": "#/$defs/id"},
+        "origin": {"enum": ["review", "holdout", "operator", "later_test"]},
+        "category": {"enum": ["implementation", "coverage", "documentation", "setup"]},
+        "priority": {"anyOf": [{"enum": ["blocking", "should_fix", "minor"]}, {"type": "null"}]},
+        "evidence": {"enum": ["reproducer", "inspection", "adjudication", "unknown"]}
+      }
+    },
+    "adjudication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "run_id", "defect_id", "revision", "response", "verdict", "basis", "resolution", "introduced_by_rework", "consequential"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "adjudication"},
+        "id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "defect_id": {"$ref": "#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "response": {"enum": ["agree", "qualified", "disagree", "pending", "unknown"]},
+        "verdict": {"enum": ["confirmed", "rejected", "unresolved"]},
+        "basis": {"enum": ["reproduction", "independent_review", "both", "unknown"]},
+        "resolution": {"enum": ["fixed", "partial", "persists", "deferred", "unknown"]},
+        "introduced_by_rework": {"type": ["boolean", "null"]},
+        "consequential": {"type": ["boolean", "null"]}
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "methodology", "type", "id", "run_id", "defect_id", "execution_id", "result"],
+      "properties": {
+        "schema": {"const": "kvasir/trial/v1"},
+        "methodology": {"const": "review-comparison/v1"},
+        "type": {"const": "check"},
+        "id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "defect_id": {"$ref": "#/$defs/id"},
+        "execution_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "result": {"enum": ["pass", "fail", "partial", "pass_with_residual", "unverified", "skipped", "unavailable"]}
+      }
+    }
+  }
+}
