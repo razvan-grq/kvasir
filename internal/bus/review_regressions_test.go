@@ -18,6 +18,8 @@ func (c *probeClock) Advance(d time.Duration) { c.now += int64(d) }
 type probeGit struct {
 	heads     map[string]model.CommitHash
 	ancestors map[string]bool
+	wtErr     error
+	holders   map[string][]string
 	diffWrite []string
 	mergeErr  error
 	conflict  bool
@@ -71,6 +73,13 @@ func (g *probeGit) CASUpdateRef(_ context.Context, ref string, expected, next mo
 	}
 	g.heads[ref] = next
 	return nil
+}
+
+func (g *probeGit) WorktreesWithRef(_ context.Context, ref string) ([]string, error) {
+	if g.wtErr != nil {
+		return nil, g.wtErr
+	}
+	return g.holders[ref], nil
 }
 
 func (g *probeGit) CreateWorktree(context.Context, string, model.CommitHash) error { return nil }

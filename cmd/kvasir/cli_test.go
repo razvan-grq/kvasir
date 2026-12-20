@@ -85,6 +85,10 @@ func TestCLIEndToEndLifecycleAndDoctor(t *testing.T) {
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	// GR-81: leave target_branch detached/free before local landing so HEAD and index stay consistent.
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "checkout", "--detach", "HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("detach HEAD before land: %v\n%s", err, out)
+	}
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
 	assertJSONOK(t, mustRunOK(t, base, "doctor"))
 	mustRunOK(t, base, "status")

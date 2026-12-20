@@ -71,6 +71,8 @@ type fakeGit struct {
 	parents       map[model.CommitHash][]model.CommitHash
 	diffs         map[model.CommitHash]bus.DiffSummary
 	worktrees     map[string]model.CommitHash
+	checkedOut    map[string][]string
+	wtErr         error
 	mergeConflict bool
 	nextSeq       int
 	onMerge       func()
@@ -166,6 +168,20 @@ func (g *fakeGit) CASUpdateRef(_ context.Context, ref string, expected, next mod
 	}
 	g.refs[ref] = next
 	return nil
+}
+
+func (g *fakeGit) WorktreesWithRef(_ context.Context, ref string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.wtErr != nil {
+		return nil, g.wtErr
+	}
+	if holders := g.checkedOut[ref]; len(holders) > 0 {
+		out := make([]string, len(holders))
+		copy(out, holders)
+		return out, nil
+	}
+	return nil, nil
 }
 
 func (g *fakeGit) CreateWorktree(_ context.Context, branch string, base model.CommitHash) error {
