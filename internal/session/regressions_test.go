@@ -660,6 +660,13 @@ func TestCapturedProviderSessionLossPatterns(t *testing.T) {
 		{"codex", codexLine, true},
 		{"gemini", geminiLine, true},
 		{"claude", claudeLine, true},
+		{"codex", "Reading additional input from stdin. Close stdin to start the turn.\nWARN plugin sync failed\n" + codexLine, true},
+		{"codex", "no rollout found for thread id \"" + id + "\" (code 123)", true},
+		{"codex", "no rollout found for thread id" + id, false},
+		{"codex", "no rollout found for thread id " + id + " (code NaN)", false},
+		{"gemini", "conversation " + id + " not found", true},
+		{"gemini", "conversation " + id + "\" not found", false},
+		{"claude", "wrapper: " + claudeLine, false},
 		{"codex", claudeLine, false},
 		{"claude", codexLine, false},
 		{"gemini", codexLine, false},
@@ -674,12 +681,19 @@ func TestCapturedProviderSessionLossPatterns(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := p.(LossMatcher)
-		got := m.IsSessionLostFor(id, ExecResult{Err: errors.New("exit status 1"), Stderr: []byte(tc.line)})
-		if got != tc.want {
-			t.Fatalf("GR-76 case %d (%s): got %v want %v for %q", i, tc.fam, got, tc.want, tc.line)
+		failure := errors.New("exit status 1")
+		res := ExecResult{Err: failure, Stderr: []byte(tc.line)}
+		if got := m.IsSessionLostFor(id, res); got != tc.want {
+			t.Errorf("case %d (%s): got %v want %v for %q", i, tc.fam, got, tc.want, tc.line)
 		}
-		if tc.want && m.IsSessionLostFor("11111111-1111-4111-8111-111111111111", ExecResult{Err: errors.New("exit status 1"), Stderr: []byte(tc.line)}) {
-			t.Fatalf("GR-76 case %d (%s): wrong session ID matched", i, tc.fam)
+		if !tc.want {
+			continue
+		}
+		if m.IsSessionLostFor("another-session", res) || m.IsSessionLostFor(strings.ToUpper(id), res) {
+			t.Errorf("case %d (%s): wrong session ID matched", i, tc.fam)
+		}
+		if m.IsSessionLostFor(id, ExecResult{Err: failure, Stdout: res.Stderr}) || m.IsSessionLostFor(id, ExecResult{Stderr: res.Stderr}) {
+			t.Errorf("case %d (%s): stdout or successful exit triggered recovery", i, tc.fam)
 		}
 	}
 }
@@ -709,16 +723,17 @@ func TestEachProviderRebuildsOnceOnCapturedLossLine(t *testing.T) {
 				{Started: true, Stdout: []byte(`{"session_id":"rebuilt-1","conversation_id":"rebuilt-1","thread_id":"rebuilt-1"}`)},
 			}}
 			ad, _, reg := setupAdapter(t, fb, fr, string(tc.fam))
-			e, err := reg.Acquire(Entry{LogicalName: "owner", Family: tc.fam, Role: RoleOwner, Stm: "STM-1"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := reg.Release(e.Key, e.InvocationID, id); err != nil {
-				t.Fatal(err)
-			}
+			seedOwnerSessionID(t, reg, tc.fam, id)
 			ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: tc.fam, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 			if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 2 {
 				t.Fatalf("GR-76 (%s): expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
+			}
+			if !slices.Contains(fr.calls[0].args, id) || slices.Contains(fr.calls[1].args, id) {
+				t.Fatalf("expected a resume with %s followed by a fresh invocation", id)
+			}
+			entries, err := reg.List()
+			if err != nil || len(entries) != 1 || entries[0].ProviderSessionID != "rebuilt-1" {
+				t.Fatalf("expected a stored replacement session, got %+v, err=%v", entries, err)
 			}
 		})
 	}

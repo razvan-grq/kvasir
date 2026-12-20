@@ -57,64 +57,46 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// matchSessionLostFor returns true ONLY when res.Err != nil and a stderr line matches an
-// unambiguous, whole-line anchored provider resume-failure format (GR-49, GR-66).
-// Arbitrary stdout/JSON transcripts, process error strings, generic phrases, and lines
-// referencing a different session ID MUST return false.
+// Match only a complete provider diagnostic on stderr after a failed command.
+// The diagnostic text is case-insensitive. Session IDs are opaque and must match exactly.
 func matchSessionLostFor(expectedID string, res ExecResult, patterns []*regexp.Regexp) bool {
-	if res.Err == nil || len(res.Stderr) == 0 {
+	if res.Err == nil {
 		return false
 	}
 	for line := range strings.Lines(string(res.Stderr)) {
-		if lineMatchesPatterns(expectedID, line, patterns) {
-			return true
+		line = strings.TrimSpace(line)
+		for _, pattern := range patterns {
+			m := pattern.FindStringSubmatch(line)
+			if m != nil && (expectedID == "" || strings.Trim(m[1], `"`) == expectedID) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func lineMatchesPatterns(expectedID, line string, patterns []*regexp.Regexp) bool {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" || trimmed[0] == '{' {
-		return false
-	}
-	for _, re := range patterns {
-		sub := re.FindStringSubmatch(trimmed)
-		if len(sub) < 2 {
-			continue
-		}
-		matchedID := firstNonEmptySubmatch(sub[1:])
-		if matchedID != "" && (expectedID == "" || strings.EqualFold(matchedID, expectedID)) {
-			return true
-		}
-	}
-	return false
-}
+// Each pattern captures one bare or fully quoted ID. Reject unpaired quotes.
+const (
+	lossID      = `("[a-z0-9-]+"|[a-z0-9-]+)`
+	lossPrefix  = `(?i)^(?:error:\s*)?`
+	lossEnd     = `\.?$`
+	codexPrefix = lossPrefix + `(?:thread/resume:\s*thread/resume failed:\s*)?`
+	codexEnd    = `(?:\s+\(code\s+-?\d+\))?` + lossEnd
+)
 
-func firstNonEmptySubmatch(groups []string) string {
-	for _, g := range groups {
-		if g != "" {
-			return g
-		}
-	}
-	return ""
-}
-
-// Patterns match exact real CLI loss lines captured on this Mac (GR-66, GR-76);
-// live-turn verification remains pending in the 3-CLI fixture (GR-58).
 var (
 	codexLossPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?no rollout found for thread id\s*:?\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))(?:\s+\(code\s+-?\d+\))?\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?thread not found\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))(?:\s+\(code\s+-?\d+\))?\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?thread\s+(?:"([a-z0-9-]+)"|([a-z0-9-]+))\s+not found(?:\s+\(code\s+-?\d+\))?\.?$`),
+		regexp.MustCompile(codexPrefix + `no rollout found for thread id(?:\s*:\s*|\s+)` + lossID + codexEnd),
+		regexp.MustCompile(codexPrefix + `thread not found\s*:\s*` + lossID + codexEnd),
+		regexp.MustCompile(codexPrefix + `thread\s+` + lossID + `\s+not found` + codexEnd),
 	}
 	claudeLossPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with session id:\s*([a-z0-9-]+)\.?$`),
+		regexp.MustCompile(lossPrefix + `no conversation found with session id:\s*` + lossID + lossEnd),
 	}
 	geminiLossPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with (?:conversation|session) id\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation not found\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation\s+(?:"([a-z0-9-]+)"|([a-z0-9-]+))\s+not found\.?$`),
+		regexp.MustCompile(lossPrefix + `no conversation found with (?:conversation|session) id\s*:\s*` + lossID + lossEnd),
+		regexp.MustCompile(lossPrefix + `conversation not found\s*:\s*` + lossID + lossEnd),
+		regexp.MustCompile(lossPrefix + `conversation\s+` + lossID + `\s+not found` + lossEnd),
 	}
 )
 
