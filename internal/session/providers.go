@@ -66,37 +66,55 @@ func matchSessionLostFor(expectedID string, res ExecResult, patterns []*regexp.R
 		return false
 	}
 	for line := range strings.Lines(string(res.Stderr)) {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || trimmed[0] == '{' {
-			continue
-		}
-		for _, re := range patterns {
-			sub := re.FindStringSubmatch(trimmed)
-			if len(sub) < 2 {
-				continue
-			}
-			if expectedID != "" && !strings.EqualFold(sub[1], expectedID) {
-				continue
-			}
+		if lineMatchesPatterns(expectedID, line, patterns) {
 			return true
 		}
 	}
 	return false
 }
 
+func lineMatchesPatterns(expectedID, line string, patterns []*regexp.Regexp) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed[0] == '{' {
+		return false
+	}
+	for _, re := range patterns {
+		sub := re.FindStringSubmatch(trimmed)
+		if len(sub) < 2 {
+			continue
+		}
+		matchedID := firstNonEmptySubmatch(sub[1:])
+		if matchedID != "" && (expectedID == "" || strings.EqualFold(matchedID, expectedID)) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptySubmatch(groups []string) string {
+	for _, g := range groups {
+		if g != "" {
+			return g
+		}
+	}
+	return ""
+}
+
+// Patterns match exact real CLI loss lines captured on this Mac (GR-66, GR-76);
+// live-turn verification remains pending in the 3-CLI fixture (GR-58).
 var (
 	codexLossPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^(?:error:\s*)?no rollout found for thread id\s*:?\s*([a-z0-9-]+)\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?thread not found\s*:\s*([a-z0-9-]+)\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?thread\s+([a-z0-9-]+)\s+not found\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?no rollout found for thread id\s*:?\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))(?:\s+\(code\s+-?\d+\))?\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?thread not found\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))(?:\s+\(code\s+-?\d+\))?\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?(?:thread/resume:\s*thread/resume failed:\s*)?thread\s+(?:"([a-z0-9-]+)"|([a-z0-9-]+))\s+not found(?:\s+\(code\s+-?\d+\))?\.?$`),
 	}
 	claudeLossPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with session id:\s*([a-z0-9-]+)\.?$`),
 	}
 	geminiLossPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with (?:conversation|session) id\s*:\s*([a-z0-9-]+)\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation not found\s*:\s*([a-z0-9-]+)\.?$`),
-		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation\s+([a-z0-9-]+)\s+not found\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?no conversation found with (?:conversation|session) id\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation not found\s*:\s*(?:"([a-z0-9-]+)"|([a-z0-9-]+))\.?$`),
+		regexp.MustCompile(`(?i)^(?:error:\s*)?conversation\s+(?:"([a-z0-9-]+)"|([a-z0-9-]+))\s+not found\.?$`),
 	}
 )
 
@@ -165,7 +183,7 @@ func (p geminiProvider) IsSessionLostFor(id string, res ExecResult) bool {
 }
 
 func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
-	args := []string{"--print", "--output-format", "json"}
+	args := []string{"--output-format", "json"}
 	if req.WorktreeDir != "" {
 		args = append(args, "--add-dir", req.WorktreeDir)
 	}
@@ -173,7 +191,8 @@ func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string
 		// Explicit conversation ID only — NEVER pass --continue.
 		args = append(args, "--conversation", req.ProviderSessionID)
 	}
-	args = append(args, req.Prompt)
+	// GR-75: agy 1.6.1 parses --print as taking the prompt as its value.
+	args = append(args, "--print="+req.Prompt)
 	return p.bin, args, req.ProviderSessionID, nil
 }
 
