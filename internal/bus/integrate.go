@@ -2,6 +2,8 @@ package bus
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -670,6 +672,10 @@ func (b *Bus) commitGreenLand(
 	}
 	// B-4: single ref update (target_branch only); integration & tested_commit stay at I.
 	if err := b.git.CASUpdateRef(ctx, ref, snap.targetHead, merged); err != nil {
+		var refused *RefUpdateRefusedError
+		if errors.As(err, &refused) {
+			return b.clearPendingRefusal(stm, refused)
+		}
 		return err
 	}
 	stm.PendingHead = nil
@@ -699,11 +705,23 @@ func (b *Bus) commitGreenLand(
 
 func (b *Bus) requireRefNotCheckedOut(ctx context.Context, ref string) error {
 	holders, err := b.git.WorktreesWithRef(ctx, ref)
-	if err != nil {
-		return errConflict("KV-19", "refusing to advance %s: failed to inspect git worktrees: %v", ref, err)
+	if err != nil || len(holders) > 0 {
+		return refCheckoutConflict(ref, holders, err)
 	}
-	if len(holders) == 0 {
-		return nil
+	return nil
+}
+
+func (b *Bus) clearPendingRefusal(stm *model.Stimulus, refused *RefUpdateRefusedError) error {
+	stm.PendingHead = nil
+	if saveErr := b.store.saveStimulus(*stm); saveErr != nil {
+		return fmt.Errorf("clear pending_head after %w: %w", refused, saveErr)
+	}
+	return refCheckoutConflict(refused.Ref, refused.Holders, refused.Err)
+}
+
+func refCheckoutConflict(ref string, holders []string, err error) error {
+	if err != nil {
+		return errConflict("KV-19", "refusing to advance %s: failed to inspect git worktrees: %v; run `git worktree list --porcelain` and retry `kvasir land`", ref, err)
 	}
 	return errConflict(
 		"KV-19",
