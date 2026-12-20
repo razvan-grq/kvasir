@@ -2,6 +2,7 @@ package watch_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -127,5 +128,200 @@ func TestGR83WatcherOrdinaryOwnerFailuresAndMarkerTextRetry(t *testing.T) {
 				t.Fatalf("%s: expected normal retry (2 attempts), got %d", tc.name, len(sf.events))
 			}
 		})
+	}
+}
+
+func TestGR83PausePreservesSuppressionAndRetiresObsolete(t *testing.T) {
+	errs := []struct {
+		name string
+		msg  string
+	}{
+		{"exit_5", "exit status 5: error [INCOMPLETE_OWNER_DECISION]: STM-0776 review=H-0002/r1/e2\nFix: inspect"},
+		{"exit_1", "exit status 1: error [OWNER_POST_CHECK_FAILED]: STM-0776 review=H-0002/r1/e2\nFix: inspect"},
+	}
+	for _, pauseMode := range []string{"drain", "incident"} {
+		for _, tc := range errs {
+			t.Run(pauseMode+"/"+tc.name, func(t *testing.T) {
+				assertGR83PauseCase(t, pauseMode, tc.msg)
+			})
+		}
+	}
+}
+
+func mustTickAt(t *testing.T, w *watch.Watcher, clk *fakeClock, sec int64) {
+	t.Helper()
+	if sec > 0 {
+		clk.now.Store(sec * 1e9)
+	}
+	if err := w.TickOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertGR83PauseCase(t *testing.T, pauseMode, errMsg string) {
+	t.Helper()
+	fs, sf, clk := gr83ReviewFixture()
+	var logBuf bytes.Buffer
+	w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(3), watch.WithLogger(&logBuf))
+	advanceToSettledReview(t, w, fs, sf)
+
+	sf.failErr = errors.New(errMsg)
+	mustTickAt(t, w, clk, 0)
+	// Pause for one tick; dispatch must pause and suppression must survive.
+	if pauseMode == "drain" {
+		fs.snap.Bus.DrainUntilNs = clk.now.Load() + int64(time.Minute)
+	} else {
+		fs.snap.Bus.Mode = model.ModeIncident
+	}
+	mustTickAt(t, w, clk, 110)
+	// Resume; unchanged rev: key must remain held (1 total review dispatch).
+	fs.snap.Bus.DrainUntilNs = 0
+	fs.snap.Bus.Mode = model.ModeCruise
+	sf.failErr = nil
+	mustTickAt(t, w, clk, 200)
+	if len(sf.events) != 1 || sf.events[0].Key != "rev:H-0002:r1:e2" {
+		t.Fatalf("GR-83.1: expected single review wake across %s pause, got %+v", pauseMode, sf.events)
+	}
+	// Obsolete decision retired when parent advances to round 2; new delivered wake then new review wake fire.
+	fs.snap.Handoffs[0].Round = 2
+	fs.snap.Handoffs[1].ID = "H-0003"
+	fs.snap.Handoffs[1].Round = 2
+	mustTickAt(t, w, clk, 300)
+	mustTickAt(t, w, clk, 310)
+	if len(sf.events) != 3 || sf.events[2].Key != "rev:H-0003:r2:e2" {
+		t.Fatalf("GR-83.1: expected new round review wake, got %+v", sf.events)
+	}
+}
+
+func TestGR83PathSubstringsDoNotBypassOwnerHold(t *testing.T) {
+	markers := []string{"SESSION_BUSY", "CONTEXT_MISSING"}
+	rules := []struct {
+		name string
+		code int
+		rule string
+	}{
+		{"incomplete_exit_5", bus.ExitConflict, "INCOMPLETE_OWNER_DECISION"},
+		{"post_check_exit_1", bus.ExitInternal, "OWNER_POST_CHECK_FAILED"},
+	}
+	for _, budget := range []int{1, 3} {
+		for _, m := range markers {
+			for _, r := range rules {
+				t.Run(m+"/"+r.name, func(t *testing.T) {
+					fs, sf, clk := gr83ReviewFixture()
+					var logBuf bytes.Buffer
+					w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(budget), watch.WithLogger(&logBuf))
+					advanceToSettledReview(t, w, fs, sf)
+					sf.failErr = errors.New("exit status " + string(rune('0'+r.code)) + ": error [" + r.rule + "]: /tmp/" + m + "/diag.json\nFix: inspect")
+					for _, s := range []int64{100, 120, 200, 400} {
+						clk.now.Store(s * 1e9)
+						if err := w.TickOnce(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if len(sf.events) != 1 {
+						t.Fatalf("GR-83.2: budget=%d marker=%s expected 1 launch, got %d log=%s", budget, m, len(sf.events), logBuf.String())
+					}
+					if strings.Contains(logBuf.String(), "deferred (") {
+						t.Fatalf("GR-83.2: must not misclassify as deferral: %s", logBuf.String())
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestGR83ExecNotifierJSONEnvelopeParsing(t *testing.T) {
+	cases := []struct {
+		name       string
+		script     string
+		maxRetries int
+		wantWakes  int
+	}{
+		{
+			name:       "valid_json_exit_5_holds",
+			script:     `printf '{"status":"error","error":{"code":"INCOMPLETE_OWNER_DECISION","message":"unfinished","fix":"inspect","transient":false}}\n'; exit 5`,
+			maxRetries: 3, wantWakes: 1,
+		},
+		{
+			name:       "valid_json_exit_1_holds",
+			script:     `printf '{"status":"error","error":{"code":"OWNER_POST_CHECK_FAILED","message":"io err","fix":"inspect","transient":false}}\n'; exit 1`,
+			maxRetries: 3, wantWakes: 1,
+		},
+		{
+			name:       "json_with_extra_field_retries",
+			script:     `printf '{"status":"error","error":{"code":"INCOMPLETE_OWNER_DECISION","message":"x","fix":"y","transient":false},"extra":1}\n'; exit 5`,
+			maxRetries: 2, wantWakes: 2,
+		},
+		{
+			name:       "json_wrong_exit_code_retries",
+			script:     `printf '{"status":"error","error":{"code":"INCOMPLETE_OWNER_DECISION","message":"x","fix":"y","transient":false}}\n'; exit 1`,
+			maxRetries: 2, wantWakes: 2,
+		},
+		{
+			name:       "malformed_json_retries",
+			script:     `printf '{"status":"error",broken\n'; exit 5`,
+			maxRetries: 2, wantWakes: 2,
+		},
+		{
+			name:       "bare_exit_5_retries",
+			script:     `printf 'raw secret stdout token=abc\n'; exit 5`,
+			maxRetries: 2, wantWakes: 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, _, _ := gr83ReviewFixture()
+			var logBuf bytes.Buffer
+			runGR83JSONExecCase(t, fs, tc.script, tc.maxRetries, tc.wantWakes, &logBuf)
+		})
+	}
+}
+
+type countingExecNotifier struct {
+	inner  watch.ExecNotifier
+	review int
+}
+
+func (c *countingExecNotifier) Wake(ctx context.Context, f model.FamilyID, cmd []string, reason string) error {
+	return c.inner.Wake(ctx, f, cmd, reason)
+}
+
+func (c *countingExecNotifier) Notify(ctx context.Context, cmd []string, reason string) error {
+	return c.inner.Notify(ctx, cmd, reason)
+}
+
+func (c *countingExecNotifier) WakeEvent(ctx context.Context, ev watch.WakeEvent, cmd []string) error {
+	if ev.Type == watch.WakeReviewSettled {
+		c.review++
+	}
+	return c.inner.WakeEvent(ctx, ev, cmd)
+}
+
+func (c *countingExecNotifier) NotifyAlert(ctx context.Context, ev watch.WakeEvent, cmd []string) error {
+	return c.inner.NotifyAlert(ctx, ev, cmd)
+}
+
+func runGR83JSONExecCase(t *testing.T, fs *fakeStore, script string, maxRetries, wantWakes int, logBuf *bytes.Buffer) {
+	t.Helper()
+	clk := &fakeClock{}
+	clk.now.Store(100 * 1e9)
+	fs.cfg.Families["gemini"] = model.FamilyConfig{MaxWIP: 1, WakeCmd: []string{"/bin/sh", "-c", script}}
+	cn := &countingExecNotifier{}
+	w := watch.New(fs, cn, time.Second, watch.WithClock(clk), watch.WithMaxRetries(maxRetries), watch.WithLogger(logBuf))
+	if err := w.TickOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fs.snap.Handoffs[1].Status = model.HandoffSettled
+	for _, s := range []int64{100, 120, 200, 400} {
+		clk.now.Store(s * 1e9)
+		if err := w.TickOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cn.review != wantWakes {
+		t.Fatalf("GR-83.3: want %d review wakes, got %d log=%s", wantWakes, cn.review, logBuf.String())
+	}
+	if strings.Contains(logBuf.String(), "raw secret stdout") {
+		t.Fatalf("GR-83.3: raw stdout leaked into watcher log: %s", logBuf.String())
 	}
 }
