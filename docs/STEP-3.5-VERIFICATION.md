@@ -8,7 +8,9 @@
 |---|---|---|---|
 | `codex` | `~/.local/bin/codex` | `codex-cli 0.179.0` | `exec --json <prompt>` / `exec resume --json <session_id> <prompt>` (never `--last`) |
 | `claude` | `~/.local/bin/claude` | `2.1.353 (Claude Code)` | `--print --output-format json --session-id <uuid> <prompt>` / `--resume <session_id>` (never `--continue`) |
-| `gemini` | `~/.local/bin/agy` *(standalone `gemini` not installed)* | `1.6.1` | `--print --output-format json --add-dir <wt> <prompt>` / `--conversation <id>` (never `--continue`) |
+| `gemini` | `~/.local/bin/agy` *(standalone `gemini` not installed)* | `1.6.1` | `--output-format json --add-dir <wt> --print=<prompt>` / `--output-format json --add-dir <wt> --conversation <id> --print=<prompt>` (never `--continue`; `--print` takes the prompt as its value, `GR-75`) |
+
+> **Provider session scoping (`GR-77`):** Claude Code (`2.1.353`) scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework does not hold for Claude.
 
 ## 2. Automated Verification Commands & Results (Revised Candidate)
 
@@ -53,7 +55,7 @@
 ## 4. Untested / Open Items (Explicit Disclosure)
 
 - **Live 3-CLI disposable Git fixture (`TODO.md` §3.5 C bullet 4) — NOT YET RUN (live gate remains OPEN):**
-  - `codex` (`0.179.0`), `claude` (`2.1.353`), and `agy` (`1.6.1`) were version- and `--help`-probed only; standalone `gemini` is not installed.
+  - `codex` (`0.179.0`), `claude` (`2.1.353`), and `agy` (`1.6.1`) were version-, `--help`-, and no-token nonexistent-ID-probed only (`GR-75`/`GR-76`); standalone `gemini` is not installed. Live LLM turns have not been run.
 - **Windows runtime behavior (`GR-56`):**
   - Only `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` was verified on this macOS host; Windows descendant cleanup remains unsupported until a Job Object is implemented.
 - **Simulated-only coverage still relying on unit fakes (explicitly noted for reverification):**

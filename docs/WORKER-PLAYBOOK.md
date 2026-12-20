@@ -27,7 +27,8 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
    - Publish `source.json` and `briefs/<id>-r<round>.json` *before* calling `kvasir delegate`.
    - On `delivered`, `review_settled`, `dlq`, `land_ready`, `failed_settle`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `settle`, `land`, or `escalate`.
    - After a failed `settle` or `land`, inspect `failed_settle_head` / `failed_land_commit` before taking corrective action—never retry the same blocked merge unchanged.
-2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework):**
+2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it):**
+   - **Claude Code note (`GR-77`):** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
    - Implement strictly within `write_scope`. **On rework**, do **not** merge `kvasir/<stm>/integration` into your branch (`KV-17`).
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver --verdict ""` with honest `evidence`.
