@@ -4,31 +4,53 @@
 
 # Kvasir
 
-A local-first, capability-routed async coordination bus for running **2, 3, or N independent AI model families** (e.g., Gemini/Antigravity, Claude, Codex, local models) together on real software repositories—without forcing them into one monolith or synchronous review ping-pong.
+**When is a team of AI agents actually better than one?**
 
-> **Why "Kvasir"?** In Norse mythology, Kvasir was born from the peace truce between two rival tribes of gods (Æsir and Vanir) who combined their wisdom without merging their realms—and his knowledge was later distilled into the Mead of Poetry.
+Kvasir is a local-first, vendor-neutral coordination and measurement framework for AI-assisted software engineering. Agents from different model families coordinate through a formally specified protocol. They share task briefs, implement changes in isolated Git worktrees, and review each other’s work independently.
 
-## Core Design Principles
+**Kvasir is still a prototype.** We’re [gathering evidence](spec/measurements/methodology-v1.md) to see how different approaches to planning, implementation, and review affect software quality, time, cost, and human oversight.
 
-1. **Symmetrical front door:** Any family can receive an external stimulus (owner request, failing CI run, live bug) and become the **Stimulus Owner** for that thread.
-2. **Autonomous ownership by default (not ping-pong):** The Stimulus Owner splits work into independent slices and delegates slices to whichever family is strongest for each capability—on isolated `git worktree` branches—while continuing its own work in parallel.
-3. **"Check my homework" only on stall or escalation:** Cross-family review is reserved for high-risk paths or when a family fails to converge within its round budget (with 3 families, the third can act as an independent tiebreaker). Every resolved stall distills a concrete lesson (executable check, spec rule, or playbook).
-4. **Strict vendor isolation:** Each family keeps its own private state (`.claude/`, `.gemini/`, etc.) and internal planner + Tier 1/2/3 subagents. Only explicit, typed handoffs cross the shared bus.
-5. **Plain systems English on the outside:** Neuroscience and distributed systems are used as a two-way design backlog ([docs/VOCABULARY.md](docs/VOCABULARY.md)), while the CLI, schema, and prompts stay in plain systems terminology.
+## What’s working today
 
-## Repository Layout
+In a [live test on macOS](docs/STEP-3.5-VERIFICATION.md#4-live-fixture-result-and-remaining-coverage-gaps), three agents, each from a different provider, completed a task in a disposable Git repository without human intervention after delegation. A reviewer caught a deliberately incomplete patch with a failing test. The implementer fixed it, a fresh review session approved it, and the task owner landed the change locally. Tests on a clean copy passed.
 
-- [AGENTS.md](AGENTS.md) — shared, vendor-neutral workspace rules across AI model families
-- [spec/PROTOCOL-V2.md](spec/PROTOCOL-V2.md) — frozen v0.1.2 protocol specification (`KV-01`..`KV-25`, Go- and TLA+-ready)
-- [spec/tla/](spec/tla/) — Step 2 TLA+ formal specification (`KvasirProtocol.tla`), 11 baseline `.cfg` suites (`baselines/`), 20 single-guard mutation controls (`mutations/`), and `verify.sh`
-- [TODO.md](TODO.md) — staged checklist from v1 seed to standalone CLI & second-repo validation
-- [scripts/](scripts/) — repo git hooks (`commit-msg`, `install-hooks.sh`) enforcing Conventional Commits after Commit #1
-- [.agents/skills/](.agents/skills/) — 13 shared workspace skills: spec/state-machine/STPA audits, TLA+ (`verify-kvasir-protocol`), Go `1.27+` (`go-kvasir`), CLI (`better-cli`), Poka-Yoke, Go property/DST, Conventional Commits, CAPA, and `change-card`
-- [docs/PROTOCOL-NOTES.md](docs/PROTOCOL-NOTES.md) — non-normative v0.1 threat-model boundaries, operational trade-offs, and watcher recommendations
-- [docs/TLA-REPORT.md](docs/TLA-REPORT.md) — Step 2 TLC verification report against `0.1.2` (18.5M+ distinct states across 11 suites & both liveness readings, 20 single-guard mutation controls)
-- [docs/ARCHITECTURE-V2.md](docs/ARCHITECTURE-V2.md) — N-family capability-routed bus, worktree isolation, and zero-LLM gateway wake design
-- [docs/FORMAL-MODEL.md](docs/FORMAL-MODEL.md) — set-theoretic, control, queueing, Lean/flow, and algebraic model ($\Phi \times \Gamma$ lattice, integer gate, $\Omega$/Dershowitz–Manna termination, $\mu$ domain maps)
-- [docs/GLOSSARY.md](docs/GLOSSARY.md) — plain-English human glossary for every systems, math, verification, queueing, safety, and Lean/bio term
-- [docs/VOCABULARY.md](docs/VOCABULARY.md) — living neuro + Lean/TPS ↔ distributed-systems design backlog with formal $\mu$ math-object mappings
-- [docs/COLD-BACKLOG.md](docs/COLD-BACKLOG.md) — post-Step-4 cold storage (intra-family worker topology, twin-worktree benchmarks, `plan`, `vision → skeptic`, Wave C adaptive math)
-- **Local-only workspace directory (`notes/`, excluded via [.gitignore](.gitignore)):** review session transcripts (`notes/*-REVIEW.md`), operator Change Cards (`notes/CHANGE-CARDS.md`), skill-hunting notes (`notes/useful-skills.md`), draft logo concept sheets (`notes/assets/`), and the v1 `jkscli` prototype seed (`notes/jkscli-seed/`).
+That run showed that agents can handle rejection and rework on their own under those conditions. We don’t yet know whether a team catches more consequential defects than a single agent working with the same budget.
+
+## How it works
+
+- **Assign work.** Any participating family can own a task. The owner defines the objective, acceptance checks and permitted files, then delegates work. You configure which families can take which roles.
+- **Run workers.** The local Go CLI tracks assignments in `.kvasir/`. The watcher wakes headless workers and retries failed launches. Workers claim time-limited leases, renew them as they make progress, and commit changes in separate Git worktrees.
+- **Share context.** Agents exchange [source snapshots, briefs and reports](docs/examples/context/) without reading each other’s private session files. Reviewers start fresh and examine the task and diff before the implementer’s rationale.
+- **Review and land.** The owner can request rework or a tiebreaker. When the required reviews and checks pass, `settle` integrates the change and `land` advances the local target branch. Publishing remains a separate decision.
+
+The [frozen protocol](spec/PROTOCOL-V2.md) defines the coordination rules. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
+
+## Explore the prototype
+
+With Git and Go 1.27.5 or later, run these commands from the repository root to inspect the CLI without starting any agents.
+
+```sh
+go run ./cmd/kvasir help
+go run ./cmd/kvasir version
+```
+
+For a live trial, start in a disposable repository and read the [worker playbook](docs/WORKER-PLAYBOOK.md). You’ll need to configure `kvasir.toml`, authorize the provider CLIs, check their permissions, and test fresh and resumed sessions.
+
+**Before landing**, switch off the target branch in every worktree, including the primary checkout. Keep it free until `land` finishes.
+
+### Current limits
+
+- Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
+- The live run used macOS on Apple silicon. Windows cross-compilation passed. Windows runtime behavior remains unverified, and cleanup of descendant processes is unsupported there.
+- The watcher has automated recovery tests. A full multi-process crash during integration or landing still needs a live test.
+
+## Repository guide
+
+- [CLI](cmd/kvasir/) and [Go packages](internal/) implement the protocol, Git integration, watcher and provider adapters.
+- [Protocol notes](docs/PROTOCOL-NOTES.md) describe assumptions and trade-offs. The [formal model](spec/tla/) includes the verification scripts.
+- The [measurement format and validator](spec/measurements/README.md) support local trial records.
+- [Workspace rules](AGENTS.md) describe how agents contribute to Kvasir.
+
+## Why Kvasir?
+
+In Norse mythology, the Æsir and Vanir created Kvasir together when they made peace. His wisdom came from both groups.
