@@ -782,6 +782,12 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 			job.ev.Key, err)
 		return
 	}
+	// GR-83: authoritative incomplete/unverifiable settled-review owner turns never replay the same key.
+	if reason, ok := incompleteOwnerDecisionReason(job, err); ok {
+		st.exhausted = true
+		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
+		return
+	}
 	st.attempts++
 	if st.attempts >= w.maxRetries {
 		st.exhausted = true
@@ -831,6 +837,24 @@ func isIncompleteTurnError(job dispatchJob, err error) bool {
 	}
 	return (rule == "INCOMPLETE_TURN" && hasExitCode(err, bus.ExitConflict)) ||
 		(rule == "POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal))
+}
+
+func incompleteOwnerDecisionReason(job dispatchJob, err error) (string, bool) {
+	if job.isAlert || job.ev.Type != WakeReviewSettled || err == nil {
+		return "", false
+	}
+	rule, ok := trailingCLIRule(err.Error())
+	if !ok {
+		return "", false
+	}
+	switch {
+	case rule == "INCOMPLETE_OWNER_DECISION" && hasExitCode(err, bus.ExitConflict):
+		return "incomplete owner decision (no automatic retry; inspect status, decisions, briefs, and diagnostic before acting)", true
+	case rule == "OWNER_POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal):
+		return "owner post-turn verification failed (no automatic retry; run kvasir status and inspect diagnostic before acting)", true
+	default:
+		return "", false
+	}
 }
 
 func hasExitCode(err error, want int) bool {
@@ -883,14 +907,26 @@ func classifyWakeError(err error) string {
 		return "missing CLI — check wake_cmd/notify_cmd in kvasir.toml and PATH"
 	}
 	if rule, ok := trailingCLIRule(err.Error()); ok {
-		if rule == "INCOMPLETE_TURN" && hasExitCode(err, bus.ExitConflict) {
-			return "incomplete worker turn — inspect worktree, bus status, and session diagnostic"
-		}
-		if rule == "POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal) {
-			return "post-turn bus check failed — inspect kvasir status and session diagnostic"
+		if msg, matched := classifyCLIRule(rule, err); matched {
+			return msg
 		}
 	}
 	return classifyWakeErrorMsg(strings.ToLower(err.Error()))
+}
+
+func classifyCLIRule(rule string, err error) (string, bool) {
+	switch {
+	case rule == "INCOMPLETE_TURN" && hasExitCode(err, bus.ExitConflict):
+		return "incomplete worker turn — inspect worktree, bus status, and session diagnostic", true
+	case rule == "POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal):
+		return "post-turn bus check failed — inspect kvasir status and session diagnostic", true
+	case rule == "INCOMPLETE_OWNER_DECISION" && hasExitCode(err, bus.ExitConflict):
+		return "incomplete owner decision — inspect status, decisions, briefs, and session diagnostic", true
+	case rule == "OWNER_POST_CHECK_FAILED" && hasExitCode(err, bus.ExitInternal):
+		return "owner post-turn check failed — run kvasir status and inspect session diagnostic", true
+	default:
+		return "", false
+	}
 }
 
 func classifyWakeErrorMsg(msg string) string {

@@ -29,14 +29,16 @@ const (
 
 // Actionable sentinel errors mapped to exit codes and watch diagnostics (GR-57, GR-59, GR-60).
 var (
-	ErrSessionBusy     = errors.New("SESSION_BUSY: session already has an active invocation")
-	ErrCapacityFull    = errors.New("CAPACITY_FULL: no free execution capacity")
-	ErrStaleInvocation = errors.New("STALE_INVOCATION: invocation token no longer owns session")
-	ErrMissingCLI      = errors.New("MISSING_CLI: provider CLI binary not found")
-	ErrContextMissing  = errors.New("CONTEXT_MISSING: required source or brief missing or inconsistent")
-	ErrAuthFailure     = errors.New("AUTH_FAILURE: provider authentication or permission failed")
-	ErrIncompleteTurn  = errors.New("INCOMPLETE_TURN: worker exited 0 while assignment remains claimed")
-	ErrPostCheckFailed = errors.New("POST_CHECK_FAILED: unable to confirm assignment state after worker exit")
+	ErrSessionBusy             = errors.New("SESSION_BUSY: session already has an active invocation")
+	ErrCapacityFull            = errors.New("CAPACITY_FULL: no free execution capacity")
+	ErrStaleInvocation         = errors.New("STALE_INVOCATION: invocation token no longer owns session")
+	ErrMissingCLI              = errors.New("MISSING_CLI: provider CLI binary not found")
+	ErrContextMissing          = errors.New("CONTEXT_MISSING: required source or brief missing or inconsistent")
+	ErrAuthFailure             = errors.New("AUTH_FAILURE: provider authentication or permission failed")
+	ErrIncompleteTurn          = errors.New("INCOMPLETE_TURN: worker exited 0 while assignment remains claimed")
+	ErrPostCheckFailed         = errors.New("POST_CHECK_FAILED: unable to confirm assignment state after worker exit")
+	ErrIncompleteOwnerDecision = errors.New("INCOMPLETE_OWNER_DECISION: owner exited 0 while settled review decision remains actionable")
+	ErrOwnerPostCheckFailed    = errors.New("OWNER_POST_CHECK_FAILED: unable to confirm settled review decision state after owner exit")
 )
 
 // Role distinguishes owner sessions from worker handoff roles.

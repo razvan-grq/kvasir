@@ -307,6 +307,10 @@ func failSessionErr(p printer, err error, fix string) int {
 		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_TURN", Msg: err.Error()}, "Inspect the worktree and session diagnostic before releasing or waiting for lease expiry.")
 	case errors.Is(err, session.ErrPostCheckFailed):
 		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic; do not assume completion.")
+	case errors.Is(err, session.ErrIncompleteOwnerDecision):
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_OWNER_DECISION", Msg: err.Error()}, "Inspect `kvasir status`, decisions, briefs, and the session diagnostic before acting; do not rely on exit 0 alone.")
+	case errors.Is(err, session.ErrOwnerPostCheckFailed):
+		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "OWNER_POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic before acting; owner completion could not be verified.")
 	default:
 		return p.fail(err, fix)
 	}

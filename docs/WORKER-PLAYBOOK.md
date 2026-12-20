@@ -73,3 +73,8 @@ Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kv
   ```
   No re-delivery or bus edits are required.
 - **Concurrency caveat:** `git update-ref` CAS checks the target commit SHA only—it does not lock worktree checkout membership against an independent concurrent `git checkout <target_branch>` started between the worktree check and ref update. Avoid attaching `target_branch` in external shells while `kvasir land` is running.
+
+## 9. Unfinished Owner Decisions After Settled Reviews (`GR-83`)
+- After a `review_settled` owner turn exits `0`, `kvasir wake-worker` re-checks the live bus for the exact review/parent decision. If the same decision remains actionable, it exits `5` with `INCOMPLETE_OWNER_DECISION`; if post-turn verification fails, it exits `1` with `OWNER_POST_CHECK_FAILED`. Both preserve the provider's real exit code (`0`) in the per-attempt diagnostic.
+- `kvasir watch` suppresses automatic replay of that unchanged `rev:<handoff>:r<round>:e<epoch>` key for the life of the current watcher (distinct later rounds/epochs still wake). Suppression is in-memory only and resets on watcher restart.
+- Before acting or restarting, inspect `kvasir status`, `kvasir doctor`, `.kvasir/context/<stm>/decisions.jsonl`, published briefs, and the diagnostic file named in the watcher log. Never assume an owner exit `0` completed `rework`, `settle`, `delegate`, or `escalate`.

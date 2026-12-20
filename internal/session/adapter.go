@@ -197,7 +197,8 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return nil
 	}
-	_, _, err = a.invokeWithRebuild(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil)
+	reviewDec := captureOwnerReviewDecision(freshSnap, ev)
+	_, _, err = a.invokeWithRebuildTracked(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil, reviewDec)
 	return err
 }
 
@@ -397,6 +398,19 @@ func (a *WorkerAdapter) invokeWithRebuild(
 	prompt string,
 	assigned *model.Handoff,
 ) (bool, string, error) {
+	return a.invokeWithRebuildTracked(ctx, entry, dir, ctxDir, ev, prompt, assigned, nil)
+}
+
+func (a *WorkerAdapter) invokeWithRebuildTracked(
+	ctx context.Context,
+	entry Entry,
+	dir string,
+	ctxDir string,
+	ev watch.WakeEvent,
+	prompt string,
+	assigned *model.Handoff,
+	reviewDec *ownerReviewSnapshot,
+) (bool, string, error) {
 	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
 	attempt := 1
@@ -406,21 +420,22 @@ func (a *WorkerAdapter) invokeWithRebuild(
 	finishAt := time.Now().UTC()
 	if err != nil {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-		diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+		diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
 		return false, diagRef, err
 	}
 	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
 	lost := res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res)
 	if lost {
-		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
-			_ = a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
+		if ok, refreshedPrompt, refreshedReview := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
+			_ = a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
 			if err := a.registry.ClearChildPID(entry.Key, entry.InvocationID); err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 				return res.Started, "", err
 			}
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
+			reviewDec = refreshedReview
 			attempt = 2
 			rebuilt = true
 			lost = false
@@ -429,11 +444,27 @@ func (a *WorkerAdapter) invokeWithRebuild(
 			finishAt = time.Now().UTC()
 			if err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+				diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
 				return res.Started, diagRef, err
 			}
 		}
 	}
+	return a.finishInvoke(ctx, entry, ev, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, assignedID, lost)
+}
+
+func (a *WorkerAdapter) finishInvoke(
+	ctx context.Context,
+	entry Entry,
+	ev watch.WakeEvent,
+	assigned *model.Handoff,
+	reviewDec *ownerReviewSnapshot,
+	attempt int,
+	rebuilt bool,
+	startAt, finishAt time.Time,
+	res ExecResult,
+	assignedID string,
+	lost bool,
+) (bool, string, error) {
 	// GR-66: never persist an extracted stdout ID from a failed turn; keep the stored mapping intact.
 	sessionID := ""
 	if res.Err == nil {
@@ -443,9 +474,25 @@ func (a *WorkerAdapter) invokeWithRebuild(
 		}
 	}
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
-	outcome := a.classifyDiagnosticOutcome(ctx, ev.Family, assigned, res.Err)
-	diagRef := a.persistAttemptDiagnostic(entry, assigned, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
-	return res.Started, diagRef, res.Err
+	outcome, postErr := a.evaluateAttemptOutcome(ctx, ev.Family, assigned, reviewDec, res.Err)
+	diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
+	if res.Err != nil {
+		return res.Started, diagRef, res.Err
+	}
+	return res.Started, diagRef, attachOwnerDiagRef(postErr, diagRef)
+}
+
+func (a *WorkerAdapter) evaluateAttemptOutcome(
+	ctx context.Context,
+	family model.FamilyID,
+	assigned *model.Handoff,
+	reviewDec *ownerReviewSnapshot,
+	runErr error,
+) (string, error) {
+	if assigned == nil && reviewDec != nil && runErr == nil {
+		return a.evaluateOwnerReviewAfterExit(ctx, *reviewDec)
+	}
+	return a.classifyDiagnosticOutcome(ctx, family, assigned, runErr), nil
 }
 
 func (a *WorkerAdapter) classifyDiagnosticOutcome(
@@ -480,6 +527,7 @@ func (a *WorkerAdapter) classifyDiagnosticOutcome(
 func (a *WorkerAdapter) persistAttemptDiagnostic(
 	entry Entry,
 	assigned *model.Handoff,
+	reviewDec *ownerReviewSnapshot,
 	attempt int,
 	rebuilt bool,
 	startedAt, finishedAt time.Time,
@@ -491,6 +539,10 @@ func (a *WorkerAdapter) persistAttemptDiagnostic(
 	if assigned != nil {
 		d.Round = assigned.Round
 		d.Epoch = assigned.ClaimEpoch
+	} else if reviewDec != nil {
+		d.HandoffID = reviewDec.reviewID
+		d.Round = reviewDec.reviewRound
+		d.Epoch = reviewDec.reviewEpoch
 	}
 	path, err := a.registry.writeDiagnostic(d)
 	if err != nil {
@@ -507,30 +559,37 @@ func (a *WorkerAdapter) reverifyBeforeRebuild(
 	ev watch.WakeEvent,
 	ctxDir string,
 	assigned *model.Handoff,
-) (bool, string) {
+) (bool, string, *ownerReviewSnapshot) {
 	snap, err := a.bus.Status(ctx)
 	if err != nil {
-		return false, ""
+		return false, "", nil
 	}
 	if assigned == nil {
 		prompt, ok := resolveOwnerDecision(snap, ev, ctxDir)
-		return ok, prompt
+		if !ok {
+			return false, "", nil
+		}
+		return true, prompt, captureOwnerReviewDecision(snap, ev)
 	}
+	return a.reverifyWorkerBeforeRebuild(snap, ev.Family, assigned)
+}
+
+func (a *WorkerAdapter) reverifyWorkerBeforeRebuild(snap bus.Snapshot, family model.FamilyID, assigned *model.Handoff) (bool, string, *ownerReviewSnapshot) {
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
 		if h.ID != assigned.ID {
 			continue
 		}
-		if h.Status != model.HandoffClaimed || h.ClaimEpoch != assigned.ClaimEpoch || h.ClaimedBy == nil || *h.ClaimedBy != ev.Family {
-			return false, ""
+		if h.Status != model.HandoffClaimed || h.ClaimEpoch != assigned.ClaimEpoch || h.ClaimedBy == nil || *h.ClaimedBy != family {
+			return false, "", nil
 		}
-		_, prompt, err := a.prepareWorkerPrompt(ev.Family, *h)
+		_, prompt, err := a.prepareWorkerPrompt(family, *h)
 		if err != nil {
-			return false, ""
+			return false, "", nil
 		}
-		return true, prompt
+		return true, prompt, nil
 	}
-	return false, ""
+	return false, "", nil
 }
 
 func isSessionLostForEntry(p Provider, sessionID string, res ExecResult) bool {
