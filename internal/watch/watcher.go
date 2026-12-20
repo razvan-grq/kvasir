@@ -166,13 +166,15 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 	c.Env = append(os.Environ(), extraEnv...)
 	stderrBuf := tailBuffer{limit: maxCapturedStderr}
 	stdoutBuf := tailBuffer{limit: maxCapturedStdout}
+	var ruleTracker stderrRuleTracker
 	c.Stdout = io.MultiWriter(os.Stderr, &stdoutBuf)
-	c.Stderr = io.MultiWriter(os.Stderr, &stderrBuf)
+	c.Stderr = io.MultiWriter(os.Stderr, &stderrBuf, &ruleTracker)
 	err := c.Run()
 	if err == nil {
 		return nil
 	}
-	return newExecWakeError(err, stderrBuf.buf.Bytes(), stdoutBuf.buf.Bytes())
+	stderrRule, hasStderrRule := ruleTracker.result()
+	return newExecWakeError(err, stderrBuf.buf.Bytes(), stdoutBuf.buf.Bytes(), stderrRule, hasStderrRule)
 }
 
 type tailBuffer struct {
