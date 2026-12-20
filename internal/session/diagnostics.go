@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/razvan-grq/kvasir/internal/model"
 )
@@ -210,6 +211,23 @@ func marshalBoundedDiagnostic(d AttemptDiagnostic) ([]byte, error) {
 		return data, nil
 	}
 	d.Truncated = true
+	if data, ok, err := marshalTrimmedOptionals(&d); err != nil || ok {
+		return data, err
+	}
+	for _, limit := range []int{256, 128, 64, 32, 16} {
+		trimDiagMetadata(&d, limit)
+		data, err = json.Marshal(d)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) <= maxDiagnosticBytes {
+			return data, nil
+		}
+	}
+	return marshalMinimalFallback(d)
+}
+
+func marshalTrimmedOptionals(d *AttemptDiagnostic) ([]byte, bool, error) {
 	if len(d.ToolDenials) > 2 {
 		d.ToolDenials = d.ToolDenials[:2]
 	}
@@ -219,17 +237,87 @@ func marshalBoundedDiagnostic(d AttemptDiagnostic) ([]byte, error) {
 	d.ProcessError, _ = sanitizeDiagText(d.ProcessError, 80)
 	d.ProviderStatus, _ = sanitizeDiagText(d.ProviderStatus, 40)
 	d.APIErrorType, _ = sanitizeDiagText(d.APIErrorType, 40)
-	data, err = json.Marshal(d)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) <= maxDiagnosticBytes {
-		return data, nil
+	data, err := json.Marshal(*d)
+	if err != nil || len(data) <= maxDiagnosticBytes {
+		return data, true, err
 	}
 	d.ToolDenials = nil
 	d.FailedCommands = nil
 	d.ProcessError = "truncated"
-	return json.Marshal(d)
+	data, err = json.Marshal(*d)
+	if err != nil || len(data) <= maxDiagnosticBytes {
+		return data, true, err
+	}
+	return nil, false, nil
+}
+
+func trimDiagMetadata(d *AttemptDiagnostic, limit int) {
+	d.Family = model.FamilyID(sanitizeDiagField(string(d.Family), limit))
+	d.Stm = model.StimulusID(sanitizeDiagField(string(d.Stm), limit))
+	d.HandoffID = model.HandoffID(sanitizeDiagField(string(d.HandoffID), limit))
+	d.Provider = sanitizeDiagField(d.Provider, limit)
+	d.Role = Role(sanitizeDiagField(string(d.Role), limit))
+	d.ProviderStatus = sanitizeDiagField(d.ProviderStatus, min(limit, 40))
+	d.APIErrorType = sanitizeDiagField(d.APIErrorType, min(limit, 40))
+	d.StderrSignal = sanitizeDiagField(d.StderrSignal, min(limit, 40))
+	d.BusOutcome = sanitizeDiagField(d.BusOutcome, max(limit, 32))
+	d.SignalState = sanitizeDiagField(d.SignalState, min(limit, 32))
+}
+
+func marshalMinimalFallback(d AttemptDiagnostic) ([]byte, error) {
+	fb := AttemptDiagnostic{
+		SchemaVersion: diagSchemaVersion,
+		InvocationID:  truncateDiagRunes(d.InvocationID, 64),
+		Attempt:       d.Attempt,
+		Rebuilt:       d.Rebuilt,
+		Role:          Role(truncateDiagRunes(string(d.Role), 16)),
+		Family:        model.FamilyID(sanitizeDiagField(string(d.Family), 16)),
+		Provider:      sanitizeDiagField(d.Provider, 16),
+		Stm:           model.StimulusID(sanitizeDiagField(string(d.Stm), 16)),
+		HandoffID:     model.HandoffID(sanitizeDiagField(string(d.HandoffID), 16)),
+		Round:         d.Round,
+		Epoch:         d.Epoch,
+		StartedAt:     d.StartedAt,
+		FinishedAt:    d.FinishedAt,
+		DurationMs:    d.DurationMs,
+		Started:       d.Started,
+		ExitCode:      d.ExitCode,
+		ProcessError:  "truncated",
+		SessionLost:   d.SessionLost,
+		BusOutcome:    sanitizeDiagField(d.BusOutcome, 32),
+		StdoutBytes:   d.StdoutBytes,
+		StderrBytes:   d.StderrBytes,
+		SignalState:   sanitizeDiagField(d.SignalState, 32),
+		Truncated:     true,
+	}
+	data, err := json.Marshal(fb)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxDiagnosticBytes {
+		return nil, fmt.Errorf("diagnostic fallback exceeds %d bytes (%d)", maxDiagnosticBytes, len(data))
+	}
+	return data, nil
+}
+
+func sanitizeDiagField(raw string, maxBytes int) string {
+	clean, _ := sanitizeDiagText(raw, maxBytes)
+	return clean
+}
+
+func truncateDiagRunes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	end := 0
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		if i+w > maxBytes {
+			break
+		}
+		end = i + w
+	}
+	return s[:end]
 }
 
 func buildAttemptDiagnostic(
@@ -461,7 +549,7 @@ func sanitizeDiagText(raw string, maxLen int) (string, bool) {
 	}
 	clean := strings.TrimSpace(b.String())
 	if maxLen > 0 && len(clean) > maxLen {
-		return clean[:maxLen], true
+		return truncateDiagRunes(clean, maxLen), true
 	}
 	return clean, false
 }
