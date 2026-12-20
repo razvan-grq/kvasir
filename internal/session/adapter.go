@@ -362,6 +362,10 @@ func (a *WorkerAdapter) invokeWithRebuild(
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
 	if res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res) {
 		if ok, refreshedPrompt := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
+			if err := a.registry.ClearChildPID(entry.Key, entry.InvocationID); err != nil {
+				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
+				return res.Started, err
+			}
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
 			res, assignedID, err = a.runOnce(ctx, entry, dir, extraEnv, refreshedPrompt)
@@ -371,9 +375,13 @@ func (a *WorkerAdapter) invokeWithRebuild(
 			}
 		}
 	}
-	sessionID := a.provider.ExtractSessionID(res.Stdout)
-	if sessionID == "" {
-		sessionID = assignedID
+	// GR-66: never persist an extracted stdout ID from a failed turn; keep the stored mapping intact.
+	sessionID := ""
+	if res.Err == nil {
+		sessionID = a.provider.ExtractSessionID(res.Stdout)
+		if sessionID == "" {
+			sessionID = assignedID
+		}
 	}
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
 	return res.Started, res.Err

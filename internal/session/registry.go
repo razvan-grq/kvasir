@@ -285,6 +285,14 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 		if err != nil {
 			return err
 		}
+		if slots[idx].ChildPID != 0 && r.aliveFn(slots[idx].ChildPID) {
+			_ = unlockFile(f)
+			_ = f.Close()
+			return fmt.Errorf("%w: previous child %d still alive on slot %s", ErrCapacityFull, slots[idx].ChildPID, slotID)
+		}
+		// GR-71: clear any exited prior attempt's PID before starting a new guarded attempt
+		// so a crash before durable SetChildPID falls back to probeSlotLockAlive.
+		slots[idx].ChildPID = 0
 		slots[idx].LockFile = lockName
 		if err := r.saveJSONLocked(capacityFileName, slots); err != nil {
 			_ = unlockFile(f)
@@ -465,6 +473,17 @@ func (r *Registry) BindWorktree(key, invocationID, worktreeDir string, epoch mod
 // SetChildPID atomically records childPID on both the session entry and its capacity slot
 // so surviving provider children keep capacity after adapter death (GR-50, GR-71).
 func (r *Registry) SetChildPID(key, invocationID string, childPID int) error {
+	return r.setChildPIDLocked(key, invocationID, childPID)
+}
+
+// ClearChildPID clears a prior exited attempt's ChildPID from both registry.json and
+// capacity.json under sessions.lock before launching an authorized rebuild (GR-71).
+// Refuses with ErrSessionBusy if the prior child is still alive.
+func (r *Registry) ClearChildPID(key, invocationID string) error {
+	return r.setChildPIDLocked(key, invocationID, 0)
+}
+
+func (r *Registry) setChildPIDLocked(key, invocationID string, childPID int) error {
 	return r.withFileLock(func() error {
 		entries, err := r.loadRegistryLocked()
 		if err != nil {
@@ -476,6 +495,9 @@ func (r *Registry) SetChildPID(key, invocationID string, childPID int) error {
 		}
 		if cur.InvocationID != invocationID {
 			return fmt.Errorf("%w: %s", ErrStaleInvocation, key)
+		}
+		if childPID == 0 && cur.ChildPID != 0 && r.aliveFn(cur.ChildPID) {
+			return fmt.Errorf("%w: previous child %d still alive for %s", ErrSessionBusy, cur.ChildPID, cur.LogicalName)
 		}
 		cur.ChildPID = childPID
 		cur.UpdatedAtNs = time.Now().UTC().UnixNano()

@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -317,7 +319,8 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		t.Fatalf("GR-69: stale delivered hint still launched owner (%d calls)", len(fr.calls))
 	}
 
-	// Case 3: valid delivered decision recovers via one rebuild.
+	// Case 3: valid delivered decision with a saved owner session recovers via one rebuild.
+	seedOwnerSessionID(t, reg, "claude", "old-owner-sid")
 	fb.snap.Handoffs[0].Status = model.HandoffDelivered
 	frValid := &fakeRunner{results: []ExecResult{
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: old-owner-sid\n"), Err: errors.New("exit status 1")},
@@ -616,5 +619,264 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 	_, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", ev, "old", nil)
 	if len(frObs.calls) != 1 {
 		t.Fatalf("GR-74: strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
+	}
+}
+
+func TestGeminiPrintFlagBoundToPrompt(t *testing.T) {
+	prov, err := BuiltinProvider("gemini", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []string{"", "00000000-0000-4000-8000-0000000000aa"} {
+		_, args, _, err := prov.BuildInvocation(InvocationRequest{
+			ProviderSessionID: sid,
+			WorktreeDir:       "/tmp/wt",
+			Prompt:            "-leading-dash reply ok",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(args, "--print") {
+			t.Fatalf("GR-75: bare --print flag must not be emitted (takes next flag as prompt): %v", args)
+		}
+		if !slices.Contains(args, "--print=-leading-dash reply ok") {
+			t.Fatalf("GR-75: prompt must be bound to --print=: %v", args)
+		}
+	}
+}
+
+func TestCapturedProviderSessionLossPatterns(t *testing.T) {
+	const id = "00000000-0000-4000-8000-0000000000aa"
+	const (
+		codexLine  = "Error: thread/resume: thread/resume failed: no rollout found for thread id " + id + " (code -32600)\n"
+		geminiLine = "error: conversation \"" + id + "\" not found\n"
+		claudeLine = "No conversation found with session ID: " + id + "\n"
+	)
+	cases := []struct {
+		fam  string
+		line string
+		want bool
+	}{
+		{"codex", codexLine, true},
+		{"gemini", geminiLine, true},
+		{"claude", claudeLine, true},
+		{"codex", claudeLine, false},
+		{"claude", codexLine, false},
+		{"gemini", codexLine, false},
+		{"gemini", "error: conversation \"" + id + " not found\n", false},
+		{"gemini", "wrapper: " + geminiLine, false},
+		{"codex", "Error: thread/resume: thread/resume failed: no rollout found for thread id " + id + " (code -32600) extra\n", false},
+		{"gemini", `{"conversation_id":"` + id + `","status":"ERROR","error":"conversation \"` + id + `\" not found"}` + "\n", false},
+	}
+	for i, tc := range cases {
+		p, err := BuiltinProvider(tc.fam, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := p.(LossMatcher)
+		got := m.IsSessionLostFor(id, ExecResult{Err: errors.New("exit status 1"), Stderr: []byte(tc.line)})
+		if got != tc.want {
+			t.Fatalf("GR-76 case %d (%s): got %v want %v for %q", i, tc.fam, got, tc.want, tc.line)
+		}
+		if tc.want && m.IsSessionLostFor("11111111-1111-4111-8111-111111111111", ExecResult{Err: errors.New("exit status 1"), Stderr: []byte(tc.line)}) {
+			t.Fatalf("GR-76 case %d (%s): wrong session ID matched", i, tc.fam)
+		}
+	}
+}
+
+func TestEachProviderRebuildsOnceOnCapturedLossLine(t *testing.T) {
+	const id = "00000000-0000-4000-8000-0000000000aa"
+	cases := []struct {
+		fam    model.FamilyID
+		stderr string
+	}{
+		{"codex", "Error: thread/resume: thread/resume failed: no rollout found for thread id " + id + " (code -32600)\n"},
+		{"gemini", "error: conversation \"" + id + "\" not found\n"},
+		{"claude", "No conversation found with session ID: " + id + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.fam), func(t *testing.T) {
+			fb := &fakeBus{
+				cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{tc.fam: {MaxWIP: 1}}},
+				snap: bus.Snapshot{
+					Bus:      model.Bus{Mode: model.ModeStrict},
+					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: tc.fam, Status: model.StimulusActive}},
+					Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
+				},
+			}
+			fr := &fakeRunner{results: []ExecResult{
+				{Started: true, Stderr: []byte(tc.stderr), Err: errors.New("exit status 1")},
+				{Started: true, Stdout: []byte(`{"session_id":"rebuilt-1","conversation_id":"rebuilt-1","thread_id":"rebuilt-1"}`)},
+			}}
+			ad, _, reg := setupAdapter(t, fb, fr, string(tc.fam))
+			e, err := reg.Acquire(Entry{LogicalName: "owner", Family: tc.fam, Role: RoleOwner, Stm: "STM-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Release(e.Key, e.InvocationID, id); err != nil {
+				t.Fatal(err)
+			}
+			ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: tc.fam, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+			if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 2 {
+				t.Fatalf("GR-76 (%s): expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
+			}
+		})
+	}
+}
+
+func seedOwnerSessionID(t *testing.T, reg *Registry, fam model.FamilyID, sid string) {
+	t.Helper()
+	e, err := reg.Acquire(Entry{LogicalName: "owner", Family: fam, Role: RoleOwner, Stm: "STM-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Release(e.Key, e.InvocationID, sid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedResumePreservesStoredIDOnConflictingStdout(t *testing.T) {
+	fb := &fakeBus{
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		snap: bus.Snapshot{
+			Bus:      model.Bus{Mode: model.ModeStrict},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
+		},
+	}
+	failure := errors.New("exit status 1")
+	fr := &fakeRunner{results: []ExecResult{
+		{
+			Started: true,
+			Err:     failure,
+			Stderr:  []byte("fixture-parser: handled 'session not found' from example.json\n"),
+			Stdout:  []byte(`{"type":"result","is_error":true,"session_id":"different","result":"session not found"}`),
+		},
+		{Started: true, Err: failure},
+	}}
+	ad, _, reg := setupAdapter(t, fb, fr, "claude")
+	seedOwnerSessionID(t, reg, "claude", "saved-id")
+	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, failure) || len(fr.calls) != 1 {
+		t.Fatalf("GR-66: first wake err=%v calls=%d", err, len(fr.calls))
+	}
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, failure) || len(fr.calls) != 2 {
+		t.Fatalf("GR-66: second wake err=%v calls=%d", err, len(fr.calls))
+	}
+	assertResumeArg(t, fr.calls[1].args, "saved-id")
+	entries, err := reg.List()
+	if err != nil || len(entries) != 1 || entries[0].ProviderSessionID != "saved-id" {
+		t.Fatalf("GR-66: stored ID changed on failed resume: %+v err=%v", entries, err)
+	}
+}
+
+func assertResumeArg(t *testing.T, args []string, want string) {
+	t.Helper()
+	idx := slices.Index(args, "--resume")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != want {
+		t.Fatalf("GR-66: expected --resume %s, got %v", want, args)
+	}
+}
+
+type rebuildCrashRunner struct{ OSRunner }
+
+func (rebuildCrashRunner) RunWithGuard(ctx context.Context, _ string, args []string, dir string, env []string, files []*os.File, onStart func(int)) ExecResult {
+	if slices.Contains(args, "--resume") {
+		return (OSRunner{}).RunWithGuard(ctx, "/bin/sh", []string{"-c", "echo 'Error: No conversation found with session ID: saved-id' >&2; exit 1"}, dir, env, files, onStart)
+	}
+	return (OSRunner{}).RunWithGuard(ctx, "/bin/sleep", []string{"2"}, dir, env, files, func(pid int) {
+		_, _ = os.Stdout.WriteString(strconv.Itoa(pid) + "\n")
+		if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+			panic(err)
+		}
+	})
+}
+
+func TestRebuildStartupGuardHelper(t *testing.T) {
+	repo := os.Getenv("KVASIR_REBUILD_CRASH_REPO")
+	if repo == "" {
+		t.Skip("subprocess helper")
+	}
+	ad, ev := buildCrashAdapter(t, repo, rebuildCrashRunner{})
+	e, err := ad.registry.Acquire(Entry{LogicalName: "owner", Family: "claude", Role: RoleOwner, Stm: "STM-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ad.registry.Release(e.Key, e.InvocationID, "saved-id"); err != nil {
+		t.Fatal(err)
+	}
+	t.Fatalf("unexpected survival: %v", ad.HandleWake(t.Context(), ev))
+}
+
+func buildCrashAdapter(t *testing.T, repo string, runner Runner) (*WorkerAdapter, watch.WakeEvent) {
+	t.Helper()
+	reg, cs := mustOpenRegistryAndCtx(t, repo)
+	fb := &fakeBus{
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		snap: bus.Snapshot{
+			Bus:      model.Bus{Mode: model.ModeStrict},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
+		},
+	}
+	p, err := BuiltinProvider("claude", filepath.Join(repo, "fake-provider"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+	return NewWorkerAdapter(repo, fb, reg, cs, p, runner), ev
+}
+
+func TestRebuildStartupGuardHoldsCapacityAfterWrapperKill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("ExtraFiles flock inheritance is Unix-only (GR-56)")
+	}
+	repo := t.TempDir()
+	marker := filepath.Join(repo, "competitor")
+	if err := os.WriteFile(filepath.Join(repo, "fake-provider"), []byte("#!/bin/sh\necho launched >> "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ad, ev := buildCrashAdapter(t, repo, nil)
+	pid := spawnKilledRebuildWrapper(t, repo)
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrCapacityFull) {
+		t.Fatalf("GR-71: competing wake during rebuild startup got %v, want ErrCapacityFull", err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("GR-71: competitor launched while rebuild child %d survived", pid)
+	}
+	waitPIDExit(t, pid)
+	if err := ad.HandleWake(t.Context(), ev); err != nil {
+		t.Fatalf("GR-71: wake did not recover after rebuild child exited: %v", err)
+	}
+}
+
+func spawnKilledRebuildWrapper(t *testing.T, repo string) int {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestRebuildStartupGuardHelper$")
+	cmd.Env = append(os.Environ(), "KVASIR_REBUILD_CRASH_REPO="+repo)
+	out, err := cmd.Output()
+	var x *exec.ExitError
+	if !errors.As(err, &x) || x.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("wrapper err=%v stdout=%s", err, out)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || !pidAlive(pid) {
+		t.Fatalf("replacement child pid=%d err=%v", pid, err)
+	}
+	return pid
+}
+
+func waitPIDExit(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for pidAlive(pid) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pidAlive(pid) {
+		t.Fatalf("child %d did not exit in time", pid)
 	}
 }
