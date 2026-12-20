@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -660,6 +661,9 @@ func (b *Bus) commitGreenLand(
 	out *model.Stimulus,
 ) error {
 	ref := targetRef(state.TargetBranch)
+	if err := b.requireRefNotCheckedOut(ctx, ref); err != nil {
+		return err
+	}
 	stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: nil}
 	if err := b.store.saveStimulus(*stm); err != nil {
 		return err
@@ -691,6 +695,21 @@ func (b *Bus) commitGreenLand(
 	}
 	*out = *stm
 	return nil
+}
+
+func (b *Bus) requireRefNotCheckedOut(ctx context.Context, ref string) error {
+	holders, err := b.git.WorktreesWithRef(ctx, ref)
+	if err != nil {
+		return errConflict("KV-19", "refusing to advance %s: failed to inspect git worktrees: %v", ref, err)
+	}
+	if len(holders) == 0 {
+		return nil
+	}
+	return errConflict(
+		"KV-19",
+		"refusing to advance %s because it is checked out in worktree(s): %s; switch or detach that checkout (e.g. `git -C %q checkout --detach` or switch to a working branch) and retry `kvasir land`",
+		ref, strings.Join(holders, ", "), holders[0],
+	)
 }
 
 func (b *Bus) commitRedLand(

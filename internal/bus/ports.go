@@ -54,6 +54,7 @@ type GitRepo interface {
 	MergeInWorktree(ctx context.Context, base model.CommitHash, others []model.CommitHash) (MergeResult, error)
 	UpdateRef(ctx context.Context, ref string, commit model.CommitHash) error
 	CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error
+	WorktreesWithRef(ctx context.Context, ref string) ([]string, error)
 	CreateWorktree(ctx context.Context, branch string, base model.CommitHash) error
 	RemoveWorktree(ctx context.Context, branch string) error
 	DeleteRef(ctx context.Context, ref string) error
