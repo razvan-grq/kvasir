@@ -1,6 +1,11 @@
 # Run only in an isolated clone. Open the stimulus with --actor codex.
 target_branch = "candidate"
-integration_cmd = ["sh", "-ec", "golangci-lint run ./cmd/... ./internal/... && go test -count=1 ./cmd/... ./internal/..."]
+# Login shells can put an incompatible system Go ahead of the prepared tools.
+integration_cmd = ["sh", "-ec", '''
+test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
+bin="$KVASIR_REPO/../bin"
+"$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 ./cmd/... ./internal/...
+''']
 risk_paths = []
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }

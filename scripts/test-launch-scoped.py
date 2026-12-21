@@ -55,6 +55,8 @@ def fake_provider(name):
                "--kind", "tiebreak", "--parent", "H-1", "--exclude", "gemini,claude",
                "--write", "foo_test.go", "--actor", "codex")
         elif wake == "review_settled":
+            # Simulate a login shell putting incompatible tools before RUN/bin.
+            env["PATH"] = str(repo.parent / "shadow") + os.pathsep + env["PATH"]
             if env.get("TEST_RED"):
                 result = subprocess.run(["kvasir", "settle", "--id", "H-1", "--actor", "codex"],
                                         text=True, capture_output=True, timeout=30)
@@ -100,11 +102,17 @@ def prepare(run, src):
     bindir, repo = run / "bin", run / "repo"
     bindir.mkdir()
     repo.mkdir()
+    goroot = Path(call("go", "env", "GOROOT", cwd=src))
     for binary, package in (("kvasir", "./cmd/kvasir"), ("t1stub", "./cmd/kvasir/testdata/t1stub")):
         call("go", "build", "-buildvcs=false", "-o", bindir / binary, package, cwd=src)
     shutil.copy(src / "scripts/launch-scoped", bindir)
-    shutil.copy(src / "scripts/scoped-lint", bindir / "golangci-lint")
-    (bindir / "golangci-lint").chmod(0o700)
+    shadow = run / "shadow"
+    shadow.mkdir()
+    for tool in ("go", "golangci-lint"):
+        shutil.copy(src / "scripts/scoped-lint", bindir / tool)
+        (bindir / tool).chmod(0o700)
+        (shadow / tool).write_text("#!/bin/sh\necho unexpected system tool >&2\nexit 99\n")
+        (shadow / tool).chmod(0o700)
     lint = bindir / "golangci-lint.real"
     lint.write_text("""#!/bin/sh
 set -eu
@@ -139,12 +147,29 @@ fi
     call("git", "config", "user.email", "fixture@example.invalid")
     Path("go.mod").write_text("module example.invalid/fixture\n\ngo 1.27.5\n")
     Path("foo.go").write_text("package p\nfunc T1Ready() bool { return false }\n")
+    Path("temp_test.go").write_text("""package p
+
+import (
+    "os"
+    "testing"
+)
+
+func TestSandboxTemp(t *testing.T) {
+    if os.TempDir() != os.Getenv("EXPECTED_TMP") {
+        t.Fatal("Go tests must inherit the sandbox temp directory for demo isolation")
+    }
+}
+""")
+    os.environ.update(TMPDIR=str(run), EXPECTED_TMP=str(run))
     cfg = (src / "docs/examples/self-hosted/kvasir.toml").read_text()
     Path("kvasir.toml").write_text(cfg.replace("./cmd/... ./internal/...", "./..."))
-    call("git", "add", "foo.go", "go.mod", "kvasir.toml")
+    call("git", "add", "foo.go", "temp_test.go", "go.mod", "kvasir.toml")
     call("git", "commit", "-qm", "test(cli): set up offline rehearsal")
     call("git", "switch", "-q", "--detach")
     kv("init", "--branch", "candidate")
+    tools = repo / ".kvasir/go-env"
+    tools.mkdir()
+    (tools / "go").symlink_to(goroot, target_is_directory=True)
     kv("open", "--stm", STM, "--actor", "codex")
     publish("source", provenance="local fixture", owner_objective="Implement T1Ready.",
             acceptance_cases=["T1Ready returns true"])
@@ -218,6 +243,8 @@ def rehearse(run):
     stimulus = state["Stimuli"][0]
     review = run / "repo/.kvasir/worktrees/kvasir__STM-1__V-1__e1"
     assert not list((run / "repo/.kvasir").glob("tool.*"))
+    if not os.environ.get("TEST_RED"):
+        assert (run / "repo/.kvasir/go-build/codex/home").is_dir()
     assert (review / "foo_test.go").is_file()
     assert "locked Kvasir scoped review" in call("git", "worktree", "list", "--porcelain")
     if os.environ.get("TEST_RED"):
@@ -247,8 +274,10 @@ if __name__ == "__main__":
         fake_provider(Path(__file__).name)
     else:
         start = Path.cwd()
+        original_env = os.environ.copy()
         for tie, red in (("", ""), ("yes", ""), ("", "yes")):
-            os.environ.update(TEST_TIE=tie, TEST_RED=red)
+            os.environ.clear()
+            os.environ.update(original_env, TEST_TIE=tie, TEST_RED=red)
             with tempfile.TemporaryDirectory(prefix="kvasir scoped ") as tmp:
                 try:
                     rehearse(Path(tmp).resolve())

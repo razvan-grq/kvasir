@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install as RUN/bin/go and RUN/bin/golangci-lint next to golangci-lint.real.
-# Only these commands and their children get the disposable HOME and TMPDIR.
+# Only these commands and their children get the disposable HOME.
 set -eu
 bin=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$bin/../repo" && pwd -P)
@@ -19,7 +19,9 @@ if test "${0##*/}" = go; then
     test "$GOCACHE" = "${home%/home}"
     test ! -L "$home"
     mkdir -p "$home"
-    export HOME="$home" GOPATH="$home/go" TMPDIR="$home/" TMP="$home" TEMP="$home"
+    # Keep the sandbox's own temporary directory. The demo isolation tests
+    # deliberately reject scratch space anywhere inside a Git checkout.
+    export HOME="$home" GOPATH="$home/go"
     exec "$GOROOT/bin/go" "$@"
 fi
 home=$(mktemp -d "$repo/.kvasir/tool.XXXXXXXX")

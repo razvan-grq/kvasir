@@ -75,13 +75,15 @@ printf 'Run directory %s\n' "$run"
 
 Before a live dispatch, follow the [preflight](../../WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight). Check fresh and resumed turns in a disposable fixture, including Git staging, scoped commits, report publication and denial of a write outside the run. Check quotas. Keep `candidate` free in every worktree.
 
-Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [Go and lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain and confines temporary files to the run. Go keeps its home alongside each family's cache for the lifetime of the run. Lint uses a temporary home for each invocation. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` and `go test` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
+Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [Go and lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain. Go keeps its home alongside each family's cache for the lifetime of the run. Go tests inherit the sandbox's temporary directory, which must be outside any Git checkout for demo isolation. Lint uses a temporary home and scratch directory inside the run for each invocation. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` and `go test` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
 
 The launcher takes a Git worktree lock before Claude starts to prevent partial deletion during review delivery. The supervisor retains the review tree for inspection. After landing, save evidence and follow the [workspace cleanup rules](../../../AGENTS.md). Only release the launcher's own lock after the provider has stopped and the tree is confirmed safe to remove. Preserve unrelated locks, unique files and uncertain paths. Never force removal.
 
 ## Owner instructions
 
-Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. Open it with `--actor codex`. Publish the source and each brief before delegation. Include the following review policy in the owner instructions.
+Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. Open it with `--actor codex`. Publish the source and each brief before delegation. Use a non-login shell to preserve the prepared PATH. The integration command verifies its worktree and invokes both wrappers directly, even when a login shell puts a different Go first. Kvasir supplies `KVASIR_REPO` on owner wakes. For manual settlement in this example, export `KVASIR_REPO="$run/repo"` in the prepared shell first.
+
+Include the following review policy in the owner instructions.
 
 - Delegate implementation to Gemini. Give concurrent claims disjoint scopes. Require Claude verification on each delivery, excluding Gemini and Codex from the verify handoff.
 - A rejection normally goes back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
