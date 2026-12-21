@@ -134,7 +134,7 @@ type ExecNotifier struct {
 
 // Wake executes family's configured wake_cmd with legacy reason env vars.
 func (n ExecNotifier) Wake(ctx context.Context, family model.FamilyID, cmd []string, reason string) error {
-	return n.exec(ctx, cmd, "KVASIR_FAMILY="+string(family), "KVASIR_WAKE_REASON="+reason)
+	return n.runWake(ctx, cmd, []string{"KVASIR_FAMILY=" + string(family), "KVASIR_WAKE_REASON=" + reason})
 }
 
 // Notify executes notify_cmd with reason passed via KVASIR_NOTIFY_REASON.
@@ -144,7 +144,7 @@ func (n ExecNotifier) Notify(ctx context.Context, cmd []string, reason string) e
 
 // WakeEvent implements StructuredNotifier, passing legacy and machine-readable env vars.
 func (n ExecNotifier) WakeEvent(ctx context.Context, ev WakeEvent, cmd []string) error {
-	return n.exec(ctx, cmd, ev.EnvVars()...)
+	return n.runWake(ctx, cmd, ev.EnvVars())
 }
 
 // NotifyAlert implements StructuredNotifier for halt and escalation alert commands.
@@ -808,6 +808,14 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
 		return
 	}
+	// GR-78: authoritative incomplete/post-check failures on ready worker wakes never retry in a loop.
+	// Owner wakes, alerts, and ordinary failures quoting those strings keep normal retry behavior.
+	if isIncompleteTurnError(job, err) {
+		st.exhausted = true
+		w.logf("watch: %s incomplete turn (no automatic retry; existing lease sweep governs reoffer): %s\n",
+			job.ev.Key, err)
+		return
+	}
 	// GR-60: busy sessions/capacity stay pending without consuming retry budget.
 	if isBusyError(err) {
 		st.nextRetryNs = now + int64(w.retryBackoff)
@@ -824,14 +832,6 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 		st.nextRetryNs = now + int64(backoff)
 		w.logf("watch: %s deferred (context_missing); publish matching source/brief; retry in %s: %s\n",
 			job.ev.Key, backoff, err)
-		return
-	}
-	// GR-78: authoritative incomplete/post-check failures on ready worker wakes never retry in a loop.
-	// Owner wakes, alerts, and ordinary failures quoting those strings keep normal retry behavior.
-	if isIncompleteTurnError(job, err) {
-		st.exhausted = true
-		w.logf("watch: %s incomplete turn (no automatic retry; existing lease sweep governs reoffer): %s\n",
-			job.ev.Key, err)
 		return
 	}
 	st.attempts++
@@ -853,6 +853,9 @@ func (w *Watcher) logf(format string, args ...any) {
 }
 
 func isBusyError(err error) bool {
+	if _, ok := resultRule(err); ok {
+		return hasExitCode(err, bus.ExitLockBusy)
+	}
 	if errors.Is(err, ErrBusy) {
 		return true
 	}
@@ -868,6 +871,9 @@ func isBusyError(err error) bool {
 }
 
 func isContextMissingError(err error) bool {
+	if rule, ok := resultRule(err); ok {
+		return rule == "CONTEXT_MISSING" && hasExitCode(err, bus.ExitConflict)
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "context_missing") ||
 		strings.Contains(msg, "required source or brief missing")
@@ -877,7 +883,7 @@ func isIncompleteTurnError(job dispatchJob, err error) bool {
 	if job.isAlert || job.ev.Type != WakeReady || err == nil {
 		return false
 	}
-	rule, ok := trailingCLIRule(err.Error())
+	rule, ok := authoritativeCLIRule(err)
 	if !ok {
 		return false
 	}
@@ -886,7 +892,7 @@ func isIncompleteTurnError(job dispatchJob, err error) bool {
 }
 
 func incompleteOwnerDecisionReason(job dispatchJob, err error) (string, bool) {
-	if job.isAlert || job.ev.Type != WakeReviewSettled || err == nil {
+	if job.isAlert || job.ev.Type == WakeReady || err == nil {
 		return "", false
 	}
 	rule, ok := authoritativeCLIRule(err)

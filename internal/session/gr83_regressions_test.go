@@ -226,6 +226,8 @@ func TestGR83StaleConcurrentAndKV18Cases(t *testing.T) {
 		{"optional_review_does_not_gate", false, func(*bus.Snapshot) {}, nil},
 		{"governing_tiebreak_supersedes_verify", true, func(s *bus.Snapshot) {
 			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffSettled, BaseCommit: fix, DeliveredCommit: &tbCommit, Verdict: &approve, Evidence: model.Evidence{Fidelity: model.FidelityReproduced}})
+			// KV-18 gives the tiebreak precedence even if verify appears last.
+			s.Handoffs[1], s.Handoffs[2] = s.Handoffs[2], s.Handoffs[1]
 		}, nil},
 		{"dlq_tiebreak_falls_back_to_verify", true, func(s *bus.Snapshot) {
 			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &parentID, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffDLQ, BaseCommit: fix})
@@ -342,4 +344,108 @@ func assertGR83OrdinaryErrorWithMarker(t *testing.T) {
 	if d.BusOutcome != "owner_error" {
 		t.Fatalf("expected owner_error, got %q", d.BusOutcome)
 	}
+}
+
+func ownerWakeFixture(typ watch.WakeType) (watch.WakeEvent, bus.Snapshot) {
+	s := gr83BaseSnap(model.ModeCruise, model.VerdictApprove, true)
+	ev := watch.WakeEvent{Type: typ, Family: s.Stimuli[0].Owner, Stm: s.Stimuli[0].ID}
+	s.Handoffs = s.Handoffs[:1]
+	h := &s.Handoffs[0]
+	head := s.Stimuli[0].TestedCommit
+	if typ == watch.WakeLandReady || typ == watch.WakeFailedLand {
+		h.Status = model.HandoffSettled
+		if typ == watch.WakeFailedLand {
+			s.Stimuli[0].FailedLandCommit = &head
+		}
+		return ev, s
+	}
+	// Deliberately omit optional wake fields. The live tuple binds the check.
+	ev.HandoffID = h.ID
+	if typ == watch.WakeFailedSettle {
+		h.FailedSettleHead = &head
+	}
+	if typ == watch.WakeDLQ {
+		h.Status, h.DeliveredCommit = model.HandoffDLQ, nil
+	}
+	return ev, s
+}
+
+func checkOwnerExit(t *testing.T, ev watch.WakeEvent, pre, post bus.Snapshot, want error) {
+	t.Helper()
+	sb := &seqBus{
+		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+		snaps:   []bus.Snapshot{pre, pre, post},
+	}
+	fr := &fakeRunner{results: []ExecResult{{Started: true}}}
+	ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
+	ad.bus = sb
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, want) || len(fr.calls) != 1 {
+		t.Fatalf("want one invocation and %v, got %d calls and %v", want, len(fr.calls), err)
+	}
+	d, _ := readLatestDiag(t, reg)
+	if want != nil && (d.BusOutcome != "incomplete_owner_decision" || d.HandoffID != ev.HandoffID) {
+		t.Fatalf("missing incomplete owner diagnostic for %s: %+v", ev.Type, d)
+	}
+}
+
+func TestOwnerZeroExitRequiresDecision(t *testing.T) {
+	for _, typ := range []watch.WakeType{watch.WakeDelivered, watch.WakeDLQ, watch.WakeFailedSettle, watch.WakeLandReady, watch.WakeFailedLand} {
+		t.Run(string(typ), func(t *testing.T) {
+			ev, pre := ownerWakeFixture(typ)
+			_, post := ownerWakeFixture(typ)
+			post.Bus.Seq++
+			post.Handoffs = append(post.Handoffs, model.Handoff{ID: "OTHER", Stm: "OTHER", Kind: model.KindImplement, Status: model.HandoffReady})
+			checkOwnerExit(t, ev, pre, post, ErrIncompleteOwnerDecision)
+		})
+	}
+}
+
+func TestOwnerDecisionProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		typ    watch.WakeType
+		change func(*bus.Snapshot)
+	}{
+		{"new_delivery_epoch", watch.WakeDelivered, func(s *bus.Snapshot) { s.Handoffs[0].ClaimEpoch++ }},
+		{"new_delivery_commit", watch.WakeDelivered, func(s *bus.Snapshot) { c := model.CommitHash("other"); s.Handoffs[0].DeliveredCommit = &c }},
+		{"new_land_head", watch.WakeLandReady, func(s *bus.Snapshot) { s.Stimuli[0].TestedCommit = "new" }},
+		{"failed_settle_reworked", watch.WakeFailedSettle, func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffReady; s.Handoffs[0].Round++ }},
+		{"failed_land_escalated", watch.WakeFailedLand, func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated }},
+		{"dlq_replacement", watch.WakeDLQ, func(s *bus.Snapshot) {
+			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-new", Stm: s.Stimuli[0].ID, Kind: model.KindImplement, Status: model.HandoffReady})
+		}},
+		{"review_delegated", watch.WakeDelivered, func(s *bus.Snapshot) {
+			*s = gr83BaseSnap(model.ModeCruise, model.VerdictApprove, true)
+			s.Handoffs[1].Status = model.HandoffReady
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev, pre := ownerWakeFixture(tc.typ)
+			_, post := ownerWakeFixture(tc.typ)
+			tc.change(&post)
+			checkOwnerExit(t, ev, pre, post, nil)
+		})
+	}
+}
+
+func TestOwnerDeliveredWithSettledReview(t *testing.T) {
+	ev, _ := ownerWakeFixture(watch.WakeDelivered)
+	s := gr83BaseSnap(model.ModeCruise, model.VerdictApprove, true)
+	checkOwnerExit(t, ev, s, s, nil)
+	s.Handoffs[0].RequiresVerify = false
+	checkOwnerExit(t, ev, s, s, ErrIncompleteOwnerDecision)
+}
+
+func TestOwnerDLQReviewParentRework(t *testing.T) {
+	ev := gr83ReviewEvent()
+	ev.Type = watch.WakeDLQ
+	pre := gr83BaseSnap(model.ModeCruise, model.VerdictApprove, true)
+	pre.Handoffs[1].Status = model.HandoffDLQ
+	pre.Handoffs[1].DeliveredCommit, pre.Handoffs[1].Verdict = nil, nil
+	checkOwnerExit(t, ev, pre, pre, ErrIncompleteOwnerDecision)
+	post := pre
+	post.Handoffs = []model.Handoff{pre.Handoffs[0], pre.Handoffs[1]}
+	post.Handoffs[0].Round++
+	post.Handoffs[0].Status = model.HandoffReady
+	checkOwnerExit(t, ev, pre, post, nil)
 }

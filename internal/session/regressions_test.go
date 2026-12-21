@@ -331,8 +331,13 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		{Started: true, Stdout: []byte(`{"session_id":"owner-rebuilt"}`)},
 	}}
 	ad.runner = frValid
-	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}); err != nil {
-		t.Fatalf("GR-69: valid decision should recover, got %v", err)
+	// A different integration head at rebuild must bind the second attempt.
+	rebuilt := fb.snap
+	rebuilt.Stimuli = slices.Clone(fb.snap.Stimuli)
+	rebuilt.Stimuli[0].TestedCommit = "c2"
+	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, rebuilt, rebuilt}}
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}); !errors.Is(err, ErrIncompleteOwnerDecision) {
+		t.Fatalf("GR-69: rebuilt session should report the unchanged delivered decision, got %v", err)
 	}
 	if len(frValid.calls) != 2 {
 		t.Fatalf("GR-69: expected 2 calls (resume + valid rebuild), got %d", len(frValid.calls))
@@ -579,7 +584,7 @@ func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 	}
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"strict-sid"}`)}}}
 	ad, _, _ := setupAdapter(t, fb, fr, "claude")
-	if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 1 {
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 1 {
 		t.Fatalf("GR-74: strict mode initial owner wake failed (err=%v calls=%d)", err, len(fr.calls))
 	}
 
@@ -588,7 +593,7 @@ func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 		{Started: true, Stdout: []byte(`{"session_id":"strict-rebuilt"}`)},
 	}}
 	ad.runner = frRebuild
-	if err := ad.HandleWake(t.Context(), ev); err != nil || len(frRebuild.calls) != 2 {
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(frRebuild.calls) != 2 {
 		t.Fatalf("GR-74: strict mode authorized rebuild failed (err=%v calls=%d)", err, len(frRebuild.calls))
 	}
 
@@ -729,7 +734,7 @@ func TestEachProviderRebuildsOnceOnCapturedLossLine(t *testing.T) {
 			ad, _, reg := setupAdapter(t, fb, fr, string(tc.fam))
 			seedOwnerSessionID(t, reg, tc.fam, id)
 			ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: tc.fam, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
-			if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 2 {
+			if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 2 {
 				t.Fatalf("GR-76 (%s): expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
 			}
 			if !slices.Contains(fr.calls[0].args, id) || slices.Contains(fr.calls[1].args, id) {
@@ -864,7 +869,7 @@ func TestRebuildStartupGuardHoldsCapacityAfterWrapperKill(t *testing.T) {
 		t.Fatalf("GR-71: competitor launched while rebuild child %d survived", pid)
 	}
 	waitPIDExit(t, pid)
-	if err := ad.HandleWake(t.Context(), ev); err != nil {
+	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) {
 		t.Fatalf("GR-71: wake did not recover after rebuild child exited: %v", err)
 	}
 }

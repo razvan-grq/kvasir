@@ -33,6 +33,7 @@ func TestGR78AndGR80CLIIncompleteAndCompletedTurn(t *testing.T) {
 	// Negative case: fake worker renews, edits foo.go, exits 0 without commit/report/deliver.
 	incomplete := filepath.Join(t.TempDir(), "incomplete.sh")
 	script := "#!/bin/sh\nset -eu\n" +
+		"test -z \"${KVASIR_WAKE_RESULT_FILE:-}\"\n" +
 		bin + " renew --id \"$KVASIR_HANDOFF_ID\" --actor \"$KVASIR_FAMILY\" --epoch \"$KVASIR_EPOCH\" >/dev/null\n" +
 		"echo 'partial edit' >> foo.go\n" +
 		"echo '{\"conversation_id\":\"conv-inc-1\",\"status\":\"SUCCESS\"}'\n"
@@ -219,8 +220,8 @@ func assertBoundaryOwnerRetry(t *testing.T, bin string) {
 	if len(rec.events) != 2 || rec.events[0].Type != watch.WakeDelivered {
 		t.Fatalf("GR-78 boundary owner: want 2 delivered attempts, got %+v (log=%s)", rec.events, logBuf.String())
 	}
-	if rec.errs[0] == nil || !strings.Contains(rec.errs[0].Error(), "error [INTERNAL]:") || rec.errs[1] != nil {
-		t.Fatalf("GR-78 boundary owner: want INTERNAL then nil, got %v / %v", rec.errs[0], rec.errs[1])
+	if rec.errs[0] == nil || !strings.Contains(rec.errs[0].Error(), "error [INTERNAL]:") || rec.errs[1] == nil || !strings.Contains(rec.errs[1].Error(), "INCOMPLETE_OWNER_DECISION") {
+		t.Fatalf("GR-78 boundary owner: want INTERNAL then incomplete owner decision, got %v / %v", rec.errs[0], rec.errs[1])
 	}
 }
 
@@ -229,6 +230,7 @@ func assertBoundaryWorkerIncomplete(t *testing.T, bin string) {
 	repo := setupBoundaryRepo(t, bin)
 	workerFake := filepath.Join(t.TempDir(), "worker.sh")
 	script := "#!/bin/sh\nset -eu\n" +
+		"test -z \"${KVASIR_WAKE_RESULT_FILE:-}\"\n" +
 		bin + " renew --id \"$KVASIR_HANDOFF_ID\" --actor \"$KVASIR_FAMILY\" --epoch \"$KVASIR_EPOCH\" >/dev/null\n" +
 		"echo 'partial' >> foo.go\n" +
 		"echo '{\"conversation_id\":\"conv-b1\",\"status\":\"SUCCESS\"}'\n"
@@ -239,7 +241,7 @@ func assertBoundaryWorkerIncomplete(t *testing.T, bin string) {
 	st := &boundaryStore{
 		cfg: model.Config{
 			Families: map[model.FamilyID]model.FamilyConfig{
-				fam: {MaxWIP: 1, WakeCmd: []string{bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", workerFake}},
+				fam: {MaxWIP: 1, WakeCmd: []string{bin, "--repo", repo, "--json", "wake-worker", "--provider", "gemini", "--bin", workerFake}},
 			},
 			Roles: model.RolesConfig{Implement: []model.FamilyID{fam}},
 		},

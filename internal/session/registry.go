@@ -37,8 +37,8 @@ var (
 	ErrAuthFailure             = errors.New("AUTH_FAILURE: provider authentication or permission failed")
 	ErrIncompleteTurn          = errors.New("INCOMPLETE_TURN: worker exited 0 while assignment remains claimed")
 	ErrPostCheckFailed         = errors.New("POST_CHECK_FAILED: unable to confirm assignment state after worker exit")
-	ErrIncompleteOwnerDecision = errors.New("INCOMPLETE_OWNER_DECISION: owner exited 0 while settled review decision remains actionable")
-	ErrOwnerPostCheckFailed    = errors.New("OWNER_POST_CHECK_FAILED: unable to confirm settled review decision state after owner exit")
+	ErrIncompleteOwnerDecision = errors.New("INCOMPLETE_OWNER_DECISION: owner exited 0 while decision remains actionable")
+	ErrOwnerPostCheckFailed    = errors.New("OWNER_POST_CHECK_FAILED: unable to confirm decision state after owner exit")
 )
 
 // Role distinguishes owner sessions from worker handoff roles.

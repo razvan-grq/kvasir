@@ -266,11 +266,22 @@ func parseWakeFlags(opts globalOpts, args []string) (string, string, session.Lau
 }
 
 func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
+	rule := "OK"
+	p := newPrinter(opts)
+	p.wakeRule = &rule
+	exit := runWakeWorker(ctx, opts, args, p)
+	if err := watch.WriteWakeResult(rule, exit); err != nil {
+		_, _ = fmt.Fprintf(opts.stderr, "wake result: %v\n", err)
+	}
+	return exit
+}
+
+func runWakeWorker(ctx context.Context, opts globalOpts, args []string, p printer) int {
 	provName, binOverride, launchFlags, ok := parseWakeFlags(opts, args)
 	if !ok {
+		*p.wakeRule = "USAGE"
 		return bus.ExitUsage
 	}
-	p := newPrinter(opts)
 	ev := wakeEventFromEnv()
 	if ev.Family == "" || ev.Type == "" {
 		return p.usageErr("KVASIR_FAMILY and KVASIR_WAKE_TYPE env vars are required", "Invoke via `kvasir watch`.")

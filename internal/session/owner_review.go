@@ -9,175 +9,124 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-// ownerReviewSnapshot captures the exact prelaunch settled-review decision tuple (GR-83).
-type ownerReviewSnapshot struct {
-	owner          model.FamilyID
-	stmID          model.StimulusID
-	reviewID       model.HandoffID
-	reviewKind     model.HandoffKind
-	reviewRound    int
-	reviewEpoch    model.ClaimEpoch
-	verdict        model.Verdict
-	parentID       model.HandoffID
-	parentRound    int
-	reviewedCommit model.CommitHash
+// ownerDecision binds a wake to the live tuple at launch, even when the hint
+// omitted the round, epoch or failed head. Ignore unrelated bus sequence changes.
+type ownerDecision struct {
+	wake            watch.WakeEvent
+	testedCommit    model.CommitHash
+	deliveredCommit model.CommitHash
+	parentID        model.HandoffID
+	reviewedCommit  model.CommitHash
+	verdict         model.Verdict
+	reoffers        int
+	implementations int
 }
 
-// captureOwnerReviewDecision snapshots the exact governing settled-review decision when
-// ev is a WakeReviewSettled wake and snap shows it is currently actionable.
-func captureOwnerReviewDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerReviewSnapshot {
-	if ev.Type != watch.WakeReviewSettled || !isActionableOwnerMode(snap.Bus.Mode) {
+// captureOwnerDecision runs after resolveOwnerDecision on the same snapshot.
+// A nil target means this wake can legitimately end without an owner action.
+func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision {
+	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
+	if !ok || ev.Type == "" {
 		return nil
 	}
-	stm, ok := activeOwnedStimulus(snap, ev)
+	d := &ownerDecision{wake: ev}
+	if ev.Type == watch.WakeLandReady || ev.Type == watch.WakeFailedLand {
+		d.testedCommit = stm.TestedCommit
+		return d
+	}
+	h, ok := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
 	if !ok {
 		return nil
 	}
-	r, ok := findHandoffForStm(snap.Handoffs, stm.ID, ev.HandoffID)
-	if !ok || !handoffTupleMatches(r, ev) || !isSettledReviewForParent(r) {
+	d.bindHandoff(h)
+	if ev.Type == watch.WakeDLQ {
+		return d.captureDLQ(h, snap.Handoffs)
+	}
+	if ev.Type == watch.WakeReviewSettled {
+		return d.captureReview(stm, h, snap.Handoffs)
+	}
+	d.testedCommit = stm.TestedCommit
+	if ev.Type == watch.WakeDelivered && deliveryAwaitsReviewWake(h, snap.Handoffs) {
 		return nil
 	}
-	parent, ok := findHandoffForStm(snap.Handoffs, stm.ID, *r.ParentID)
-	if !ok || !isDeliveredParentMatchingReview(parent, r) {
+	return d
+}
+
+func (d *ownerDecision) bindHandoff(h model.Handoff) {
+	d.wake.Kind, d.wake.Round, d.wake.Epoch = h.Kind, h.Round, h.ClaimEpoch
+	if h.DeliveredCommit != nil {
+		d.deliveredCommit = *h.DeliveredCommit
+	}
+}
+
+// Active reviews block action. A required settled review has its own wake.
+func deliveryAwaitsReviewWake(h model.Handoff, all []model.Handoff) bool {
+	return model.HasActiveReview(h, all) || (h.RequiresVerify && model.GoverningReview(h, all) != nil)
+}
+
+func (d *ownerDecision) captureReview(stm model.Stimulus, r model.Handoff, all []model.Handoff) *ownerDecision {
+	parent, ok := findHandoffForStm(all, stm.ID, *r.ParentID)
+	if !ok || !parent.RequiresVerify || model.HasActiveReview(parent, all) {
 		return nil
 	}
-	return newOwnerReviewSnapshot(stm.Owner, stm.ID, r, parent)
-}
-
-func activeOwnedStimulus(snap bus.Snapshot, ev watch.WakeEvent) (model.Stimulus, bool) {
-	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
-	if !ok || stm.Status != model.StimulusActive || stm.Owner != ev.Family {
-		return model.Stimulus{}, false
+	if parent.FailedSettleHead != nil && *parent.FailedSettleHead == stm.TestedCommit {
+		return nil // WakeFailedSettle takes over.
 	}
-	return stm, true
-}
-
-func newOwnerReviewSnapshot(owner model.FamilyID, stmID model.StimulusID, r, parent model.Handoff) *ownerReviewSnapshot {
-	var verdict model.Verdict
+	if governing := model.GoverningReview(parent, all); governing == nil || governing.ID != r.ID {
+		return nil
+	}
+	d.parentID, d.reviewedCommit = parent.ID, r.BaseCommit
 	if r.Verdict != nil {
-		verdict = *r.Verdict
+		d.verdict = *r.Verdict
 	}
-	return &ownerReviewSnapshot{
-		owner:          owner,
-		stmID:          stmID,
-		reviewID:       r.ID,
-		reviewKind:     r.Kind,
-		reviewRound:    r.Round,
-		reviewEpoch:    r.ClaimEpoch,
-		verdict:        verdict,
-		parentID:       parent.ID,
-		parentRound:    parent.Round,
-		reviewedCommit: *parent.DeliveredCommit,
-	}
+	return d
 }
 
-func isSettledReviewForParent(r model.Handoff) bool {
-	return r.Status == model.HandoffSettled && r.Kind.IsReview() && r.ParentID != nil
-}
-
-func isDeliveredParentMatchingReview(parent, r model.Handoff) bool {
-	if parent.Status != model.HandoffDelivered || parent.Round != r.Round {
-		return false
+// DLQ records are terminal. Look for a new implementation on this stimulus
+// or a decision on the failed review's parent, which can settle or be reworked.
+func (d *ownerDecision) captureDLQ(h model.Handoff, all []model.Handoff) *ownerDecision {
+	d.reoffers = h.ReofferCount
+	if h.ParentID != nil {
+		parent, ok := findHandoffForStm(all, h.Stm, *h.ParentID)
+		if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
+			return nil
+		}
+		d.parentID, d.reviewedCommit = parent.ID, h.BaseCommit
 	}
-	return parent.DeliveredCommit != nil && *parent.DeliveredCommit == r.BaseCommit
+	for i := range all {
+		if all[i].Stm == h.Stm && all[i].Kind == model.KindImplement {
+			d.implementations++
+		}
+	}
+	return d
 }
 
-// evaluateOwnerReviewAfterExit verifies in one fresh bus.Status read whether target
-// remains actionable after a zero-exit review_settled owner turn (GR-83).
-func (a *WorkerAdapter) evaluateOwnerReviewAfterExit(
-	ctx context.Context,
-	target ownerReviewSnapshot,
-) (string, error) {
+func (d ownerDecision) String() string {
+	ev := d.wake
+	if ev.Type == watch.WakeReviewSettled {
+		return fmt.Sprintf("%s owner=%s review=%s/r%d/e%d verdict=%s parent=%s/r%d commit=%s",
+			ev.Stm, ev.Family, ev.HandoffID, ev.Round, ev.Epoch, verdictLabel(d.verdict), d.parentID, ev.Round, d.reviewedCommit)
+	}
+	if ev.HandoffID == "" {
+		return fmt.Sprintf("%s owner=%s wake=%s head=%s", ev.Stm, ev.Family, ev.Type, d.testedCommit)
+	}
+	return fmt.Sprintf("%s owner=%s wake=%s handoff=%s/r%d/e%d", ev.Stm, ev.Family, ev.Type, ev.HandoffID, ev.Round, ev.Epoch)
+}
+
+// evaluateOwnerAfterExit checks the launched decision against one fresh status.
+func (a *WorkerAdapter) evaluateOwnerAfterExit(ctx context.Context, target ownerDecision) (string, error) {
 	snap, err := a.bus.Status(ctx)
 	if err != nil {
-		return "owner_post_check_failed", fmt.Errorf(
-			"%w: %s review=%s/r%d/e%d parent=%s/r%d (%w)",
-			ErrOwnerPostCheckFailed, target.stmID, target.reviewID, target.reviewRound,
-			target.reviewEpoch, target.parentID, target.parentRound, err,
-		)
+		return "owner_post_check_failed", fmt.Errorf("%w: %s (%w)", ErrOwnerPostCheckFailed, target, err)
 	}
-	if !ownerReviewStillActionable(snap, target) {
+	if _, ok := resolveOwnerDecision(snap, target.wake, ""); !ok {
 		return "owner_exit_ok", nil
 	}
-	return "incomplete_owner_decision", fmt.Errorf(
-		"%w: %s owner=%s mode=%s review=%s/r%d/e%d verdict=%s parent=%s/r%d commit=%s",
-		ErrIncompleteOwnerDecision, target.stmID, target.owner, snap.Bus.Mode,
-		target.reviewID, target.reviewRound, target.reviewEpoch, verdictLabel(target.verdict),
-		target.parentID, target.parentRound, target.reviewedCommit,
-	)
-}
-
-func ownerReviewStillActionable(snap bus.Snapshot, target ownerReviewSnapshot) bool {
-	if !isActionableOwnerMode(snap.Bus.Mode) {
-		return false
+	current := captureOwnerDecision(snap, target.wake)
+	if current == nil || *current != target {
+		return "owner_exit_ok", nil
 	}
-	stm, ok := findStimulus(snap.Stimuli, target.stmID)
-	if !ok || stm.Status != model.StimulusActive || stm.Owner != target.owner {
-		return false
-	}
-	parent, ok := findHandoffForStm(snap.Handoffs, target.stmID, target.parentID)
-	if !ok || !parentAwaitsGoverningReview(stm, parent, target, snap.Handoffs) {
-		return false
-	}
-	r, ok := findHandoffForStm(snap.Handoffs, target.stmID, target.reviewID)
-	if !ok || !reviewMatchesTarget(r, target) {
-		return false
-	}
-	return isGoverningSettledReview(parent, target, snap.Handoffs)
-}
-
-func parentAwaitsGoverningReview(stm model.Stimulus, parent model.Handoff, target ownerReviewSnapshot, all []model.Handoff) bool {
-	if !parent.RequiresVerify || parent.Status != model.HandoffDelivered || parent.Round != target.parentRound {
-		return false
-	}
-	if parent.DeliveredCommit == nil || *parent.DeliveredCommit != target.reviewedCommit {
-		return false
-	}
-	// Failed-settle handoff now belongs to WakeFailedSettle, not WakeReviewSettled.
-	if parent.FailedSettleHead != nil && *parent.FailedSettleHead == stm.TestedCommit {
-		return false
-	}
-	return !model.HasActiveReview(parent, all)
-}
-
-func reviewMatchesTarget(r model.Handoff, target ownerReviewSnapshot) bool {
-	return r.Status == model.HandoffSettled &&
-		r.Kind == target.reviewKind &&
-		r.Round == target.reviewRound &&
-		r.ClaimEpoch == target.reviewEpoch &&
-		r.BaseCommit == target.reviewedCommit &&
-		r.ParentID != nil && *r.ParentID == target.parentID
-}
-
-// isGoverningSettledReview mirrors KV-18/TR-18: a settled tiebreak supersedes verify;
-// a dlq tiebreak is ignored so the settled verify remains governing.
-func isGoverningSettledReview(parent model.Handoff, target ownerReviewSnapshot, all []model.Handoff) bool {
-	var verifyID, tiebreakID model.HandoffID
-	for i := range all {
-		cand := &all[i]
-		if !isSettledReviewForParentCommit(parent, cand) {
-			continue
-		}
-		switch cand.Kind {
-		case model.KindTiebreak:
-			tiebreakID = cand.ID
-		case model.KindVerify:
-			verifyID = cand.ID
-		case model.KindImplement:
-		}
-	}
-	if tiebreakID != "" {
-		return target.reviewKind == model.KindTiebreak && target.reviewID == tiebreakID
-	}
-	return target.reviewKind == model.KindVerify && target.reviewID == verifyID
-}
-
-func isSettledReviewForParentCommit(parent model.Handoff, r *model.Handoff) bool {
-	if r.Status != model.HandoffSettled || !r.Kind.IsReview() || r.ParentID == nil {
-		return false
-	}
-	return *r.ParentID == parent.ID && r.Round == parent.Round &&
-		parent.DeliveredCommit != nil && r.BaseCommit == *parent.DeliveredCommit
+	return "incomplete_owner_decision", fmt.Errorf("%w: %s mode=%s", ErrIncompleteOwnerDecision, target, snap.Bus.Mode)
 }
 
 func verdictLabel(v model.Verdict) string {

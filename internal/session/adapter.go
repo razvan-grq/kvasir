@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
@@ -74,7 +76,10 @@ func (r OSRunner) RunWithPID(ctx context.Context, bin string, args []string, dir
 func (OSRunner) RunWithGuard(ctx context.Context, bin string, args []string, dir string, extraEnv []string, extraFiles []*os.File, onStart func(int)) ExecResult {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.Env = slices.DeleteFunc(append(os.Environ(), extraEnv...), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(key, watch.EnvWakeResult)
+	})
 	cmd.ExtraFiles = extraFiles
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -226,8 +231,8 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return nil
 	}
-	reviewDec := captureOwnerReviewDecision(freshSnap, ev)
-	_, _, err = a.invokeWithRebuildTracked(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil, reviewDec)
+	decision := captureOwnerDecision(freshSnap, ev)
+	_, _, err = a.invokeWithRebuildTracked(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil, decision)
 	return err
 }
 
@@ -439,7 +444,7 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	ev watch.WakeEvent,
 	prompt string,
 	assigned *model.Handoff,
-	reviewDec *ownerReviewSnapshot,
+	decision *ownerDecision,
 ) (bool, string, error) {
 	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
@@ -453,22 +458,22 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	finishAt := time.Now().UTC()
 	if err != nil {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-		diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+		diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
 		return false, diagRef, err
 	}
 	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
 	lost := res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res)
 	if lost {
-		if ok, refreshedPrompt, refreshedReview := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
-			_ = a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
+		if ok, refreshedPrompt, refreshedDecision := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
+			_ = a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
 			if err := a.registry.ClearChildPID(entry.Key, entry.InvocationID); err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 				return res.Started, "", err
 			}
 			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
 			entry.ProviderSessionID = ""
-			reviewDec = refreshedReview
+			decision = refreshedDecision
 			attempt = 2
 			rebuilt = true
 			lost = false
@@ -477,12 +482,12 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 			finishAt = time.Now().UTC()
 			if err != nil {
 				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+				diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
 				return res.Started, diagRef, err
 			}
 		}
 	}
-	return a.finishInvoke(ctx, entry, ev, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, assignedID, lost)
+	return a.finishInvoke(ctx, entry, ev, assigned, decision, attempt, rebuilt, startAt, finishAt, res, assignedID, lost)
 }
 
 func (a *WorkerAdapter) finishInvoke(
@@ -490,7 +495,7 @@ func (a *WorkerAdapter) finishInvoke(
 	entry Entry,
 	ev watch.WakeEvent,
 	assigned *model.Handoff,
-	reviewDec *ownerReviewSnapshot,
+	decision *ownerDecision,
 	attempt int,
 	rebuilt bool,
 	startAt, finishAt time.Time,
@@ -507,8 +512,8 @@ func (a *WorkerAdapter) finishInvoke(
 		}
 	}
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
-	outcome, postErr := a.evaluateAttemptOutcome(ctx, ev.Family, assigned, reviewDec, res.Err)
-	diagRef := a.persistAttemptDiagnostic(entry, assigned, reviewDec, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
+	outcome, postErr := a.evaluateAttemptOutcome(ctx, ev.Family, assigned, decision, res.Err)
+	diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
 	if res.Err != nil {
 		return res.Started, diagRef, res.Err
 	}
@@ -519,11 +524,11 @@ func (a *WorkerAdapter) evaluateAttemptOutcome(
 	ctx context.Context,
 	family model.FamilyID,
 	assigned *model.Handoff,
-	reviewDec *ownerReviewSnapshot,
+	decision *ownerDecision,
 	runErr error,
 ) (string, error) {
-	if assigned == nil && reviewDec != nil && runErr == nil {
-		return a.evaluateOwnerReviewAfterExit(ctx, *reviewDec)
+	if assigned == nil && decision != nil && runErr == nil {
+		return a.evaluateOwnerAfterExit(ctx, *decision)
 	}
 	return a.classifyDiagnosticOutcome(ctx, family, assigned, runErr), nil
 }
@@ -560,7 +565,7 @@ func (a *WorkerAdapter) classifyDiagnosticOutcome(
 func (a *WorkerAdapter) persistAttemptDiagnostic(
 	entry Entry,
 	assigned *model.Handoff,
-	reviewDec *ownerReviewSnapshot,
+	decision *ownerDecision,
 	attempt int,
 	rebuilt bool,
 	startedAt, finishedAt time.Time,
@@ -572,10 +577,10 @@ func (a *WorkerAdapter) persistAttemptDiagnostic(
 	if assigned != nil {
 		d.Round = assigned.Round
 		d.Epoch = assigned.ClaimEpoch
-	} else if reviewDec != nil {
-		d.HandoffID = reviewDec.reviewID
-		d.Round = reviewDec.reviewRound
-		d.Epoch = reviewDec.reviewEpoch
+	} else if decision != nil {
+		d.HandoffID = decision.wake.HandoffID
+		d.Round = decision.wake.Round
+		d.Epoch = decision.wake.Epoch
 	}
 	path, err := a.registry.writeDiagnostic(d)
 	if err != nil {
@@ -592,7 +597,7 @@ func (a *WorkerAdapter) reverifyBeforeRebuild(
 	ev watch.WakeEvent,
 	ctxDir string,
 	assigned *model.Handoff,
-) (bool, string, *ownerReviewSnapshot) {
+) (bool, string, *ownerDecision) {
 	snap, err := a.bus.Status(ctx)
 	if err != nil {
 		return false, "", nil
@@ -602,12 +607,12 @@ func (a *WorkerAdapter) reverifyBeforeRebuild(
 		if !ok {
 			return false, "", nil
 		}
-		return true, prompt, captureOwnerReviewDecision(snap, ev)
+		return true, prompt, captureOwnerDecision(snap, ev)
 	}
 	return a.reverifyWorkerBeforeRebuild(snap, ev.Family, assigned)
 }
 
-func (a *WorkerAdapter) reverifyWorkerBeforeRebuild(snap bus.Snapshot, family model.FamilyID, assigned *model.Handoff) (bool, string, *ownerReviewSnapshot) {
+func (a *WorkerAdapter) reverifyWorkerBeforeRebuild(snap bus.Snapshot, family model.FamilyID, assigned *model.Handoff) (bool, string, *ownerDecision) {
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
 		if h.ID != assigned.ID {

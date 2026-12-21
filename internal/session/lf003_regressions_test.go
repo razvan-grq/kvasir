@@ -208,6 +208,10 @@ func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	}
 	var logBuf bytes.Buffer
 	ad.logger = &logBuf
+	settled := fb.snap
+	settled.Handoffs = []model.Handoff{fb.snap.Handoffs[0]}
+	settled.Handoffs[0].Status = model.HandoffSettled
+	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, settled}}
 	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 1 {
 		t.Fatalf("GR-79: diagnostic write error must not hide success or replay (err=%v calls=%d)", err, len(fr.calls))
@@ -289,8 +293,8 @@ func TestGR78RebuildThenIncompleteAndOwnerWake(t *testing.T) {
 	// Owner wake does not apply worker same-claim incomplete check.
 	fb.snap.Handoffs[0].Status = model.HandoffDelivered
 	ad.runner = &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"owner-sid"}`)}}}
-	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2}); err != nil {
-		t.Fatalf("GR-78: owner wake must not trigger worker incomplete check: %v", err)
+	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2}); !errors.Is(err, ErrIncompleteOwnerDecision) || errors.Is(err, ErrIncompleteTurn) {
+		t.Fatalf("GR-78: owner wake must report the incomplete owner decision only: %v", err)
 	}
 }
 

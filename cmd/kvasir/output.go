@@ -30,9 +30,10 @@ type jsonErrorEnvelope struct {
 }
 
 type printer struct {
-	asJSON bool
-	stdout io.Writer
-	stderr io.Writer
+	wakeRule *string
+	asJSON   bool
+	stdout   io.Writer
+	stderr   io.Writer
 }
 
 func newPrinter(opts globalOpts) printer {
@@ -77,6 +78,9 @@ func (p printer) failWithData(err error, fix string, data any) int {
 }
 
 func (p printer) reportError(code int, body jsonErrorBody, data any) int {
+	if p.wakeRule != nil {
+		*p.wakeRule = body.Code
+	}
 	if p.asJSON {
 		p.writeErrorJSON(body, data)
 	} else {

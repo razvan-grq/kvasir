@@ -113,6 +113,7 @@ type cliErrorBodyWire struct {
 // execWakeError carries bounded stderr plus authoritative rule tokens parsed
 // while streaming without persisting raw stdout or full stderr (GR-83.2, GR-83.3).
 type execWakeError struct {
+	structured bool
 	err        error
 	stderr     string
 	stderrRule string
@@ -120,6 +121,9 @@ type execWakeError struct {
 }
 
 func (e *execWakeError) Error() string {
+	if e.structured {
+		return fmt.Sprintf("error [%s]: %s", e.stderrRule, e.err)
+	}
 	if e.stderr != "" {
 		if e.stderrRule != "" && !strings.Contains(e.stderr, "error ["+e.stderrRule+"]: ") {
 			return fmt.Sprintf("%s: error [%s]: %s", e.err, e.stderrRule, e.stderr)
