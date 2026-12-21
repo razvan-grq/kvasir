@@ -187,7 +187,7 @@ func (b *Bus) Rework(ctx context.Context, id model.HandoffID, actor model.Family
 		if err := validateRework(stm, h, actor); err != nil {
 			return err
 		}
-		return b.commitRework(&state, &h, actor, &out)
+		return b.commitRework(ctx, &state, stm, &h, actor, &out)
 	})
 	return out, err
 }
@@ -208,13 +208,21 @@ func validateRework(stm model.Stimulus, h model.Handoff, actor model.FamilyID) e
 	return nil
 }
 
-func (b *Bus) commitRework(state *model.Bus, h *model.Handoff, actor model.FamilyID, out *model.Handoff) error {
+func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stimulus, h *model.Handoff, actor model.FamilyID, out *model.Handoff) error {
 	all, err := b.store.listHandoffs(false)
 	if err != nil {
 		return err
 	}
 	if model.HasActiveReview(*h, all) {
 		return errConflict("KV-18", "cannot rework %s while a review is ready or claimed", h.ID)
+	}
+	var pinned model.CommitHash
+	if h.FailedSettleHead != nil {
+		pinned, err = b.integrationBase(ctx, stm)
+		if err != nil {
+			return err
+		}
+		h.BaseCommit = pinned
 	}
 	h.ReproducerCommit = model.RejectingReproducerCommit(*h, all)
 	h.Status = model.HandoffReady
@@ -231,6 +239,7 @@ func (b *Bus) commitRework(state *model.Bus, h *model.Handoff, actor model.Famil
 
 	wip, famWIP := computeWIP(h.Stm, all)
 	ev := b.baseEvent(state, model.VerbRework, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
+	ev.ReworkBase = pinned
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
 	txn := newTxn()
@@ -487,20 +496,24 @@ func (b *Bus) Reset(ctx context.Context, actor model.Actor) (model.Bus, error) {
 		// B-1 / KV-04 / KV-16: the reset event itself carries the clamped time;
 		// bus.last_now_ns then rebases to utcNow so only the following event may regress ts_ns.
 		clampedTs := busNow
-		// L8: rebase bus.last_now_ns without modifying existing handoff deadlines.
+		shift := busNow - utcNow
 		state.Seq++
 		state.LastNowNs = utcNow
+		state.ResumedAtNs = max(0, state.ResumedAtNs-shift)
 		state.DrainUntilNs = utcNow + cfg.Limits.DefaultClaimTTLS*1e9
 		_, famWIP := computeWIP("", all)
 		ev := model.Event{
-			Seq:       state.Seq,
-			TsNs:      clampedTs,
+			Seq:  state.Seq,
+			TsNs: clampedTs, ClockShiftNs: &shift,
 			Verb:      model.VerbReset,
 			Actor:     actor,
 			Mode:      state.Mode,
 			FamilyWIP: famWIP,
 		}
 		txn := newTxn()
+		if err := shiftDeadlines(txn, all, shift); err != nil {
+			return err
+		}
 		if err := txn.putBus(state); err != nil {
 			return err
 		}
@@ -563,4 +576,43 @@ func replaceInSlice(all []model.Handoff, updated model.Handoff) {
 			return
 		}
 	}
+}
+
+func (b *Bus) integrationBase(ctx context.Context, stm model.Stimulus) (model.CommitHash, error) {
+	head, err := b.git.Head(ctx, integrationRef(stm.ID))
+	if err != nil {
+		return "", err
+	}
+	if head != stm.TestedCommit && (stm.FailedLandCommit == nil || head != *stm.FailedLandCommit) {
+		return "", errConflict("KV-17", "integration head %s is not a recorded integration commit", head)
+	}
+	return head, nil
+}
+
+// Keep both relative TTL and the hard cap in the new clock domain.
+// An overdue lease stays overdue. Historical terminal timestamps stay intact.
+func shiftDeadlines(txn *txnRecord, all []model.Handoff, shift int64) error {
+	if shift == 0 {
+		return nil
+	}
+	for i := range all {
+		h := &all[i]
+		switch h.Status {
+		case model.HandoffClaimed:
+			if h.LeaseExpiresAtNs == nil || h.ClaimedAtNs == nil {
+				return errConflict("KV-14", "missing lease for %s", h.ID)
+			}
+			h.LeaseExpiresAtNs = int64Ptr(max(0, *h.LeaseExpiresAtNs-shift))
+			h.ClaimedAtNs = int64Ptr(*h.ClaimedAtNs - shift)
+		case model.HandoffReady:
+			h.ReadySinceNs = max(0, h.ReadySinceNs-shift)
+			h.ReadyAfterNs = max(0, h.ReadyAfterNs-shift)
+		case model.HandoffDelivered, model.HandoffSettled, model.HandoffEscalated, model.HandoffDLQ:
+			continue
+		}
+		if err := txn.putHandoff(*h); err != nil {
+			return err
+		}
+	}
+	return nil
 }

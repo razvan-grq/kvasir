@@ -31,7 +31,7 @@ func TestTraceRejectsInvalidTransitions(t *testing.T) {
 	rejectTrace(t, append(events[:2:2], escalated, claim))
 }
 
-func rejectTrace(t *testing.T, events []model.Event) {
+func encodedTrace(t *testing.T, events []model.Event) *bytes.Reader {
 	t.Helper()
 	var data []byte
 	for i := range events {
@@ -42,7 +42,19 @@ func rejectTrace(t *testing.T, events []model.Event) {
 		data = append(data, line...)
 		data = append(data, '\n')
 	}
-	if err := ValidateTrace(bytes.NewReader(data)); err == nil {
+	return bytes.NewReader(data)
+}
+
+func acceptLegacyTrace(t *testing.T, events []model.Event) {
+	t.Helper()
+	if err := ValidateTrace(encodedTrace(t, events)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rejectTrace(t *testing.T, events []model.Event) {
+	t.Helper()
+	if err := ValidateTrace(encodedTrace(t, events)); err == nil {
 		t.Errorf("accepted illegal event at %d", len(events))
 	}
 }
@@ -80,5 +92,20 @@ func TestDrainReadsOnlyRecentSuffix(t *testing.T) {
 	})
 	if allocs > 500 {
 		t.Errorf("scanned historical records: %.0f allocations", allocs)
+	}
+}
+
+func TestTraceRejectsNullExtensions(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
+	data, err := b.store.root.ReadFile(eventsFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"clock_shift_ns":null`, `"rework_base":null`, `"rework_base":""`} {
+		bad := bytes.Replace(data, []byte("{"), []byte("{"+field+","), 1)
+		if err := ValidateTrace(bytes.NewReader(bad)); err == nil {
+			t.Errorf("accepted %s", field)
+		}
 	}
 }

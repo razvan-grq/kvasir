@@ -683,6 +683,15 @@ func (b *Bus) deliveryDiff(ctx context.Context, h model.Handoff, delivered model
 	if !ok {
 		return DiffSummary{}, errConflict("KV-17", "delivered_commit %s does not descend from %s", delivered, prev)
 	}
+	if prev != h.BaseCommit {
+		ok, err := b.git.IsAncestor(ctx, h.BaseCommit, delivered)
+		if err != nil {
+			return DiffSummary{}, err
+		}
+		if !ok {
+			return DiffSummary{}, errConflict("KV-17", "delivery must also descend from pinned base %s", h.BaseCommit)
+		}
+	}
 	return b.git.Diff(ctx, h.BaseCommit, delivered)
 }
 
@@ -691,7 +700,7 @@ func checkDeliverScope(cfg model.Config, h, prior model.Handoff, diff DiffSummar
 		return errConflict("KV-17", "delivery base changed during diff")
 	}
 	if !model.ScopeContainsAllFiles(h.WriteScope, diff.TouchedWrite) {
-		return errConflict("KV-17", "touched_write escapes write_scope (reworkers must not merge integration)")
+		return errConflict("KV-17", "touched_write escapes write_scope relative to the pinned base")
 	}
 	if h.Kind.IsReview() && (!diff.AddedOnly || !model.TestPathsMatchAllFiles(cfg.Verify.TestPaths, diff.AllChangedFiles)) {
 		return errConflict("KV-17", "review commit may only add files (status A) under verify.test_paths")

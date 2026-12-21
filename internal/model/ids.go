@@ -1,4 +1,4 @@
-// Package model defines Kvasir Protocol 0.1.2's pure, zero-IO domain types,
+// Package model defines Kvasir Protocol 0.1.3's pure, zero-IO domain types,
 // algebraic evidence lattice (KV-09), integer escalation gate (KV-07),
 // zero-allocation lexical path scopes (KV-10), and review-gate predicates (KV-18).
 package model

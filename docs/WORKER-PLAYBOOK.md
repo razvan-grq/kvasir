@@ -1,6 +1,6 @@
 # Kvasir Worker Playbook (Headless Multi-Family Sessions)
 
-Shared operating guide for **Codex**, **Claude**, and **Gemini / Antigravity** workers participating in a Kvasir-coordinated stimulus (`spec/PROTOCOL-V2.md` `0.1.2`).
+Shared operating guide for **Codex**, **Claude**, and **Gemini / Antigravity** workers participating in a Kvasir-coordinated stimulus (`spec/PROTOCOL-V2.md` `0.1.3`).
 
 ## 1. Boundaries & Permissions
 - **Vendor isolation (`KV-02`):** Never read or write another family's private directory (`.claude/`, `.gemini/`, `.codex/`, etc.). Coordinate solely through `kvasir`, your assigned git worktree, and `KVASIR_CONTEXT_DIR`.
@@ -30,7 +30,7 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
 2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it):**
    - **Claude Code note (`GR-77`):** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
-   - Implement strictly within `write_scope`. **On rework**, do **not** merge `kvasir/<stm>/integration` into your branch (`KV-17`).
+   - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed settle the bus pins the integration head as `base_commit`. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver --verdict ""` with honest `evidence`.
 3. **Verifier / Tiebreaker (`<family>-<repo>-<stm>-verify-<id>` / `...-tiebreak-<id>`, fresh per review handoff):**
    - **Source-first rule:** Read `source.json`, acceptance cases, review brief, and the delivered git diff **before** reading the implementer's rationale. Initial review prompts intentionally omit implementation rationale.

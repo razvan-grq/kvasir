@@ -138,6 +138,8 @@ type EventHeader struct {
 	Mode         Mode             `json:"mode"`
 	StmWIP       *int             `json:"stm_wip"`
 	FamilyWIP    map[FamilyID]int `json:"family_wip"`
+	ClockShiftNs *int64           `json:"clock_shift_ns,omitzero"`
+	ReworkBase   CommitHash       `json:"rework_base,omitzero"`
 	Recovered    bool             `json:"recovered,omitzero"`
 }
 
@@ -161,6 +163,8 @@ type Event struct {
 	Mode         Mode             `json:"mode"`
 	StmWIP       *int             `json:"stm_wip"`
 	FamilyWIP    map[FamilyID]int `json:"family_wip"`
+	ClockShiftNs *int64           `json:"clock_shift_ns,omitzero"`
+	ReworkBase   CommitHash       `json:"rework_base,omitzero"`
 	Recovered    bool             `json:"recovered,omitzero"`
 
 	// claim-only field
@@ -211,6 +215,8 @@ func (e Event) header() EventHeader {
 		Mode:         e.Mode,
 		StmWIP:       e.StmWIP,
 		FamilyWIP:    e.FamilyWIP,
+		ClockShiftNs: e.ClockShiftNs,
+		ReworkBase:   e.ReworkBase,
 		Recovered:    e.Recovered,
 	}
 }

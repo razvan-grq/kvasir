@@ -33,7 +33,7 @@ type Options struct {
 	OnLockWait   LockWaitNotifier
 }
 
-// Bus coordinates Kvasir Protocol 0.1.2 state transitions against an *os.Root-confined .kvasir/ directory.
+// Bus coordinates Kvasir Protocol 0.1.3 state transitions against an *os.Root-confined .kvasir/ directory.
 type Bus struct {
 	dir     string
 	store   *store
@@ -232,7 +232,7 @@ func (b *Bus) LoadConfig(ctx context.Context) (model.Config, error) {
 	return cfg, err
 }
 
-// ValidateTraceFile validates .kvasir/events.jsonl against Protocol 0.1.2 (KV-25).
+// ValidateTraceFile validates .kvasir/events.jsonl against Protocol 0.1.3 (KV-25).
 func (b *Bus) ValidateTraceFile(ctx context.Context) (int, error) {
 	var count int
 	err := b.withBusLock(ctx, func() error {

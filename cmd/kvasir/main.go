@@ -1,4 +1,4 @@
-// Command kvasir is the thin dual human/agent CLI for Kvasir Protocol 0.1.2.
+// Command kvasir is the thin dual human/agent CLI for Kvasir Protocol 0.1.3.
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
-const version = "0.1.2"
+const version = "0.1.3"
 
 type globalOpts struct {
 	repo     string
@@ -65,7 +65,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if len(rest) > 1 {
 			return p.noArgUsage("version", rest[1:], "USAGE\n  kvasir version\n")
 		}
-		return p.ok(map[string]string{"version": version, "protocol": "0.1.2"}, "kvasir "+version+" (protocol 0.1.2)", "")
+		return p.ok(map[string]string{"version": version, "protocol": "0.1.3"}, "kvasir "+version+" (protocol 0.1.3)", "")
 	}
 	handlers := commandRegistry()
 	fn, ok := handlers[sub]
@@ -169,7 +169,7 @@ func readTargetBranchHint(repoDir string) string {
 }
 
 func printRootHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `kvasir — local-first, capability-routed multi-family coordination bus (Protocol 0.1.2)
+	_, _ = fmt.Fprint(w, `kvasir — local-first, capability-routed multi-family coordination bus (Protocol 0.1.3)
 
 USAGE
   kvasir [global flags] <command> [command flags]
@@ -188,7 +188,7 @@ GLOBAL FLAGS (before <command>)
 OPERATIONAL COMMANDS
   demo, init, status, watch, doctor, prune, session, context, wake-worker, version, help
 
-PROTOCOL VERBS (0.1.2)
+PROTOCOL VERBS (0.1.3)
   open, delegate, claim, renew, deliver, release, fail, rework,
   settle, land, escalate, halt, resume, reset
 

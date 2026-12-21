@@ -1,7 +1,7 @@
 --------------------------- MODULE KvasirProtocol ---------------------------
 (***************************************************************************)
 (* Formal TLA+ specification of the Kvasir v0.1 coordination bus kernel    *)
-(* (spec/PROTOCOL-V2.md 0.1.2, KV-01..KV-25).                              *)
+(* (spec/PROTOCOL-V2.md 0.1.3, KV-01..KV-25).                              *)
 (*                                                                         *)
 (* Models:                                                                 *)
 (*  - Stimulus lifecycle: open, delegate, two-phase settle & land          *)
@@ -61,6 +61,8 @@ CONSTANTS
     MutDropSettleBudgetRecheck, \* M16 (TR-04, TR-16, TR-24 / KV-19.1): skip h.child_budget == B_0 re-check on SettleCommit
     MutPreLockLandVerify,       \* M17 (TR-22 / KV-19.2): check land §4.2 guards before merge.lock without re-verifying on acquire
     MutDropEscalateFairness,    \* M18 (TR-26 / KV-24): drop stuck-only owner/human escalate fairness in SpecLiteral
+    MutKeepStaleBase,           \* Mut21: omit the failed-settle rework base advance
+    MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
     NULL                        \* TLC model value
 
 \* Fixed handoff identifier universe (extended by 1 slot only under MutUnboundedSlices)
@@ -274,7 +276,9 @@ BusStepTag(state_changed) ==
 
 RecoverPendingHead ==
     /\ pending_head # NULL
-    /\ IF pending_head.ref_written THEN
+    /\ IF (IF pending_head.op = "land_green"
+           THEN pending_head.commit \subseteq target_head
+           ELSE pending_head.commit = int_head) THEN
            /\ IF pending_head.op = "settle" THEN
                   LET hid == pending_head.hid IN
                   /\ h' = [h EXCEPT ![hid].status = "settled", ![hid].zombies = {}]
@@ -436,7 +440,9 @@ Renew(id) ==
     /\ h[id].status = "claimed"
     /\ h[id].holder_fault # "crashed"
     /\ (MutUnboundedRenew \/ h[id].renew_count < MaxRenewals)
-    /\ ~h[id].lease_fresh
+    \* Mut04 retains its historical expire/renew lasso. Ordinary renewals
+    \* can occur only before TickLease makes the lease expire.
+    /\ IF MutUnboundedRenew THEN ~h[id].lease_fresh ELSE h[id].lease_fresh
     /\ h' = [h EXCEPT
                 ![id].renew_count = IF @ <= MaxRenewals THEN @ + 1 ELSE @,
                 ![id].lease_fresh = TRUE]
@@ -446,7 +452,7 @@ Renew(id) ==
 
 \* §4.1 deliver (implement) by active holder — KV-07, KV-13, KV-14, KV-17 (including reflexive base_commit when is_noop)
 DeliverImplement(id, gate_fires, is_noop) ==
-    LET w_base == IF h[id].delivered_commit # NULL THEN h[id].delivered_commit ELSE h[id].base_commit
+    LET w_base == IF h[id].delivered_commit # NULL THEN h[id].delivered_commit \cup h[id].base_commit ELSE h[id].base_commit
         cmt    == IF is_noop THEN w_base ELSE w_base \cup {CommitAtom(id, h[id].round, h[id].claim_epoch)}
         req    == AllowReviews /\ (gate_fires \/ (bus_mode # "cruise") \/ (h[id].round > 1))
     IN
@@ -928,6 +934,8 @@ Rework(id) ==
                 ![id].round              = @ + 1,
                 ![id].child_budget       = 2,
                 ![id].requires_verify    = FALSE,
+                ![id].base_commit        = IF h[id].failed_settle_head # NULL /\ ~MutKeepStaleBase
+                                            THEN int_head ELSE @,
                 ![id].failed_settle_head = NULL,
                 ![id].claimed_by         = NULL,
                 ![id].lease_fresh        = FALSE,
@@ -998,6 +1006,20 @@ Resume(new_mode) ==
                    stm_status, slice_count, int_head, tested_commit,
                    failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
 
+ShiftDeadline(old, utc, due) ==
+    IF MutKeepDeadlines THEN due ELSE IF due < old - utc THEN 0 ELSE due - (old - utc)
+
+Remaining(due, now) == IF due > now THEN due - now ELSE 0
+
+\* Finite arithmetic refinement of the lease/backoff abstraction. Exercise both
+\* overdue and live deadlines, including a jump longer than a full TTL.
+KV16_ResetRemaining ==
+    \A old \in 0..4 : \A utc \in 0..old, due \in 0..8 :
+        Remaining(ShiftDeadline(old, utc, due), utc) = Remaining(due, old)
+
+\* Freshness is relative, so shifting the clock cannot extend or revive a lease.
+ResetLease(fresh) == ShiftDeadline(4, 1, IF fresh THEN 5 ELSE 4) > 1
+
 DrainStart ==
     /\ AllowDrain
     /\ pending_head = NULL
@@ -1005,11 +1027,12 @@ DrainStart ==
     /\ ~draining
     /\ (\E id \in AllIds : h[id].status = "claimed" \/ h[id].reoffer_count > 0)
     /\ draining' = TRUE
+    /\ h' = [id \in AllIds |-> [h[id] EXCEPT !.lease_fresh = ResetLease(@)]]
     /\ drain_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
     /\ last_op' = "env_drain"
     /\ UNCHANGED <<bus_mode, target_head, ext_drifted, halt_used, crash_used,
                    stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   failed_land_commit, pending_head, in_flight_merge, land_waiting>>
 
 DrainExpire ==
     /\ pending_head = NULL
@@ -1044,7 +1067,6 @@ InjectWorkerFault(id, fault) ==
 
 ExternalTargetAdvance ==
     /\ AllowTargetDrift
-    /\ pending_head = NULL
     /\ ~ext_drifted
     /\ stm_status = "active"
     /\ target_head' = target_head \cup {1}
@@ -1346,6 +1368,20 @@ SafetyInvariants ==
 -----------------------------------------------------------------------------
 (* Temporal Action Properties (KV-07, KV-21, KV-22, KV-23)                 *)
 -----------------------------------------------------------------------------
+
+KV16_ResetLeaseAction ==
+    (~draining /\ draining') =>
+       \A id \in AllIds : (h[id].status = "claimed" => h'[id].lease_fresh = h[id].lease_fresh)
+
+KV16_ResetLease == [][KV16_ResetLeaseAction]_vars
+
+KV17_ReworkBaseAction ==
+    \A id \in ImplIds :
+        (h[id].status = "delivered" /\ h'[id].status = "ready" /\ h'[id].round > h[id].round) =>
+            /\ h'[id].base_commit = (IF h[id].failed_settle_head # NULL THEN int_head ELSE h[id].base_commit)
+            /\ h'[id].delivered_commit = h[id].delivered_commit
+
+KV17_ReworkBase == [][KV17_ReworkBaseAction]_vars
 
 KV21_MonotonicEpochsAction ==
     \A id \in AllIds :

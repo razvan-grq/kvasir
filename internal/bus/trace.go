@@ -3,6 +3,7 @@ package bus
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -11,6 +12,7 @@ import (
 )
 
 type traceState struct {
+	failed      map[model.HandoffID]bool
 	nextSeq     model.Seq
 	lastTsNs    int64
 	prevHumanRs bool
@@ -34,6 +36,7 @@ func ValidateTrace(r io.Reader) error {
 		return fmt.Errorf("read trace: %w", err)
 	}
 	ts := traceState{
+		failed:   make(map[model.HandoffID]bool),
 		nextSeq:  1,
 		parents:  make(map[model.HandoffID]model.StimulusID),
 		epochs:   make(map[model.HandoffID]model.ClaimEpoch),
@@ -63,6 +66,9 @@ func (ts *traceState) checkLine(raw []byte) error {
 	if err := ts.checkEvent(ev); err != nil {
 		return err
 	}
+	if err := ts.checkProtocolFields(ev); err != nil {
+		return err
+	}
 	if err := ts.checkAndAdvanceTransition(ev); err != nil {
 		return err
 	}
@@ -89,6 +95,9 @@ var deliveryEventKeys = []string{
 func checkRequiredKeys(raw []byte, verb model.Verb) error {
 	var m map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	if err := checkExtensionKeys(m); err != nil {
 		return err
 	}
 	if err := requireKeys(m, baseEventKeys, verb); err != nil {
@@ -339,4 +348,42 @@ var allowedTransitions = map[transitionKey]bool{
 	{model.VerbHalt, "incident", "incident"}:     true,
 	{model.VerbResume, "incident", "cruise"}:     true,
 	{model.VerbResume, "incident", "strict"}:     true,
+}
+
+// Old records omit the optional 0.1.3 fields.
+func (ts *traceState) checkProtocolFields(ev model.Event) error {
+	if ev.ClockShiftNs != nil {
+		return ts.checkResetShift(ev)
+	}
+	return ts.checkReworkBase(ev)
+}
+
+func (ts *traceState) checkReworkBase(ev model.Event) error {
+	if ev.ReworkBase != "" && (ev.Verb != model.VerbRework || ev.HandoffID == nil || !ts.failed[*ev.HandoffID]) {
+		return fmt.Errorf("seq %d: rework_base without a failed settle", ev.Seq)
+	}
+	if ev.HandoffID != nil && (ev.Verb == model.VerbSettle || ev.Verb == model.VerbRework) {
+		ts.failed[*ev.HandoffID] = ev.Verb == model.VerbSettle && ev.IntegrationPassed != nil && !*ev.IntegrationPassed
+	}
+	return nil
+}
+
+func (ts *traceState) checkResetShift(ev model.Event) error {
+	shift := *ev.ClockShiftNs
+	if ev.Verb != model.VerbReset || ev.Actor != model.ActorHuman || ev.ReworkBase != "" || shift < 0 || shift > ev.TsNs {
+		return fmt.Errorf("seq %d: invalid clock_shift_ns", ev.Seq)
+	}
+	ts.prevHumanRs = false
+	ts.lastTsNs = ev.TsNs - shift
+	return nil
+}
+
+func checkExtensionKeys(m map[string]jsontext.Value) error {
+	if v, ok := m["clock_shift_ns"]; ok && v.Kind() != '0' {
+		return errors.New("clock_shift_ns must be a number")
+	}
+	if v, ok := m["rework_base"]; ok && (v.Kind() != '"' || len(v) <= 2) {
+		return errors.New("rework_base must be a non-empty string")
+	}
+	return nil
 }
