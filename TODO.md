@@ -56,7 +56,7 @@ The planned CLI work was then finished in manually coordinated implement, review
 
 <a id="exit-checks-and-stop-rule"></a>
 
-Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks for first use, repeatability, setup and diagnosis passed in a maintainer rehearsal recorded locally. Diagnosis passed subject to one open review finding (R1-04), and the compatibility check was not recorded separately. The paid live step, provider permissions and quota, cold dependency downloads and native Windows were not verified. The exit-check table, the frozen-runner rule and the five-day stop rule are in `git show 2a40408:TODO.md`.
+Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks were run on the first round's candidate and recorded locally. First use, repeatability and setup passed in a maintainer rehearsal. Diagnosis passed in fixture tests, subject to review finding R1-04, which was fixed later in `95c61c7` and `90729fd`. Compatibility passed under its original condition that protocol 0.1.2 stay frozen; protocol 0.1.3 has since replaced that condition. The paid live step, provider permissions and quota, cold dependency downloads and native Windows were not verified. The exit-check table, the frozen-runner rule and the five-day stop rule are in `git show 2a40408:TODO.md`.
 
 ### Step 3.5 coverage gaps
 
