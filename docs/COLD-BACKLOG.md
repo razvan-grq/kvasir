@@ -1,14 +1,17 @@
 # Kvasir cold backlog
 
-**All 15 ideas remain parked outside v0.1.** Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable. The [active plan](../TODO.md) governs implementation.
+The offline demo (CS-20), first-run instructions (CS-21) and parts of CS-14 and CS-22 moved to [Step 4A.5](../TODO.md#step-4a-5). The remaining work below stays parked. Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable.
 
 | Priority | When to revisit | Ideas in suggested order |
 |---|---|---|
 | [1](#1-watch-the-next-runs) | Watch the next runs | [CS-14 Permissions](#cs-14), [CS-02 Comparable evaluations](#cs-02), [CS-08 Brief fidelity](#cs-08) |
+| [1](#first-time-users) | Prepare for wider use and contributions | [CS-21 Compatibility](#cs-21), [CS-22 Contributor guidance](#cs-22), [CS-23 CI](#cs-23) |
 | [2](#2-compare-across-projects) | Compare equivalent work across projects | [CS-13 Review intensity](#cs-13), [CS-09 Model choice](#cs-09), [CS-11 Cost and quota](#cs-11) |
+| [2](#2-compare-across-projects) | Make a real trial reproducible | [CS-24 Case study and comparative results](#cs-24) |
 | [3](#3-investigate-recurring-interventions) | Investigate recurring interventions | [CS-07 Owner handover](#cs-07), [CS-06 Operator summaries](#cs-06), [CS-01 Subagent coordination](#cs-01) |
 | [4](#4-wait-for-reliable-outcomes) | Wait for enough adjudicated outcomes | [CS-05 Adaptive routing](#cs-05), [CS-12 Family pairing](#cs-12) |
 | [5](#5-wait-for-a-new-use-case-or-bottleneck) | Wait for a new use case or bottleneck | [CS-03 Planning handoffs](#cs-03), [CS-04 Exploration](#cs-04), [CS-10 SQLite](#cs-10), [CS-15 Trial collection](#cs-15) |
+| [5](#future-worker-options) | Wait for a workload that needs another execution environment or team | [CS-16 Local inference](#cs-16), [CS-17 Remote workers](#cs-17), [CS-25 Same-family team review](#cs-25), [CS-18 Cross-team approvals](#cs-18), [CS-19 Trusted peers](#cs-19) |
 
 Revisit an item only when its trigger appears in real [Step 4 runs](../TODO.md#b-measure-repeated-runs-across-projects) or later. Pair `events.jsonl` with the trial journal. Record failures before delegation in the journal even when no bus trace exists. Keep protocol 0.1.2 and the event schema frozen. Any proposal that changes either needs a separate owner decision.
 
@@ -18,9 +21,9 @@ LF-001 and LF-002 both stopped before delegation. Start by measuring what it tak
 
 <a id="cs-14"></a>
 
-### CS-14 · Project-specific permission discovery and preflight
+### CS-14 · Project-specific permission discovery
 
-A possible `kvasir preflight` would test required operations by project, role and provider in a disposable worktree, verify actual effects and propose narrowly scoped grants for operator approval. Never expand permissions automatically.
+[Step 4A.5](../TODO.md#step-4a-5) covers offline setup checks. Keep active permission probes parked. A future check could test required operations by project, role and provider in a disposable worktree, verify actual effects and propose narrowly scoped grants for operator approval. Never expand permissions automatically.
 
 - **Why wait** — LF-001 and LF-002 stopped before delegation on a single fixture. Provider defaults, quota and host restrictions can look like missing project permissions.
 - **Trigger** — Revisit if Step 4 trial journals and corresponding `events.jsonl` traces show recurring permission failures or repeated manual setup across projects. Include pre-delegation failures in the journal even when no trace exists. Compare affected operations, recovery, operator decisions and hands-on minutes across the next runs.
@@ -42,6 +45,45 @@ An immutable brief reference pinned at `delegate` could give `verify` and `tiebr
 
 - **Why wait** — Step 3.5 already supplies adapter-owned briefs outside the bus. Measure how often intent is lost and who can check it before proposing an optional protocol field or automated acceptance checks.
 - **Trigger** — Step 4 runs show slices that settle green yet miss what the owner asked for, or reviewers disagreeing about what was asked.
+
+<a id="first-time-users"></a>
+
+### First-time users
+
+<a id="cs-20"></a>
+
+**CS-20 · Offline demo** moved to [Step 4A.5](../TODO.md#step-4a-5).
+
+<a id="cs-21"></a>
+
+### CS-21 · Compatibility across environments
+
+The clean-clone walkthrough and live setup instructions moved to [Step 4A.5](../TODO.md#step-4a-5). Keep a broader compatibility table parked.
+
+- **Acceptance** — Record dated OS, architecture, provider CLI and version, fresh launch, resume, known constraints and evidence links. Distinguish cross-builds, offline checks and live turns.
+- **Trigger** — A second environment repeats manual setup or a new user reports different behavior. Feed recurring permission failures into [CS-14](#cs-14).
+
+<a id="cs-22"></a>
+
+### CS-22 · Public repository cleanup and contributor guidance
+
+[Step 4A.5](../TODO.md#step-4a-5) covers the two README paths and removes dependencies on private context from those instructions. Keep the README focused on purpose, demonstrated behavior and limitations. Give current priorities and decision gates one public home. Trim historical review instructions from the active plan while preserving decisions and evidence in versioned documentation. Keep private operational records local.
+
+Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, frozen files and how to report a reproducible failure. Ask the owner to choose and document the project license before inviting reuse or contributions. Check third-party notices separately.
+
+- **Acceptance** — From a clean clone, a reader can find the next milestone, run the documented checks and prepare a contribution. Public links resolve, no required step depends on `notes/`, and the owner’s licensing decision is visible at the repository root.
+- **Why wait** — Preserve useful history and avoid maintaining competing roadmaps. A license requires an explicit owner decision.
+- **Trigger** — Before inviting external contributors or when an unaided walkthrough first depends on internal context.
+
+<a id="cs-23"></a>
+
+### CS-23 · Reproducible continuous integration
+
+Run the documented Go build, lint, test and race checks on a clean checkout. Include cross-builds, measurement validation and the offline demo as applicable. Follow [the repository verification rules](../AGENTS.md) for protocol changes. Report platform and runtime coverage separately.
+
+- **Acceptance** — A contributor can reproduce each required job locally. A deliberately broken demo transition or failing regression test fails the relevant job. Routine pull request checks need no provider credentials, private fixtures or paid turns.
+- **Why wait** — Establish which checks run reproducibly from the public tree before making them required.
+- **Trigger** — The first external contribution is planned or differences between local environments repeatedly affect verification.
 
 ## 2. Compare across projects
 
@@ -73,6 +115,16 @@ Rank eligible families within owner-set spending limits using observed quota ava
 
 - **Why wait** — Subscription capacity, metered charges and internal worker usage have different units and visibility. Cheaper calls can increase rework.
 - **Trigger** — [Step 4](../TODO.md) traces and journal show repeated quota stalls or material spend differences on matched tasks. Revisit when historical replay can compare an alternative with configured rankings under the same budget and quality constraints, including missing quota data.
+
+<a id="cs-24"></a>
+
+### CS-24 · Reproducible case study and comparative results
+
+Use a reconciled real task such as openEHR SDK #776 to show what happened from baseline through the last verified outcome. Include the reproducer, candidate, independent tests, findings and their adjudication, failures, operator interventions, elapsed time and observable costs. Give readers a way to replay the checks without paid agents. Keep autonomous and assisted outcomes distinct.
+
+- **Acceptance** — An independent reader can reproduce the technical claims using only public, shareable inputs. Identify missing evidence and unresolved outcomes. Reserve claims about relative performance for [matched comparisons](../spec/measurements/methodology-v1.md) and include negative results, overruns and cases where simpler approaches win.
+- **Why wait** — A single case can demonstrate workflow behavior. Measuring the contribution of provider diversity requires controlled comparisons.
+- **Trigger** — A real trial has an adjudicated outcome, reproducible artifacts and owner approval to publish a sanitized account. Revisit comparative claims when matched results exist.
 
 ## 3. Investigate recurring interventions
 
@@ -166,3 +218,84 @@ Collect contributor-approved [trial JSONL](../spec/measurements/README.md) in a 
 
 - **Why wait** — Internal measurements and voluntary file exchange can use the same schema immediately. A service adds access control, consent, retention and deletion obligations.
 - **Trigger** — Revisit when the format has been exercised on at least three projects, two external contributors want to participate, manual aggregation has become unreliable or burdensome, and the owner has agreed on access, consent, retention and deletion rules. Keep uploads disabled by default.
+
+<a id="future-worker-options"></a>
+
+### Future worker options
+
+Track three dimensions separately. One developer can run the same family on two machines. Two teammates can use that family on separate seats, each with their own skills, tools and subagents.
+
+| Dimension | What to record | Decision it informs |
+|---|---|---|
+| Family | Model family, with provider, model and version recorded separately where observable | Review eligibility under KV-11 and KV-18. A new seat, session or model version within a family cannot satisfy a different-family requirement. |
+| Principal | The person or service accountable for the worker. Record separately who can authorize project disclosure and worker resource use. | Whose authority covers the assignment and spend. Seat count alone cannot establish independent principals. Stimulus ownership stays with the original family under KV-01. |
+| Execution environment | Workstation or isolated runner, available tools and permissions, inference destination and services receiving data | Whether the assignment fits project data and compute limits. A local CLI can still send source to a hosted model. |
+
+For initial experiments, keep one authoritative project bus. The project coordinator records claims, leases and accepted evidence. The stimulus owner retains delegation, settlement and landing authority. Record experimental details in the private trial journal. These proposals add no configuration keys or protocol fields.
+
+<a id="cs-16"></a>
+
+### CS-16 · Local inference
+
+Try a locally hosted model on a bounded task such as test generation. Record the actual family separately from the inference runtime. Compare the same task and acceptance checks on local and hosted models. Measure accepted results, missed defects, rework, elapsed time, hardware use and hosted quota saved. For local-only work, verify where inputs and logs go and prevent automatic fallback to a hosted provider.
+
+- **Why wait** — Lower metered spend can hide hardware costs, setup time and additional review effort. See [CS-09](#cs-09) and [CS-11](#cs-11).
+- **Trigger** — A project requires local processing, or repeated quota stalls justify a matched trial on available hardware.
+
+<a id="cs-17"></a>
+
+### CS-17 · Remote workers
+
+Start with two machines under one operator. A worker advertises capabilities, accepts an eligible assignment, checks out the pinned commit in isolation and returns a scoped patch or commit with evidence. Bind results to the project, handoff, round, claim epoch and base commit. Validate scope, ancestry and tests at the coordinator before accepting results. Keep provider credentials on the worker.
+
+- **Why wait** — A disconnected worker can finish after its lease expires and another worker takes over. Test disconnection, reoffer, duplicate delivery and stale results before allowing remote work to affect integration.
+- **Trigger** — A recurring task needs tools, compute or authorized provider access available only on another machine. Compare setup, transfer time, recovery and operator effort against a local run.
+
+<a id="cs-25"></a>
+
+### CS-25 · Same-family collaboration across team members
+
+Can a team restricted to one vendor catch more defects or unblock work sooner by inviting a teammate's agents to review a change? Start with an opt-in, read-only review using [CS-17](#cs-17) for remote work and [CS-18](#cs-18) for approvals. Each principal controls their own skills, subagents, credentials and spend under applicable seat and project rules. Share only the approved brief, pinned snapshot and resulting evidence. Keep sessions private and quota separate.
+
+Run this comparison offline. Protocol 0.1.2 requires at least two registered families (KV-06) and excludes the implementing family from `verify` (KV-11). Same-family results are advisory only. Never register seats as distinct families or count these results toward required verification.
+
+For each candidate, use fresh sessions, the same neutral brief, model version, effort and total budget including subagents. Keep reviewers blind to each other's findings. Rotate participants across tasks.
+
+| Review run | What it tests |
+|---|---|
+| Implementer's principal and environment, fresh session | Baseline for a second pass |
+| Same principal, separate runner with equivalent tools and permissions | Effect of moving execution |
+| Different principal, same family, equivalent separate runner | Added value of involving a teammate |
+| Repeat with the teammate's specialist skills and subagents | Added value of their local setup |
+
+Where permitted, include a different-family review as a reference. Record unmatched conditions and pseudonymous principal and environment IDs in the private trial journal.
+
+- **Quality** — Adjudicate findings blind to their source. Count additional confirmed consequential defects, false positives and shared misses against known defects or holdouts.
+- **Effort and availability** — Record offers, refusals, approval and queue delays, time to usable evidence, interruptions and active minutes for both people, quota stalls and cost per completed review.
+- **Why wait** — Isolated local sessions may deliver the same findings with less coordination. Compare against that baseline before proposing any change to review eligibility.
+- **Trigger** — A willing single-vendor team sees recurring review delays or gaps in specialist coverage and can authorize a matched trial.
+
+<a id="cs-18"></a>
+
+### CS-18 · Cross-team orchestration with explicit approvals
+
+Pilot a request for independent verification from another team. Before sharing source, claiming work or spending quota, require both approvals against the same assignment.
+
+1. The project owner approves the recipient, pinned revision, minimum source and brief, permitted inference destinations, write scope and evidence that may return.
+2. The worker owner approves the role, machine, provider, allowed operations, time and spend limits, and expiry. The receiving team keeps its credentials and private sessions.
+
+Default to denial if either approval is missing, declined, expired or revoked. Require fresh approval for changed scope or destination. On revocation, stop further access and work, reject late results and record what was already shared. Keep a private decision log and measure approval delays, refusals and operator effort.
+
+- **Why wait** — The current bus records `read_scope` without enforcing it. Prepare a minimal approved snapshot and verify access boundaries before any cross-team trial. See [CS-08](#cs-08) and [CS-14](#cs-14).
+- **Trigger** — Two teams want to share a specialist or spare capacity and can agree on disclosure, retention, cost and revocation rules for one real review.
+
+<a id="cs-19"></a>
+
+### CS-19 · Peer-to-peer transport between trusted machines
+
+Explore direct, authenticated and encrypted transfers between explicitly paired machines running Claude, Codex, Gemini or locally hosted models. Start with two peers exchanging an approved snapshot and returning a review patch and evidence. Pairing establishes machine identity. Each assignment still needs authorization, including [both approvals](#cs-18) across teams. Keep discovery opt-in, trust non-transitive and peer access revocable.
+
+Use the project bus to arbitrate claims and accept results even when payloads travel directly between peers. If the coordinator is unreachable, peers must wait for it to validate their lease and results before integration. A replicated bus or transfer of owner authority would require a separate design and verification effort.
+
+- **Why wait** — Test offline peers, reconnects, duplicate transfers and revocation in flight. Compare setup time, transfer latency, reliability and data exposure with [coordinator-mediated transfers](#cs-17).
+- **Trigger** — Trusted machines need direct exchange because relaying repository data through a third host is prohibited, costly or a measured bottleneck.

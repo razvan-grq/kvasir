@@ -166,15 +166,58 @@ This continues the manual review in E. Both reviewers may read the same Round 1 
 
 - [x] Resolve GR-81 and GR-81.1. Real Git tests passed on `abb100a` for primary and linked checkouts, refusal, retry and recovery. See local `notes/GO-REVIEW.md` §29.
 - [x] **Step 3.5 integration gate closed (2026-12-20).** Verified `e7f92ff` + `abb100a` at `1b97f2ceffc76f2191e4daf0196549e9a186677f`. Local main advanced to that exact SHA. See local `notes/GO-REVIEW.md` §31. S4-002 is ready for one fork-only attempt per `notes/SDK-776-HANDOFF.md`.
-- [ ] Run `kvasir init` on the owner’s openEHR SDK fork. This is the second, unrelated brownfield repository.
-- [ ] Start with [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork only. Use Codex, Gemini and Claude with the openEHR specification skill. Reproduce the three reported failures and check semantic round trips, FLAT compatibility and invalid-input handling. Record SDK and server-level results separately.
-- [ ] Record bootstrap time from starting `init` to a working `doctor` and watcher (target under two minutes). Report prerequisite setup separately. Pass the workflow gate when a real fix lands locally, passes the agreed checks and needs no human message relay. Document any failures and rerun before advancing.
+- [x] Run `kvasir init` on the owner’s openEHR SDK fork, the second unrelated brownfield repository. A01 reached healthy `doctor` and a listening watcher in about 28 seconds (target under two minutes). Prerequisite setup is timed separately.
+- [ ] Finish [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork. A01 stopped and R2 landed with assistance. Close the independent SDK re-reviews on one recorded product SHA after the ordinal, proportion, multimedia, FLAT and invalid-input checks pass. Preserve the original autonomy result.
+
+#### S4-002-SV1 · Final EHRbase verification for #776
+
+- [ ] **Wait for SDK acceptance and owner dispatch.** Use a fresh Kvasir stimulus and sessions in an isolated local copy of the owner's confirmed EHRbase fork. Rotate from Gemini / Codex / Claude to **Claude owning, Codex implementing the verification harness and Gemini independently reviewing**. Keep SDK and server production code frozen.
+- [ ] **Compare the same server revision with two SDK builds.** Prove the loaded SDK identities at runtime. Submit the three unchanged generated STRUCTURED examples using synthetic data, check persisted values and repeated events, and retain the ordinal FLAT control. Record the reported version pair separately when it differs. A baseline pass cannot count as a fix.
+- [ ] **Measure the workflow.** Capture setup, bootstrap, handoff and review timings, stalls, wake failures, intervention counts and minutes by actor, observed usage, independent verdict, local target and cleanup. Keep server reproduction, patched behavior and autonomy separate in the trial journal. This is an uncontrolled pilot outside 4B/C.
+- [ ] **Stop after 90 minutes from setup or one implementation plus at most one focused harness correction and fresh retest, whichever comes first.** Stop early on verified completion or a decisive blocker. Record unrelated defects and missing evidence, then close this investigation without automatic reruns, production fixes or a wider review.
+- [ ] **Decide the 4A workflow gate once.** Require evidence of a real locally landed fix passing the agreed checks without human message relay. Record any unmet condition for an explicit owner decision before [4A.5](#step-4a-5). An HTTP pass or a test-only landing alone cannot establish that gate. Carry the observed friction into the CLI and documentation work.
+
+<a id="step-4a-5"></a>
+
+### Step 4A.5 — Use Kvasir to improve its own CLI
+
+Start after [4A](#a-prove-the-workflow) passes and the #776 result is recorded. Use the pilot's setup steps, stalls and manual interventions to choose examples. **Stop after five working days from the first implementation change or one acceptance pass and one focused fix/retest, whichever comes first.** Record the deadline up front. Freeze scope at kickoff.
+
+#### S4-003 · Self-hosted pilot
+
+Can the operator hand over a brief and come back to an independently reviewed, tested, locally landed change? Measure this once per task below. Keep the existing exit checks and deadline regardless of how much help the pilot needs.
+
+- [ ] **Freeze the runner.** Pin one verified post-#776 Kvasir binary outside the working trees. Record source SHA, absolute path and SHA-256 locally. Use it for every watcher, launcher and bus command across all attempts. Verify the digest before and after each run and before restarts. Build candidates to a separate path and exercise them against disposable state. Stop on a mismatch and record the interruption. Never upgrade the runner mid-pilot.
+- [ ] **Delegate one task per item** through Kvasir with a brief, acceptance checks and budget. Claude owns planning and delegation, Gemini implements and Codex independently reviews each delivery. Land locally on `feature/cli-pilot`. Record deviations. Skip the optional cleanup if unjustified. Keep rework and retries under the original task.
+- [ ] **Measure operator effort.** Record counts and hands-on minutes for planned setup and acceptance, passive checks, clarifications, relays, manual wakes, permissions, recovery and technical decisions. Separate human, external supervisor and in-band agent actions. Report first-attempt landings without outside help over all attempted tasks, including failures, and how many needed no monitoring.
+- [ ] **Keep S4-003 separate.** Follow the local trial journal and [trial schema](spec/measurements/README.md) with `study = pilot` and `controlled = false`. Exclude the entire pilot, including retries and rehearsals, from 4B project and task counts, checkpoints and the 25 comparisons.
+
+#### Work in priority order
+
+- [ ] **Explain progress and stalls.** Extend `kvasir status` and relevant help/errors. Show the last confirmed action, next family and role, handoff, round/epoch, worktree and how to inspect changes, review verdict and landing branch/commit when available. Distinguish running, waiting, blocked and unknown from evidence. Give one safe next action for a failed launch or an incomplete owner decision. Never retry work just to inspect it.
+- [ ] **Check setup before spending tokens** (part of [CS-14](docs/COLD-BACKLOG.md#cs-14)). Reuse `init` and `doctor` where practical. Check configuration, executable paths, worktree access and whether the target branch is free. Name the failing check and remedy. Mark provider permissions and quota unknown when untested. No live calls or automatic grants.
+- [ ] **Run an offline demo** (CS-20). With Git and Kvasir installed, `kvasir demo` runs without prompts, credentials or provider CLIs in a disposable repository. Label simulated providers and exercise the real watcher, claims, worktrees, review and landing. Show the patch, failing review test, rejection, rework, fresh approval, local diff, tests, `doctor` result and trace location. Document cleanup. Start from the [CLI lifecycle test](cmd/kvasir/cli_test.go) and [fixture](docs/STEP-3.5-VERIFICATION.md).
+- [ ] **Publish two short README paths** (CS-21 and part of [CS-22](docs/COLD-BACKLOG.md#cs-22)). Cover clean clone to demo and disposable repo to first live claim with example `kvasir.toml`, brief and [playbook](docs/WORKER-PLAYBOOK.md). Explain prerequisites, costs, scoped permissions, branch setup, finding changes, stopping safely and cleanup. Use public files and portable paths throughout.
+- [ ] **Limit code cleanup to two small changes at most.** Pick duplication or confusing error handling exposed by these paths in the CLI, watcher or session adapters. Cover each with a regression test. Skip cleanup without a concrete example. Leave Step 3.5 D, wider refactors, dashboards and routing for separate decisions.
+
+#### Exit checks and stop rule
+
+| Check | Evidence for a pass |
+|---|---|
+| First use | From a clean clone with documented prerequisites, reach the demo result in ≤5 minutes using only public instructions. Record commands, manual config edits, help requests and elapsed time. Label a maintainer rehearsal if no new user is available. |
+| Repeatability | Two offline runs on the recorded host each take under two minutes and reach the same decisions. Confirm success, failure and cancellation leave the caller's repository untouched. |
+| Setup | Follow the public example through the last offline check. Detect a missing executable and a checked-out target, then clear both checks after correcting the setup. Record setup time and manual edits separately from the demo. |
+| Diagnosis | With a missing launcher and an incomplete owner decision simulated separately, identify the blocker, responsible actor and safe next step within 60 seconds each using CLI output alone. On the successful path locate the worker diff and landed commit. |
+| Compatibility | Run the standard Go checks and CLI regression tests. Preserve commands, flags, exit codes, parseable `--json` stdout and separate stderr diagnostics. Keep protocol 0.1.2 and the event schema frozen. |
+
+- [ ] Record pass, miss or unverified per check, the tested candidate SHA and operator time in the trial journal. Time S4-003 setup through first claim separately from the first 4B project.
+- [ ] **Close early on all passes. At the limit, park every remaining usability or cleanup miss in the [cold backlog](docs/COLD-BACKLOG.md) and start 4B on a verified SHA.** Use the last safe, passing baseline if the candidate is unsafe or required checks fail or remain unverified. Only a reproduced safety failure or inability to run or measure a real task on that baseline can hold 4B. Escalate that specific blocker to the owner without restarting the polish cycle.
 
 ### B. Measure repeated runs across projects
 
 - [x] Record S4-001 in the local journal `notes/STEP-4-TRIALS.md` as a manually coordinated baseline for the Step 3.5 review. Keep #776 as the first live workflow trial.
 - [x] After Gemini replies to GR-45–63, record the response, evidence-based verdict and independent fix verification separately per ID. Preserve original attribution and report confirmed, rejected and unresolved counts by reviewer overlap. Count the coverage gap separately.
-- [ ] After the #776 pilot, collect **60 distinct tasks across 6 projects**, including the SDK. Select **25 of the 60 tasks** for the controlled comparisons in C before seeing implementation quality. Spread them across projects and risk groups. Count each task once, including failures. Link retries, revisions and additional reviewers to the original task.
+- [ ] After [Step 4A.5](#step-4a-5), collect **60 distinct tasks across 6 projects**, including the SDK. Select **25 of the 60 tasks** for the controlled comparisons in C before seeing implementation quality. Spread them across projects and risk groups. Count each task once, including failures. Link retries, revisions and additional reviewers to the original task.
 - [ ] Analyze cumulative results after **15, 30 and 45 tasks**, then summarize at **60**. Use the local trial journal to track project mix, completed and incomplete comparisons, quality, cost, operator time and evidence gaps. Treat these as planning targets. Leave unsupported conclusions open.
 - [ ] Use the [trial schema and methodology](spec/measurements/README.md) in local `notes/measurements/trials.jsonl` with stable project and task IDs and a unique run ID per attempt. Record language, build system and project-specific skills once per project, updating them when they change. Derive timings and outcomes from traces where possible.
 - [ ] Before assigning each task, record the base commit, task type, expected difficulty, acceptance checks and budget. Compare Kvasir with manually coordinated families and a single family using its native workers. Match comparable tasks and rotate assignments within each task type. For repeat runs use the same starting commit, fresh sessions and no access to prior solutions.
