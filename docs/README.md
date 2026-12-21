@@ -10,7 +10,7 @@ Kept up to date with the code.
 |---|---|
 | [Worker playbook](WORKER-PLAYBOOK.md) | How owners, implementers, reviewers and operators work a stimulus: context files, claims and renewals, delivery, tiers, diagnostics, safe landing and recovery |
 | [Protocol notes](PROTOCOL-NOTES.md) | Threat model, accepted trade-offs and daemon recommendations that sit beside the normative protocol |
-| [Glossary](GLOSSARY.md) | Plain-English meanings of the terms used across the specification and docs |
+| [Glossary](GLOSSARY.md) | Plain-English meanings of the terms used across the specification and docs. Its later sections also explain design-research vocabulary that is not part of current behavior |
 | [Examples](examples/) | The first-claim configuration, objective and brief used by the README, and example context files |
 
 The normative rules live in [`spec/`](../spec/): the [protocol](../spec/PROTOCOL-V2.md), the [TLA+ model](../spec/tla/) and the [measurement schema](../spec/measurements/README.md).
