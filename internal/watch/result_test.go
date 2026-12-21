@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,5 +83,36 @@ func TestTimeoutUsesActualClaim(t *testing.T) {
 	target.Epoch++
 	if target.Failure(repo) != "" {
 		t.Fatal("stale failure leaked across epochs")
+	}
+}
+
+func TestNotifierKeepsShortOutputsTogether(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	f, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old; _ = f.Close() }()
+	n := ExecNotifier{Dir: t.TempDir()}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- n.Notify(ctx, []string{"sh", "-c", "printf begin; touch ready; while ! test -f stop; do sleep .01; done; printf end"}, "")
+	}()
+	err = n.Notify(ctx, []string{"sh", "-c", "while ! test -f ready; do sleep .01; done; printf middle; touch stop"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(f.Name())
+	if err != nil || !strings.Contains(string(data), "beginend") {
+		t.Errorf("interleaved output: %q, %v", data, err)
 	}
 }

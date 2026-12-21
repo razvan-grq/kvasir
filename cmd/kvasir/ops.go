@@ -204,19 +204,38 @@ func cmdPrune(ctx context.Context, opts globalOpts, args []string) int {
 	pruned := make([]string, 0)
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
-		if h.Status.IsActive() || h.ClaimEpoch == 0 {
+		if h.Status.IsActive() {
 			continue
 		}
-		for ep := model.ClaimEpoch(1); ep <= h.ClaimEpoch; ep++ {
-			branch := fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, ep)
-			if !dryRun {
-				_ = ga.RemoveWorktree(ctx, branch)
+		for ep := range h.ClaimEpoch {
+			branch := fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, ep+1)
+			present, err := pruneWorktree(ctx, ga, branch, dryRun)
+			if err != nil {
+				return p.fail(err, "Inspect git worktree list --verbose and retry kvasir prune.")
 			}
-			pruned = append(pruned, branch)
+			if present {
+				pruned = append(pruned, branch)
+			}
 		}
 	}
 	return p.ok(map[string]any{"pruned": pruned, "dry_run": dryRun},
 		fmt.Sprintf("prune: %d terminal handoff worktrees (dry_run=%v)", len(pruned), dryRun), "")
+}
+
+func pruneWorktree(ctx context.Context, ga *worktree.GitAdapter, branch string, dryRun bool) (bool, error) {
+	present, err := ga.WorktreeExists(branch)
+	if err != nil || !present || dryRun {
+		return present, err
+	}
+	if err := ga.RemoveWorktree(ctx, branch); err != nil {
+		return false, err
+	}
+	if remains, err := ga.WorktreeExists(branch); err != nil {
+		return false, err
+	} else if remains {
+		return false, fmt.Errorf("worktree for %s still exists after removal", branch)
+	}
+	return true, nil
 }
 
 func parseFamily(s string) (model.FamilyID, error) {

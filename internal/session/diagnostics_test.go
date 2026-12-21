@@ -71,6 +71,9 @@ func TestRegistryFilesAreOwnerOnly(t *testing.T) {
 	if err := reg.ReserveSlot("claude", 1, "inv-1", "test"); err != nil {
 		t.Fatalf("ReserveSlot: %v", err)
 	}
+	if _, err := reg.Acquire(Entry{Family: "claude", Key: "test"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reg.List(); err != nil {
 		t.Fatalf("List: %v", err)
 	}

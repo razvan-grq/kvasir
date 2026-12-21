@@ -23,6 +23,9 @@ func cmdSession(_ context.Context, opts globalOpts, args []string) int {
 	if len(args) == 0 {
 		return p.usageErr("session subcommand required (list | clear | reset-id)", "Example: kvasir session list")
 	}
+	if args[0] == "list" && len(args) > 1 {
+		return p.noArgUsage("session list", args[1:], "USAGE\n  kvasir session list\n")
+	}
 	reg, err := session.OpenRegistry(opts.repo)
 	if err != nil {
 		return p.fail(err, "")

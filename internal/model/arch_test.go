@@ -119,3 +119,20 @@ func isDecisionNode(n ast.Node) bool {
 		return false
 	}
 }
+
+// TestBusImportDAG keeps adapters outside the coordination layer.
+func TestBusImportDAG(t *testing.T) {
+	t.Parallel()
+	const root = "github.com/razvan-grq/kvasir/internal/"
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", root+"bus")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v: %s", err, out)
+	}
+	for line := range strings.Lines(string(out)) {
+		pkg := strings.TrimSpace(line)
+		if pkg != "" && pkg != root+"bus" && pkg != root+"model" && pkg != "golang.org/x/sys/unix" && pkg != "golang.org/x/sys/windows" {
+			t.Errorf("internal/bus has an outward dependency on %s", pkg)
+		}
+	}
+}

@@ -53,12 +53,18 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return bus.ExitUsage
 	}
 	sub := rest[0]
-	if sub == "help" || sub == "-h" || sub == "--help" {
+	switch sub {
+	case "help", "-h", "--help":
+		if len(rest) > 1 {
+			return newPrinter(opts).noArgUsage("help", rest[1:], "USAGE\n  kvasir help\n")
+		}
 		printRootHelp(stdout)
 		return bus.ExitOK
-	}
-	if sub == "version" || sub == "--version" {
+	case "version", "--version":
 		p := newPrinter(opts)
+		if len(rest) > 1 {
+			return p.noArgUsage("version", rest[1:], "USAGE\n  kvasir version\n")
+		}
 		return p.ok(map[string]string{"version": version, "protocol": "0.1.2"}, "kvasir "+version+" (protocol 0.1.2)", "")
 	}
 	handlers := commandRegistry()

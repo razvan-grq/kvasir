@@ -139,5 +139,9 @@ func parseSubFlags(opts globalOpts, name string, args []string, configure func(*
 		}
 		return false
 	}
+	if fs.NArg() != 0 {
+		_ = newPrinter(opts).usageErr(fmt.Sprintf("unexpected argument %q", fs.Arg(0)), "Run: kvasir "+name+" --help")
+		return false
+	}
 	return true
 }

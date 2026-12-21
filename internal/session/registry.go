@@ -635,7 +635,11 @@ func (r *Registry) Clear(keyOrName string) error {
 // List returns all registered sessions sorted deterministically by Key.
 func (r *Registry) List() ([]Entry, error) {
 	var out []Entry
-	err := r.withRegistryLock(func(entries map[string]Entry) error {
+	err := r.withFileLock(func() error {
+		entries, err := r.loadRegistryLocked()
+		if err != nil {
+			return err
+		}
 		keys := slices.Sorted(maps.Keys(entries))
 		out = make([]Entry, 0, len(keys))
 		for _, k := range keys {

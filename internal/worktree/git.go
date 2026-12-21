@@ -433,6 +433,15 @@ func (g *GitAdapter) CreateWorktree(ctx context.Context, branch string, base mod
 	return nil
 }
 
+// WorktreeExists checks the dedicated worktree path without following a final symlink.
+func (g *GitAdapter) WorktreeExists(branch string) (bool, error) {
+	_, err := os.Lstat(g.worktreePath(branch))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // RemoveWorktree removes the dedicated git worktree for branch if present.
 func (g *GitAdapter) RemoveWorktree(ctx context.Context, branch string) error {
 	dir := g.worktreePath(branch)

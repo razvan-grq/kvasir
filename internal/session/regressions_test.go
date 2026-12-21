@@ -1070,3 +1070,17 @@ func TestProviderDrift(t *testing.T) {
 		t.Error("missed colored loss diagnostic")
 	}
 }
+
+func TestListRegistryDoesNotWrite(t *testing.T) {
+	r, err := OpenRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if _, err := r.List(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.root.Stat(registryFileName); !os.IsNotExist(err) {
+		t.Errorf("List created registry: %v", err)
+	}
+}

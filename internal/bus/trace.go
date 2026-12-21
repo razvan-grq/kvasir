@@ -15,6 +15,7 @@ type traceState struct {
 	lastTsNs    int64
 	prevHumanRs bool
 	mode        model.Mode
+	parents     map[model.HandoffID]model.StimulusID
 	epochs      map[model.HandoffID]model.ClaimEpoch
 	handoffs    map[model.HandoffID]model.EventStatus
 	stimuli     map[model.StimulusID]model.EventStatus
@@ -34,6 +35,7 @@ func ValidateTrace(r io.Reader) error {
 	}
 	ts := traceState{
 		nextSeq:  1,
+		parents:  make(map[model.HandoffID]model.StimulusID),
 		epochs:   make(map[model.HandoffID]model.ClaimEpoch),
 		handoffs: make(map[model.HandoffID]model.EventStatus),
 		stimuli:  make(map[model.StimulusID]model.EventStatus),
@@ -152,14 +154,27 @@ func modeBefore(ev model.Event) model.Mode {
 }
 
 func (ts *traceState) checkEpoch(ev model.Event) error {
-	if ev.HandoffID == nil || ev.ClaimEpoch == nil {
+	if ev.HandoffID == nil {
+		if isHandoffVerb(ev.Verb) {
+			return fmt.Errorf("seq %d: missing handoff_id", ev.Seq)
+		}
 		return nil
 	}
-	prev, seen := ts.epochs[*ev.HandoffID]
-	if seen && *ev.ClaimEpoch < prev {
-		return fmt.Errorf("seq %d: claim_epoch regressed for %s (%d < %d)", ev.Seq, *ev.HandoffID, *ev.ClaimEpoch, prev)
+	id := *ev.HandoffID
+	if ev.ClaimEpoch == nil {
+		return fmt.Errorf("seq %d: missing claim_epoch", ev.Seq)
 	}
-	ts.epochs[*ev.HandoffID] = *ev.ClaimEpoch
+	if ev.Verb != model.VerbDelegate && (ev.Stm == nil || ts.parents[id] != *ev.Stm) {
+		return fmt.Errorf("seq %d: wrong stimulus for %s", ev.Seq, id)
+	}
+	want := ts.epochs[id]
+	if ev.Verb == model.VerbClaim {
+		want++
+	}
+	if *ev.ClaimEpoch != want {
+		return fmt.Errorf("seq %d: claim_epoch for %s is %d, want %d", ev.Seq, id, *ev.ClaimEpoch, want)
+	}
+	ts.epochs[id] = want
 	return nil
 }
 
@@ -174,8 +189,11 @@ func (ts *traceState) checkAndAdvanceTransition(ev model.Event) error {
 }
 
 func (ts *traceState) recordInitialStatus(ev model.Event) error {
-	if ev.ToStatus == nil {
+	if ev.Verb == model.VerbReset && ev.FromStatus == nil && ev.ToStatus == nil {
 		return nil
+	}
+	if ev.FromStatus != nil || ev.ToStatus == nil {
+		return fmt.Errorf("seq %d: missing transition status for %s", ev.Seq, ev.Verb)
 	}
 	if ev.Verb == model.VerbOpen {
 		return ts.recordOpen(ev)
@@ -183,7 +201,7 @@ func (ts *traceState) recordInitialStatus(ev model.Event) error {
 	if ev.Verb == model.VerbDelegate {
 		return ts.recordDelegate(ev)
 	}
-	return nil
+	return fmt.Errorf("seq %d: missing from_status for %s", ev.Seq, ev.Verb)
 }
 
 func (ts *traceState) recordOpen(ev model.Event) error {
@@ -204,6 +222,10 @@ func (ts *traceState) recordDelegate(ev model.Event) error {
 	if _, dup := ts.handoffs[*ev.HandoffID]; dup {
 		return fmt.Errorf("seq %d: duplicate delegate for handoff %s", ev.Seq, *ev.HandoffID)
 	}
+	if ev.Stm == nil || ts.stimuli[*ev.Stm] != model.EventStatus(model.StimulusActive) {
+		return fmt.Errorf("seq %d: delegate requires active stimulus", ev.Seq)
+	}
+	ts.parents[*ev.HandoffID] = *ev.Stm
 	ts.handoffs[*ev.HandoffID] = *ev.ToStatus
 	return nil
 }
@@ -218,7 +240,7 @@ func (ts *traceState) applyStatusUpdate(ev model.Event) error {
 	if isHandoffVerb(ev.Verb) && ev.HandoffID != nil {
 		return ts.applyHandoffStatus(ev)
 	}
-	return nil
+	return fmt.Errorf("seq %d: missing transition target", ev.Seq)
 }
 
 func (ts *traceState) applyStimulusStatus(ev model.Event) error {
@@ -230,6 +252,13 @@ func (ts *traceState) applyStimulusStatus(ev model.Event) error {
 		return fmt.Errorf("seq %d: stimulus %s from_status=%s mismatches tracked %s", ev.Seq, *ev.Stm, *ev.FromStatus, prev)
 	}
 	ts.stimuli[*ev.Stm] = *ev.ToStatus
+	if *ev.ToStatus == model.EventStatus(model.StimulusEscalated) {
+		for id, status := range ts.handoffs {
+			if ts.parents[id] == *ev.Stm && model.HandoffStatus(status).IsActive() {
+				ts.handoffs[id] = model.EventStatus(model.HandoffEscalated)
+			}
+		}
+	}
 	return nil
 }
 

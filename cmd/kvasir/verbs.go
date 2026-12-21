@@ -35,7 +35,7 @@ func cmdOpen(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	return p.ok(stm, fmt.Sprintf("opened stimulus %s (owner=%s)", stm.ID, stm.Owner),
-		fmt.Sprintf("kvasir delegate --stm %s --id H-0001 --dedupe d1 --kind implement --cap core --write internal/foo.go --actor %s", stm.ID, fam))
+		"kvasir delegate --help")
 }
 
 func cmdDelegate(ctx context.Context, opts globalOpts, args []string) int {
@@ -74,7 +74,7 @@ func cmdDelegate(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	return p.ok(h, fmt.Sprintf("delegated %s (%s/%s, status=%s)", h.ID, h.Kind, h.Capability, h.Status),
-		"Next: kvasir claim --actor <family>")
+		"kvasir status")
 }
 
 func buildDelegateRequest(
@@ -137,8 +137,11 @@ func cmdClaim(ctx context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return p.fail(err, "")
 	}
-	return p.ok(h, fmt.Sprintf("claimed %s (epoch=%d, actor=%s)", h.ID, h.ClaimEpoch, fam),
-		fmt.Sprintf("kvasir deliver --id %s --actor %s --epoch %d --commit <hash> --fidelity reproduced --permanence automated", h.ID, fam, h.ClaimEpoch))
+	next := fmt.Sprintf("kvasir deliver --id %s --actor %s --epoch %d --commit <hash> --fidelity <fidelity> --permanence <permanence>", h.ID, fam, h.ClaimEpoch)
+	if h.Kind.IsReview() {
+		next += " --verdict <approve|reject>"
+	}
+	return p.ok(h, fmt.Sprintf("claimed %s (epoch=%d, actor=%s)", h.ID, h.ClaimEpoch, fam), next)
 }
 
 func cmdRenew(ctx context.Context, opts globalOpts, args []string) int {
@@ -203,7 +206,7 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	return p.ok(h, fmt.Sprintf("delivered %s (status=%s, requires_verify=%v)", h.ID, h.Status, h.RequiresVerify),
-		fmt.Sprintf("kvasir settle --id %s --actor <stm.owner>", h.ID))
+		"kvasir status")
 }
 
 func buildDeliverRequest(id, actor, commit, fidelity, permanence, verdict, findingsJSON string, epoch uint64) (bus.DeliverRequest, error) {
@@ -331,7 +334,7 @@ func cmdSettle(ctx context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return p.fail(err, "")
 	}
-	return p.ok(h, fmt.Sprintf("settle %s -> %s", h.ID, h.Status), fmt.Sprintf("kvasir land --stm %s --actor %s", h.Stm, actor))
+	return p.ok(h, fmt.Sprintf("settle %s -> %s", h.ID, h.Status), "kvasir status")
 }
 
 func cmdLand(ctx context.Context, opts globalOpts, args []string) int {

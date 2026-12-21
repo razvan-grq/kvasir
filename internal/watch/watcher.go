@@ -5,6 +5,7 @@
 package watch
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -169,9 +170,13 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 	stderrBuf := tailBuffer{limit: maxCapturedStderr}
 	stdoutBuf := tailBuffer{limit: maxCapturedStdout}
 	var ruleTracker stderrRuleTracker
-	c.Stdout = io.MultiWriter(os.Stderr, &stdoutBuf)
-	c.Stderr = io.MultiWriter(os.Stderr, &stderrBuf, &ruleTracker)
+	// Coalesce short diagnostics per stream. Long streams flush in bounded chunks.
+	stdout, stderr := bufio.NewWriter(notifierOutput{}), bufio.NewWriter(notifierOutput{})
+	c.Stdout = io.MultiWriter(stdout, &stdoutBuf)
+	c.Stderr = io.MultiWriter(stderr, &stderrBuf, &ruleTracker)
 	err := c.Run()
+	_ = stdout.Flush()
+	_ = stderr.Flush()
 	if err == nil {
 		return nil
 	}
@@ -851,6 +856,8 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 }
 
 func (w *Watcher) logf(format string, args ...any) {
+	outputMu.Lock()
+	defer outputMu.Unlock()
 	_, _ = fmt.Fprintf(w.logger, format, args...)
 }
 
@@ -1076,4 +1083,14 @@ func readyToLand(stm model.Stimulus, list []model.Handoff) bool {
 		}
 	}
 	return hasSettledImpl
+}
+
+var outputMu sync.Mutex
+
+type notifierOutput struct{}
+
+func (notifierOutput) Write(p []byte) (int, error) {
+	outputMu.Lock()
+	defer outputMu.Unlock()
+	return os.Stderr.Write(p)
 }
