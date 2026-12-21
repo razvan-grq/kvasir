@@ -36,6 +36,9 @@ func main() {
 func runMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 2 && os.Args[1] == "__demo" {
+		return runDemoChild(ctx)
+	}
 	return Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 }
 
@@ -70,6 +73,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func commandRegistry() map[string]cmdHandler {
 	return map[string]cmdHandler{
 		"init":        cmdInit,
+		"demo":        cmdDemo,
 		"status":      cmdStatus,
 		"watch":       cmdWatch,
 		"doctor":      cmdDoctor,
@@ -176,7 +180,7 @@ GLOBAL FLAGS (before <command>)
   --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)
 
 OPERATIONAL COMMANDS
-  init, status, watch, doctor, prune, session, context, wake-worker, version, help
+  demo, init, status, watch, doctor, prune, session, context, wake-worker, version, help
 
 PROTOCOL VERBS (0.1.2)
   open, delegate, claim, renew, deliver, release, fail, rework,
