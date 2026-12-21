@@ -35,7 +35,11 @@ def check_file(path):
 
 def check_assignment(repo, family):
     stm = field("STM")
-    require(os.environ.pop("KVASIR_ACTIVE_STM", None) == stm, "inactive stimulus")
+    active = os.environ.pop("KVASIR_ACTIVE_STM", "").split(",")
+    require(len(active) <= 4 and len(set(active)) == len(active)
+            and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", s) for s in active),
+            "invalid stimulus list")
+    require(stm in active, "inactive stimulus")
     require(os.environ.get("KVASIR_REPO") == str(repo), "project mismatch")
     ctx = repo / ".kvasir/context" / stm
     require(os.environ.get("KVASIR_CONTEXT_DIR") == str(ctx), "context mismatch")

@@ -13,6 +13,7 @@ import tempfile
 import time
 
 STM = "STM-1"
+BATCH = ("STM-1", "STM-2", "STM-3", "STM-4")
 FAMILY = {"agy": "gemini", "claude": "claude", "codex": "codex"}
 
 
@@ -24,9 +25,9 @@ def kv(*args):
     return call("kvasir", *args)
 
 
-def publish(doc, **fields):
-    draft = Path(os.environ["KVASIR_REPO"]) / ".kvasir" / (doc + ".json")
-    draft.write_text(json.dumps(dict(stm=STM, **fields)))
+def publish(doc, stm, **fields):
+    draft = Path(os.environ["KVASIR_REPO"]) / ".kvasir" / (stm + "-" + doc + ".json")
+    draft.write_text(json.dumps(dict(stm=stm, **fields)))
     kv("context", "publish-" + doc, "--file", draft)
 
 
@@ -37,44 +38,47 @@ def fake_provider(name):
     assert Path(env["GOCACHE"]) == repo / ".kvasir/go-build" / FAMILY[name]
     assert Path(env["GOLANGCI_LINT_CACHE"]) == repo / ".kvasir/go-lint" / FAMILY[name]
     assert "--model" in args and not any("dangerously" in arg for arg in args[:-1])
+    stm = env["KVASIR_STM"]
+    assert stm in BATCH and "KVASIR_ACTIVE_STM" not in env
+    parent, review = "H-" + stm[4:], "V-" + stm[4:]
     wake = env["KVASIR_WAKE_TYPE"]
     if name == "codex" and wake != "ready":
         assert args[:2] == ["exec", "--approve-for-me"]
         assert 'model_reasoning_effort="high"' in args
         assert ("resume" in args) == (wake != "delivered")
         if wake == "delivered":
-            publish("brief", handoff_id="V-1", round=1, objective_revision=1,
+            publish("brief", stm, handoff_id=review, round=1, objective_revision=1,
                     kind="verify", assignment="Add a test for T1Ready.")
-            kv("delegate", "--stm", STM, "--id", "V-1", "--dedupe", "review",
-               "--kind", "verify", "--parent", "H-1", "--exclude", "gemini,codex",
-               "--write", "foo_test.go", "--actor", "codex")
-        elif wake == "review_settled" and env["KVASIR_HANDOFF_ID"] == "V-1" and env.get("TEST_TIE"):
-            publish("brief", handoff_id="T-1", round=1, objective_revision=1,
+            kv("delegate", "--stm", stm, "--id", review, "--dedupe", review,
+               "--kind", "verify", "--parent", parent, "--exclude", "gemini,codex",
+               "--write", f"{stm}/foo_test.go", "--actor", "codex")
+        elif wake == "review_settled" and env["KVASIR_HANDOFF_ID"] == review and env.get("TEST_TIE"):
+            publish("brief", stm, handoff_id="T-1", round=1, objective_revision=1,
                     kind="tiebreak", assignment="Independently test T1Ready.")
-            kv("delegate", "--stm", STM, "--id", "T-1", "--dedupe", "tiebreak",
-               "--kind", "tiebreak", "--parent", "H-1", "--exclude", "gemini,claude",
-               "--write", "foo_test.go", "--actor", "codex")
+            kv("delegate", "--stm", stm, "--id", "T-1", "--dedupe", "tiebreak",
+               "--kind", "tiebreak", "--parent", parent, "--exclude", "gemini,claude",
+               "--write", f"{stm}/foo_test.go", "--actor", "codex")
         elif wake == "review_settled":
             # Simulate a login shell putting incompatible tools before RUN/bin.
             env["PATH"] = str(repo.parent / "shadow") + os.pathsep + env["PATH"]
             if env.get("TEST_RED"):
-                result = subprocess.run(["kvasir", "settle", "--id", "H-1", "--actor", "codex"],
+                result = subprocess.run(["kvasir", "settle", "--id", parent, "--actor", "codex"],
                                         text=True, capture_output=True, timeout=30)
                 # Settle records a failed head as a successful bus transition.
                 assert result.returncode == 0 and "review lint failure" in result.stderr, result
                 (repo / ".kvasir/red-confirmed").touch()
             else:
-                kv("settle", "--id", "H-1", "--actor", "codex")
+                kv("settle", "--id", parent, "--actor", "codex")
         elif wake == "failed_settle" and env.get("TEST_RED"):
             # The injected review defect is outside the implementer's write scope.
             state = json.loads(kv("--json", "status"))["data"]
             assert any(h.get("failed_settle_head") for h in state["Handoffs"])
-            kv("escalate", "--stm", STM, "--actor", "codex")
+            kv("escalate", "--stm", stm, "--actor", "codex")
         elif wake == "land_ready":
-            kv("land", "--stm", STM, "--actor", "codex")
+            kv("land", "--stm", stm, "--actor", "codex")
         else:
             raise RuntimeError(wake)
-        print(json.dumps({"thread_id": "offline-owner"}))
+        print(json.dumps({"thread_id": "offline-owner-" + stm}))
         return
     assert args[args.index("--add-dir") + 1] == str(repo)
     if name != "codex":
@@ -85,7 +89,7 @@ def fake_provider(name):
         mode = "implement-deliver"
     elif name == "codex":
         assert 'model_reasoning_effort="xhigh"' in args
-        assert "resume" not in args and "offline-owner" not in args
+        assert "resume" not in args and "offline-owner-" + stm not in args
         mode = "verify"
     else:
         sandbox = json.loads(args[args.index("--settings") + 1])["sandbox"]
@@ -94,11 +98,12 @@ def fake_provider(name):
         assert "--session-id" in args and "--resume" not in args
         mode = "verify"
     env.update(KVASIR_T1_BIN=shutil.which("kvasir"), KVASIR_T1_STUB_MODE=mode,
-               KVASIR_T1_DRAFT_FILE=str(repo / ".kvasir" / (name + ".json")))
+               KVASIR_T1_DRAFT_FILE=str(repo / ".kvasir" / (stm + "-" + name + ".json")))
+    os.chdir(stm)
     os.execlp("t1stub", "t1stub")
 
 
-def prepare(run, src):
+def prepare(run, src, stimuli):
     bindir, repo = run / "bin", run / "repo"
     bindir.mkdir()
     repo.mkdir()
@@ -117,7 +122,8 @@ def prepare(run, src):
     lint.write_text("""#!/bin/sh
 set -eu
 test "$1" = run
-test -f foo_test.go
+test -f "$KVASIR_STM/foo_test.go"
+echo "$KVASIR_WAKE_TYPE" >> "$KVASIR_REPO/.kvasir/gates"
 test "$HOME" = "$TMPDIR"
 test "$GOPATH" = "$HOME/go"
 test "$GOPROXY" = off
@@ -135,7 +141,7 @@ fi
         if key.startswith(("KVASIR_", "GIT_")):
             del os.environ[key]
     os.environ.update(PATH=str(bindir) + os.pathsep + os.environ["PATH"],
-                      KVASIR_ACTIVE_STM=STM, KVASIR_REPO=str(repo),
+                      KVASIR_ACTIVE_STM=",".join(stimuli), KVASIR_REPO=str(repo),
                       KVASIR_RUNNER_SHA256=hashlib.sha256((bindir / "kvasir").read_bytes()).hexdigest(),
                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GOPROXY="off")
     for name in (*FAMILY, "kvasir", "t1stub", "launch-scoped", "golangci-lint"):
@@ -146,7 +152,9 @@ fi
     call("git", "config", "user.name", "Offline")
     call("git", "config", "user.email", "fixture@example.invalid")
     Path("go.mod").write_text("module example.invalid/fixture\n\ngo 1.27.5\n")
-    Path("foo.go").write_text("package p\nfunc T1Ready() bool { return false }\n")
+    for stm in stimuli:
+        Path(stm).mkdir()
+        (Path(stm) / "foo.go").write_text("package p\nfunc T1Ready() bool { return false }\n")
     Path("temp_test.go").write_text("""package p
 
 import (
@@ -162,21 +170,28 @@ func TestSandboxTemp(t *testing.T) {
 """)
     os.environ.update(TMPDIR=str(run), EXPECTED_TMP=str(run))
     cfg = (src / "docs/examples/self-hosted/kvasir.toml").read_text()
+    if len(stimuli) > 1:
+        cfg = cfg.replace("max_active_stimuli = 1", "max_active_stimuli = 4")
     Path("kvasir.toml").write_text(cfg.replace("./cmd/... ./internal/...", "./..."))
-    call("git", "add", "foo.go", "temp_test.go", "go.mod", "kvasir.toml")
+    call("git", "add", *stimuli, "temp_test.go", "go.mod", "kvasir.toml")
     call("git", "commit", "-qm", "test(cli): set up offline rehearsal")
     call("git", "switch", "-q", "--detach")
     kv("init", "--branch", "candidate")
     tools = repo / ".kvasir/go-env"
     tools.mkdir()
     (tools / "go").symlink_to(goroot, target_is_directory=True)
-    kv("open", "--stm", STM, "--actor", "codex")
-    publish("source", provenance="local fixture", owner_objective="Implement T1Ready.",
-            acceptance_cases=["T1Ready returns true"])
-    publish("brief", handoff_id="H-1", round=1, objective_revision=1,
-            kind="implement", assignment="Make T1Ready return true.")
-    kv("delegate", "--stm", STM, "--actor", "codex", "--id", "H-1", "--dedupe", "impl",
-       "--kind", "implement", "--write", "foo.go")
+    for stm in stimuli:
+        parent = "H-" + stm[4:]
+        kv("open", "--stm", stm, "--actor", "codex")
+        publish("source", stm, provenance="local fixture", owner_objective="Implement T1Ready.",
+                acceptance_cases=["T1Ready returns true"])
+        publish("brief", stm, handoff_id=parent, round=1, objective_revision=1,
+                kind="implement", assignment="Make T1Ready return true.")
+        kv("delegate", "--stm", stm, "--actor", "codex", "--id", parent, "--dedupe", parent,
+           "--kind", "implement", "--write", f"{stm}/foo.go")
+    extra = subprocess.run(["kvasir", "open", "--stm", "STM-5", "--actor", "codex"],
+                           text=True, capture_output=True, timeout=5)
+    assert extra.returncode and "active stimuli limit" in extra.stderr, extra
 
 
 def check_refusals(repo):
@@ -194,6 +209,11 @@ def check_refusals(repo):
             link.unlink()
     for override, reason in [
         ({"KVASIR_ACTIVE_STM": "STM-2"}, "inactive stimulus"),
+        ({"KVASIR_ACTIVE_STM": "STM-10,STM-2"}, "inactive stimulus"),
+        ({"KVASIR_ACTIVE_STM": "STM-1,*"}, "invalid stimulus list"),
+        ({"KVASIR_ACTIVE_STM": "STM-1,STM-1"}, "invalid stimulus list"),
+        ({"KVASIR_ACTIVE_STM": "STM-1,"}, "invalid stimulus list"),
+        ({"KVASIR_ACTIVE_STM": ",".join(BATCH + ("STM-5",))}, "invalid stimulus list"),
         ({"KVASIR_REPO": str(repo.parent)}, "project mismatch"),
         ({"KVASIR_RUNNER_SHA256": "bad"}, "runner drift"),
         ({"KVASIR_FAMILY": "gemini"}, "wrong owner"),
@@ -207,8 +227,35 @@ def check_refusals(repo):
         assert result.returncode and reason in result.stderr, result
 
 
-def rehearse(run):
-    prepare(run, Path(__file__).resolve().parents[1])
+def check_batch(state):
+    assert len(state["Stimuli"]) == 4 and len(state["Handoffs"]) == 8
+    for stim in state["Stimuli"]:
+        assert stim["owner"] == "codex" and stim["status"] == "settled"
+        call("git", "merge-base", "--is-ancestor", stim["tested_commit"], "candidate")
+    for h in state["Handoffs"]:
+        if h["kind"] == "implement":
+            assert h["claimed_by"] == "gemini" and h["requires_verify"]
+        else:
+            assert h["kind"] == "verify" and h["claimed_by"] == "claude" and h["verdict"] == "approve"
+    for stm in BATCH:
+        assert "return true" in call("git", "show", f"candidate:{stm}/foo.go")
+        assert "TestT1Control" in call("git", "show", f"candidate:{stm}/foo_test.go")
+    gates = Path(".kvasir/gates").read_text().splitlines()
+    assert gates.count("review_settled") == 4 and gates.count("land_ready") == 3, gates
+    events = [json.loads(line) for line in Path(".kvasir/events.jsonl").read_text().splitlines()]
+    for family, limit in (("gemini", 2), ("claude", 1)):
+        active = peak = 0
+        for event in events:
+            if event["actor"] == family:
+                active += {"claim": 1, "deliver": -1}.get(event["verb"], 0)
+                peak = max(active, peak)
+        assert peak == limit and active == 0, (family, peak, active)
+    print(kv("doctor"))
+    print("PASS: four stimuli, two concurrent implementations, four reviews, three target retests")
+
+
+def rehearse(run, stimuli):
+    prepare(run, Path(__file__).resolve().parents[1], stimuli)
     check_refusals(run / "repo")
     base = call("git", "rev-parse", "candidate")
     # Keep one watcher alive to preserve its wake deduplication between sweeps.
@@ -218,7 +265,7 @@ def rehearse(run):
         watcher = subprocess.Popen(["kvasir", "watch", "--interval", "250ms", "--max-retries", "1",
                                     "--wake-timeout", "45s"], stderr=stream)
     try:
-        deadline = time.monotonic() + 55
+        deadline = time.monotonic() + 55 + 15 * len(stimuli)
         while time.monotonic() < deadline:
             time.sleep(0.25)
             assert watcher.poll() is None
@@ -227,10 +274,10 @@ def rehearse(run):
             output = log.read_text()
             if "exhausted" in output:
                 raise RuntimeError(output)
-            if f"handled wake {final_wake} for codex" not in output:
+            if output.count(f"handled wake {final_wake} for codex") < len(stimuli):
                 continue
             records = list((run / "repo/.kvasir/sessions/diagnostics").glob("*.json"))
-            expected = 7 if os.environ.get("TEST_TIE") else 5
+            expected = 7 if os.environ.get("TEST_TIE") else 5 * len(stimuli)
             assert len(records) == expected
             assert all(json.loads(p.read_text())["exit_code"] == 0 for p in records)
             break
@@ -245,7 +292,7 @@ def rehearse(run):
     assert not list((run / "repo/.kvasir").glob("tool.*"))
     if not os.environ.get("TEST_RED"):
         assert (run / "repo/.kvasir/go-build/codex/home").is_dir()
-    assert (review / "foo_test.go").is_file()
+    assert (review / STM / "foo_test.go").is_file()
     assert "locked Kvasir scoped review" in call("git", "worktree", "list", "--porcelain")
     if os.environ.get("TEST_RED"):
         assert (run / "repo/.kvasir/red-confirmed").is_file()
@@ -253,6 +300,9 @@ def rehearse(run):
         assert call("git", "rev-parse", "candidate") == base == stimulus["tested_commit"]
         print(kv("doctor"))
         print("PASS: review lint failure blocks landing and wakes the owner to escalate")
+        return
+    if len(stimuli) > 1:
+        check_batch(state)
         return
     assert stimulus["owner"] == "codex" and stimulus["status"] == "settled", stimulus
     assert stimulus["tested_commit"] == call("git", "rev-parse", "candidate")
@@ -275,11 +325,11 @@ if __name__ == "__main__":
     else:
         start = Path.cwd()
         original_env = os.environ.copy()
-        for tie, red in (("", ""), ("yes", ""), ("", "yes")):
+        for stimuli, tie, red in ((BATCH, "", ""), ((STM,), "", ""), ((STM,), "yes", ""), ((STM,), "", "yes")):
             os.environ.clear()
             os.environ.update(original_env, TEST_TIE=tie, TEST_RED=red)
             with tempfile.TemporaryDirectory(prefix="kvasir scoped ") as tmp:
                 try:
-                    rehearse(Path(tmp).resolve())
+                    rehearse(Path(tmp).resolve(), stimuli)
                 finally:
                     os.chdir(start)

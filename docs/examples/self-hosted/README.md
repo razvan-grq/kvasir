@@ -19,7 +19,7 @@ From the repository root with Go 1.27.5 and dependencies available, run the foll
 GOWORK=off GOTOOLCHAIN=go1.27.5 python3 scripts/test-launch-scoped.py
 ```
 
-The test puts stand-ins for all three providers and the linter in disposable directories. It exercises the real launcher, lint wrapper, watcher, Git and Go tests. It checks normal landing, a tiebreak and a simulated lint failure on the combined patch. The failed run must leave the target unchanged and wake the owner to escalate the out-of-scope defect. None of the runs calls a model.
+The test puts stand-ins for all three providers and the linter in disposable directories. It exercises the real launcher, lint wrapper, watcher, Git and Go tests. It checks four independent stimuli sharing a target, normal landing, a tiebreak and a simulated lint failure on the combined patch. The failed run must leave the target unchanged and wake the owner to escalate the out-of-scope defect. None of the runs calls a model.
 
 ## Prepare a separate checkout
 
@@ -90,6 +90,18 @@ Include the following review policy in the owner instructions.
 - Use a formal tiebreak only to resolve a specific dispute after Claude's review settles. Target the original implement handoff, exclude Gemini and Claude, and use a fresh Codex session. Its settled verdict governs under KV-18. It cannot provide two independent approvals. The owner and tiebreaker share a model family and recorded decisions.
 - Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after settlement even on exit 0. A recorded `failed_settle_head` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
 - Land only on the local candidate branch. Record the tested commit, checks and interventions. Keep the fixture setup commit out of the product branch when importing accepted changes.
+
+## Four independent stimuli
+
+The example defaults to one active stimulus. For four tasks that can each start from the same commit, change `max_active_stimuli` to `4` in the isolated copy of kvasir.toml before committing the setup. Keep the existing family limits. Give the single watcher a list of the exact IDs, for example
+
+```sh
+export KVASIR_ACTIVE_STM=STM-1,STM-2,STM-3,STM-4
+```
+
+The launcher accepts one to four distinct IDs without spaces or wildcards. Open each stimulus as Codex, publish its own source and brief, and delegate its implementation before starting the watcher. Use globally unique handoff IDs and draft names. Give the owner a separate assignment and review scope for each stimulus. Keep the write scopes disjoint, including review files. If one task needs an API or fixture from another, land the prerequisite first.
+
+The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Each stimulus has its own integration branch. Kvasir serializes settlements and landings. When the target advances, Kvasir merges the updated target into the next branch and checks the combined tree before advancing the target again. Inspect each stimulus separately and confirm every expected change survives in the final target.
 
 ## Permission boundaries
 
