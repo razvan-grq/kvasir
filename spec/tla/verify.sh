@@ -16,7 +16,7 @@ TLA_DIR="$ROOT_DIR/spec/tla"
 JAR="$ROOT_DIR/.agents/skills/tla-plus/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
-EXPECTED_PROTO_SHA256="1b0a04b68f9eb0e8f20f3af7f951199c70830b752fe1c53bd05c91c555eef63e"
+EXPECTED_PROTO_SHA256="2d13099ed4e1398fb5b0830f2aca29221c3b6f9bafca85dc9ffc1b703a2bebae"
 MODE="${1:-full}"
 TLC_TIMEOUT_SEC="${TLC_TIMEOUT_SEC:-900}"
 

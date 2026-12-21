@@ -91,9 +91,9 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 ### Sync Record, Model Simplifications & Explicit Scope Boundaries (`TR-07`, `TR-11`, `TR-12`, `TR-15`, `TR-18`..`TR-28`)
 
 - **Synced against:**
-  - `spec/PROTOCOL-V2.md` (`0.1.3`, `Status: In review`, 164 lines, sha256 `1b0a04b68f9eb0e8f20f3af7f951199c70830b752fe1c53bd05c91c555eef63e`, enforced automatically by `spec/tla/verify.sh`).
+  - `spec/PROTOCOL-V2.md` (`0.1.3`, `Status: In review`, 164 lines, sha256 `2d13099ed4e1398fb5b0830f2aca29221c3b6f9bafca85dc9ffc1b703a2bebae`, enforced automatically by `spec/tla/verify.sh`).
   - `spec/tla/KvasirProtocol.tla` (sha256 `e0e30c05dc72d2bd52707ae36803a6af76388dc8219458a1b6f48789d9366094`).
-  - `spec/tla/verify.sh` (sha256 `8c2794bde530bef856016bff54c7e941df4b1f13c50e413087c1a96447b30fa4`).
+  - `spec/tla/verify.sh` (sha256 `efb5864fd65e178038af2c50a95551f14595efc129d1c13b8080e06c70e93265`).
   - `internal/bus/control.go` pins the base and shifts timestamps, `lifecycle.go` checks both ancestors, and `trace.go` replays optional fields for compatibility with 0.1.2.
 - **State-space reductions in the model (`TR-19`):**
   1. **`ReviewOutcomes` equivalence reduction (`TR-19(a)`):** Restricts `verify` to 3 of 4 `(verdict, fidelity)` pairs (omitting `("approve", "read")`) and `tiebreak` to 3 of 4 (omitting `("reject", "read")`), since `KV-18` inspects `fidelity` only on a rejecting `verify` and an approving `tiebreak`.

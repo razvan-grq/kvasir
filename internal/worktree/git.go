@@ -308,17 +308,18 @@ func (g *GitAdapter) CASUpdateRef(ctx context.Context, ref string, expected, nex
 	return update()
 }
 
-// PrepareCASUpdateRef inspects checkouts before the short locked ref update.
+// PrepareCASUpdateRef defers the final target inspection until the locked update (KV-03).
 func (g *GitAdapter) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
 	if err := g.validateAllowedRef(ref); err != nil {
 		return nil, err
 	}
-	if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
-		if err := g.requireRefFree(ctx, ref); err != nil {
-			return nil, err
-		}
-	}
 	return func() error {
+		if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
+			if err := g.requireRefFree(ctx, ref); err != nil {
+				return err
+			}
+		}
+
 		_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected))
 		if err != nil {
 			return fmt.Errorf("git cas update-ref %s: %w", ref, err)

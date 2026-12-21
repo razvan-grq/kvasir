@@ -158,11 +158,11 @@ func TestGR811CLISecondInspectionRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"second", "attach"} {
+	for _, mode := range []string{"second", "attach", "late"} {
 		t.Run(mode, func(t *testing.T) {
 			runGR811WrapperCase(t, dir, base, realGit, mode, oldMain)
 		})
-		if mode == "attach" {
+		if mode != "second" {
 			gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
 		}
 	}
@@ -177,17 +177,29 @@ func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode,
 	t.Helper()
 	stub := t.TempDir()
 	wrapper := filepath.Join(stub, "git")
-	script := "#!/bin/sh\n" +
-		"if [ \"$5 $6\" = \"worktree list\" ]; then\n" +
-		"  echo list >> \"$REC/list\"\n" +
-		"  n=$(wc -l < \"$REC/list\" | tr -d ' ')\n" +
-		"  case \"$MODE:$n\" in\n" +
-		"    second:2) echo 'injected second failure' >&2; exit 1;;\n" +
-		"    attach:2) \"$REAL\" -C \"$2\" switch -q main || exit 99;;\n" +
-		"  esac\n" +
-		"fi\n" +
-		"if [ \"$5\" = update-ref ] && [ \"$7\" = refs/heads/main ]; then echo cas >> \"$REC/cas\"; fi\n" +
-		"exec \"$REAL\" \"$@\"\n"
+	script := `#!/bin/sh
+previous=
+for arg in "$@"; do
+  case "$previous $arg" in
+    "worktree list")
+      echo list >> "$REC/list"
+      n=$(wc -l < "$REC/list" | tr -d ' ')
+      case "$MODE:$n" in
+        second:2) echo 'injected second failure' >&2; exit 1;;
+        attach:2) "$REAL" -C "$REPO" switch -q main || exit 99;;
+        late:2)
+          if grep -q '"pending_head":{' "$REPO/.kvasir/stimuli/STM-1.json"; then
+            "$REAL" -C "$REPO" switch -q main || exit 99
+          fi;;
+      esac;;
+    *" update-ref") updating=yes;;
+    *" refs/heads/main") if [ "$updating" = yes ]; then echo cas >> "$REC/cas"; fi;;
+  esac
+  previous=$arg
+done
+exec "$REAL" "$@"
+`
+	t.Setenv("REPO", dir)
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +208,7 @@ func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode,
 	t.Setenv("MODE", mode)
 	t.Setenv("REC", stub)
 	wantDetail := "KV-19"
-	if mode == "attach" {
+	if mode != "second" {
 		wantDetail = filepath.Base(dir)
 	}
 	assertLandRefused(t, base, "refs/heads/main", wantDetail)
