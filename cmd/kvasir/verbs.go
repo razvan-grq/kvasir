@@ -334,6 +334,9 @@ func cmdSettle(ctx context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return p.fail(err, "")
 	}
+	if h.Status == model.HandoffDelivered && h.FailedSettleHead != nil {
+		return p.integrationFailure(h, fmt.Sprintf("integration failed at head %s. %s was not settled (status %s).", *h.FailedSettleHead, h.ID, h.Status))
+	}
 	return p.ok(h, fmt.Sprintf("settle %s -> %s", h.ID, h.Status), "kvasir status")
 }
 
@@ -354,9 +357,12 @@ func cmdLand(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	stm, err := b.Land(ctx, model.StimulusID(stmID), model.FamilyID(actor))
+	stm, failedHead, err := b.LandWithFailedHead(ctx, model.StimulusID(stmID), model.FamilyID(actor))
 	if err != nil {
 		return p.fail(err, "")
+	}
+	if failedHead != "" {
+		return p.integrationFailure(stm, fmt.Sprintf("integration failed at head %s. %s was not landed (status %s).", failedHead, stm.ID, stm.Status))
 	}
 	return p.ok(stm, fmt.Sprintf("land %s -> %s", stm.ID, stm.Status), "kvasir status")
 }

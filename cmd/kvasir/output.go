@@ -41,8 +41,16 @@ func newPrinter(opts globalOpts) printer {
 }
 
 func (p printer) ok(data any, human, nextStep string) int {
+	return p.success(data, human, nextStep, []string{})
+}
+
+func (p printer) integrationFailure(data any, message string) int {
+	return p.success(data, message, "kvasir status", []string{message})
+}
+
+func (p printer) success(data any, human, nextStep string, warnings []string) int {
 	if p.asJSON {
-		env := jsonOKEnvelope{Status: "ok", Data: data, Warnings: []string{}}
+		env := jsonOKEnvelope{Status: "ok", Data: data, Warnings: warnings}
 		raw, err := json.Marshal(env)
 		if err != nil {
 			return p.fail(err, "Run with --help or inspect state with: kvasir doctor")

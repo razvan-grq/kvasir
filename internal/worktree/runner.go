@@ -44,8 +44,47 @@ func (r *ExecRunner) Run(ctx context.Context, cmd []string, timeout time.Duratio
 		c.Stdout = io.Discard
 		c.Stderr = io.Discard
 	} else {
-		c.Stdout = os.Stderr
-		c.Stderr = os.Stderr
+		// os/exec serializes writes when both streams share the same writer.
+		echo := &integrationEcho{remainingBytes: 2048, remainingLines: 20}
+		c.Stdout = echo
+		c.Stderr = echo
 	}
-	return c.Run()
+	err := c.Run()
+	// A successful verifier can leave a descendant holding the echo pipe.
+	// WaitDelay then closes that pipe without changing the verifier's exit.
+	if !discardOutput && errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
+}
+
+type integrationEcho struct {
+	remainingBytes int
+	remainingLines int
+	truncated      bool
+}
+
+// Write keeps draining both streams after truncation so a verbose command
+// cannot fail with a broken pipe or change the verification outcome.
+func (e *integrationEcho) Write(p []byte) (int, error) {
+	if e.truncated {
+		return len(p), nil
+	}
+	n := min(len(p), e.remainingBytes)
+	for i, b := range p[:n] {
+		if e.remainingLines == 0 {
+			n = i
+			break
+		}
+		if b == '\n' {
+			e.remainingLines--
+		}
+	}
+	e.remainingBytes -= n
+	_, _ = os.Stderr.Write(p[:n])
+	if n < len(p) {
+		e.truncated = true
+		_, _ = os.Stderr.WriteString("\n[integration output truncated]\n")
+	}
+	return len(p), nil
 }

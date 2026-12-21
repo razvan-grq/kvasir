@@ -405,7 +405,15 @@ type landSnapshot struct {
 //  3. Release bus.lock; fast-path if T ancestor of I, else sync-merge T into I and run tests.
 //  4. Re-acquire bus.lock, re-check mode, status, active handoffs & target head == T, commit single ref.
 func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (model.Stimulus, error) {
+	stm, _, err := b.LandWithFailedHead(ctx, stmID, actor)
+	return stm, err
+}
+
+// LandWithFailedHead also returns the merge that failed verification on this
+// attempt. At the slice limit the stimulus escalates without recording that head.
+func (b *Bus) LandWithFailedHead(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (model.Stimulus, model.CommitHash, error) {
 	var out model.Stimulus
+	var failedHead model.CommitHash
 	err := b.withMergeLock(ctx, func() error {
 		snap, err := b.landPhase1(ctx, stmID, actor)
 		if err != nil {
@@ -422,9 +430,13 @@ func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.Fami
 				return err
 			}
 		}
-		return b.landPhase2(ctx, snap, actor, merged, outcome, holdoutPassed, timings, &out)
+		err = b.landPhase2(ctx, snap, actor, merged, outcome, holdoutPassed, timings, &out)
+		if err == nil && outcome == landRed {
+			failedHead = merged
+		}
+		return err
 	})
-	return out, err
+	return out, failedHead, err
 }
 
 func (b *Bus) landPhase1(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (landSnapshot, error) {
