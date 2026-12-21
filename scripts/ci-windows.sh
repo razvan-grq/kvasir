@@ -13,7 +13,7 @@ go build -o "$out/kvasir.exe" ./cmd/kvasir
 TMP="$out" TEMP="$out" TMPDIR="$out" "$out/kvasir.exe" demo
 
 # internal/session/regressions_test.go uses syscall.Kill even at compile time.
-go test -count=1 ./internal/model ./internal/bus ./internal/brief
+go test -count=1 ./internal/model ./internal/bus ./internal/brief ./internal/execution
 # These three notifier fixtures execute /bin/sh scripts.
 go test -count=1 ./internal/watch -skip '^TestGR83(2LongStderrExecNotifierBudgetsAndMarkers|2LongStderrWrongExitAndTrailingNoiseRetry|ExecNotifierJSONEnvelopeParsing)$'
 # The holdout fixture puts raw backslashes in TOML. The merge runner invokes POSIX test.

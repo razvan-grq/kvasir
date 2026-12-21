@@ -41,7 +41,7 @@ The watcher sends simulated providers into real Git worktrees. Look for a failed
 
 ## Start one live claim
 
-Use the same shell and clone. Install the `codex` and `claude` CLIs on PATH. The [example configuration](docs/examples/first-claim/kvasir.toml) assigns implementation to Codex and ownership to Claude. Only Codex runs in this first sweep. **Live calls can incur charges and send repository content to the provider.** Use a disposable repo with no secrets, check your budget and authenticate Codex before the live step.
+Use the same shell and clone. Install the `codex` and `claude` CLIs on PATH. The [example configuration](docs/examples/first-claim/kvasir.toml) assigns implementation to Codex and ownership to Claude. Claude plans and reviews on `claude-opus-5-6` at high effort, and implements on `claude-sonnet-5-6` at high effort when a role routes implementation to it. Codex uses its CLI defaults. Only Codex runs in this first sweep. **Live calls can incur charges and send repository content to the provider.** Use a disposable repo with no secrets, check your budget and authenticate Codex before the live step.
 
 ```sh
 unset KVASIR_REPO
@@ -85,6 +85,22 @@ kvasir session list
 
 Check for `H-0001`, its epoch and worktree. Run the diff command printed by `status` and check for untracked files with `git -C <worktree> status --short`. A completed sweep alone does not confirm delivery. Stop here before another sweep wakes the owner. Ctrl-C cancels a running sweep. Wait for the watcher and workers to exit, inspect any outstanding claim and save useful changes before cleanup. Return with `cd "$src"`, verify `printf '%s\n' "$trial"` and remove only that disposable directory when finished.
 
+## Inspect local attempts and usage
+
+Use `kvasir usage` to see which provider calls started, which returned an outcome and what each provider reported.
+
+```sh
+kvasir usage
+kvasir usage --stm STM-0001
+kvasir --json usage --stm STM-0001
+```
+
+Each attempt has a start record. A missing outcome means completion is unknown. A rebuild creates another attempt under the same invocation ID. Check both the provider exit code and the adapter result. A successful process exit alone cannot confirm that a worker delivered its work.
+
+The view distinguishes reported zeroes from missing counters. A v1 outcome has no usage data. A v2 outcome can report per-turn, cumulative or ambiguous usage. Adding these numbers across attempts can count the same work twice. A reported USD amount is the provider's observation. Kvasir does not estimate prices or calculate a bill.
+
+The command reads `.kvasir/executions/` without taking bus or merge locks, changing files or starting providers. An initialized repository with no records returns an empty view. Missing `.kvasir/` exits with code 78. A corrupt record, orphaned outcome or unsafe directory entry exits with code 5. Preserve the affected files for inspection before retrying.
+
 ## Current limits
 
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
@@ -94,7 +110,7 @@ Check for `H-0001`, its epoch and worktree. Run the diff command printed by `sta
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. The next planned step is to record executions and usage across runs. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 adds local execution records and the [usage view](#inspect-local-attempts-and-usage). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 

@@ -33,6 +33,11 @@ weights = { low = 10, medium = 40, high = 100 }
 [families.claude]
 max_wip = 2
 wake_cmd = ["kvasir", "wake-worker"]
+wake_tier = 3 # owner turns: planning and decisions
+
+[families.claude.tiers]
+2 = { model = "claude-sonnet-5-6", effort = "high" } # implementing
+3 = { model = "claude-opus-5-6", effort = "high" }   # planning and reviewing
 
 [families.codex]
 max_wip = 2
@@ -42,3 +47,8 @@ wake_cmd = ["kvasir", "wake-worker"]
 implement = ["codex"]
 verify = ["claude", "codex"]
 tiebreak = ["claude", "codex"]
+
+[roles.tiers]
+implement = 2
+verify = 3
+tiebreak = 3

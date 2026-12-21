@@ -16,6 +16,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/execution"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
@@ -197,7 +198,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	if _, ok := resolveOwnerDecision(snap, ev, ctxDir); !ok {
 		return nil // stale wake hint — discard
 	}
-	if err := a.preflightBinary(); err != nil {
+	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
 	}
 	slotID, err := a.reserveFamilySlot(cfg, ev.Family, "owner:"+string(ev.Stm))
@@ -242,7 +243,7 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		return err
 	}
 	// GR-59: preflight known setup failures BEFORE claiming so reoffer budget is not burned.
-	if err := a.preflightBinary(); err != nil {
+	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
 	}
 	if err := a.preflightHintedBrief(ctx, ev); err != nil {
@@ -267,6 +268,15 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		return err
 	}
 	return a.runAssigned(ctx, ev.Family, slotID, assigned, a.launchFor(cfg, ev.Family, &assigned))
+}
+
+// preflightLauncher checks the provider binary and the family's tier models and efforts
+// before any slot or claim is taken (GR-59).
+func (a *WorkerAdapter) preflightLauncher(cfg model.Config, family model.FamilyID) error {
+	if err := a.preflightBinary(); err != nil {
+		return err
+	}
+	return ValidateFamilyLaunch(a.provider, family, cfg.Families[family], a.override)
 }
 
 func (a *WorkerAdapter) preflightBinary() error {
@@ -350,7 +360,7 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 		Kind: h.Kind, Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 		Reason: fmt.Sprintf("assigned %s %s", h.Kind, h.ID),
 	}
-	started, diagRef, err := a.invokeWithRebuild(ctx, entry, wtDir, ctxDir, ev, prompt, &h)
+	started, diagRef, err := a.invokeWithRebuildTracked(ctx, entry, wtDir, ctxDir, ev, prompt, &h, nil)
 	if err != nil && !started {
 		// GR-59: release ONLY when provider never started; after start, preserve epoch for partial progress.
 		releaseClaim("provider failed to start")
@@ -427,16 +437,21 @@ func (a *WorkerAdapter) prepareWorkerPrompt(family model.FamilyID, h model.Hando
 	return ctxDir, BuildImplementPrompt(h, family, src, br, ctxDir, wtDir), nil
 }
 
-func (a *WorkerAdapter) invokeWithRebuild(
-	ctx context.Context,
-	entry Entry,
-	dir string,
-	ctxDir string,
-	ev watch.WakeEvent,
-	prompt string,
-	assigned *model.Handoff,
-) (bool, string, error) {
-	return a.invokeWithRebuildTracked(ctx, entry, dir, ctxDir, ev, prompt, assigned, nil)
+type attemptRun struct {
+	entry      Entry
+	dir        string
+	ctxDir     string
+	extraEnv   []string
+	ev         watch.WakeEvent
+	assigned   *model.Handoff
+	decision   *ownerDecision
+	attempt    int
+	rebuilt    bool
+	startAt    time.Time
+	finishAt   time.Time
+	res        ExecResult
+	assignedID string
+	lost       bool
 }
 
 func (a *WorkerAdapter) invokeWithRebuildTracked(
@@ -454,43 +469,74 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	if entry.Launch.Tier > 0 {
 		extraEnv = append(extraEnv, EnvTier+"="+strconv.Itoa(entry.Launch.Tier))
 	}
-	attempt := 1
-	rebuilt := false
-	startAt := time.Now().UTC()
-	res, assignedID, err := a.runOnce(ctx, entry, dir, extraEnv, prompt)
-	finishAt := time.Now().UTC()
-	if err != nil {
-		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-		diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
+	run := &attemptRun{
+		entry: entry, dir: dir, ctxDir: ctxDir, extraEnv: extraEnv, ev: ev,
+		assigned: assigned, decision: decision, attempt: 1,
+	}
+	if diagRef, err := a.executeAttempt(ctx, run, prompt); err != nil {
 		return false, diagRef, err
 	}
 	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
-	lost := res.Err != nil && entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, entry.ProviderSessionID, res)
-	if lost {
-		if ok, refreshedPrompt, refreshedDecision := a.reverifyBeforeRebuild(ctx, ev, ctxDir, assigned); ok {
-			_ = a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, true, "session_lost_rebuilding")
-			if err := a.registry.ClearChildPID(entry.Key, entry.InvocationID); err != nil {
-				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				return res.Started, "", err
-			}
-			_ = a.registry.ResetProviderID(entry.Key, entry.InvocationID)
-			entry.ProviderSessionID = ""
-			decision = refreshedDecision
-			attempt = 2
-			rebuilt = true
-			lost = false
-			startAt = time.Now().UTC()
-			res, assignedID, err = a.runOnce(ctx, entry, dir, extraEnv, refreshedPrompt)
-			finishAt = time.Now().UTC()
-			if err != nil {
-				_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-				diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, false, "runner_error")
-				return res.Started, diagRef, err
-			}
+	run.lost = run.res.Err != nil && run.entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, run.entry.ProviderSessionID, run.res)
+	if run.lost {
+		if handled, started, diagRef, err := a.tryRebuildAttempt(ctx, run); handled {
+			return started, diagRef, err
 		}
 	}
-	return a.finishInvoke(ctx, entry, ev, assigned, decision, attempt, rebuilt, startAt, finishAt, res, assignedID, lost)
+	return a.finishAttemptRun(ctx, run)
+}
+
+func (a *WorkerAdapter) executeAttempt(ctx context.Context, run *attemptRun, prompt string) (string, error) {
+	run.startAt = time.Now().UTC()
+	if err := a.persistExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt); err != nil {
+		_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
+		return "", err
+	}
+	res, assignedID, err := a.runOnce(ctx, run.entry, run.dir, run.extraEnv, prompt)
+	run.finishAt = time.Now().UTC()
+	run.res = res
+	run.assignedID = assignedID
+	if err == nil {
+		return "", nil
+	}
+	_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
+	diagRef := a.persistAttemptDiagnostic(run.entry, run.assigned, run.decision, run.attempt, run.rebuilt, run.startAt, run.finishAt, res, false, execution.ResultRunnerError)
+	a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, res, false, execution.ResultRunnerError)
+	return diagRef, err
+}
+
+func (a *WorkerAdapter) tryRebuildAttempt(ctx context.Context, run *attemptRun) (bool, bool, string, error) {
+	ok, refreshedPrompt, refreshedDecision := a.reverifyBeforeRebuild(ctx, run.ev, run.ctxDir, run.assigned)
+	if !ok {
+		return false, false, "", nil
+	}
+	_ = a.persistAttemptDiagnostic(run.entry, run.assigned, run.decision, run.attempt, run.rebuilt, run.startAt, run.finishAt, run.res, true, execution.ResultSessionLostRebuilding)
+	a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, run.res, true, execution.ResultSessionLostRebuilding)
+	if err := a.registry.ClearChildPID(run.entry.Key, run.entry.InvocationID); err != nil {
+		_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
+		return true, run.res.Started, "", err
+	}
+	_ = a.registry.ResetProviderID(run.entry.Key, run.entry.InvocationID)
+	run.entry.ProviderSessionID = ""
+	run.decision = refreshedDecision
+	run.attempt = 2
+	run.rebuilt = true
+	run.lost = false
+	run.res = ExecResult{}
+	run.assignedID = ""
+	if diagRef, err := a.executeAttempt(ctx, run, refreshedPrompt); err != nil {
+		return true, run.res.Started, diagRef, err
+	}
+	return false, false, "", nil
+}
+
+func (a *WorkerAdapter) finishAttemptRun(ctx context.Context, run *attemptRun) (bool, string, error) {
+	return a.finishInvoke(
+		ctx, run.entry, run.ev, run.assigned, run.decision,
+		run.attempt, run.rebuilt, run.startAt, run.finishAt,
+		run.res, run.assignedID, run.lost,
+	)
 }
 
 func (a *WorkerAdapter) finishInvoke(
@@ -517,6 +563,7 @@ func (a *WorkerAdapter) finishInvoke(
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
 	outcome, postErr := a.evaluateAttemptOutcome(ctx, ev.Family, assigned, decision, res.Err)
 	diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
+	a.persistExecutionOutcome(entry, attempt, finishAt, res, lost, outcome)
 	if res.Err != nil {
 		return res.Started, diagRef, res.Err
 	}
@@ -577,14 +624,7 @@ func (a *WorkerAdapter) persistAttemptDiagnostic(
 	busOutcome string,
 ) string {
 	d := buildAttemptDiagnostic(entry, attempt, rebuilt, startedAt, finishedAt, res, sessionLost, busOutcome)
-	if assigned != nil {
-		d.Round = assigned.Round
-		d.Epoch = assigned.ClaimEpoch
-	} else if decision != nil {
-		d.HandoffID = decision.wake.HandoffID
-		d.Round = decision.wake.Round
-		d.Epoch = decision.wake.Epoch
-	}
+	d.HandoffID, d.Round, d.Epoch = attemptTuple(entry, assigned, decision)
 	path, err := a.registry.writeDiagnostic(d)
 	if err != nil {
 		_, _ = fmt.Fprintf(a.logger, "session: failed to write diagnostic for %s attempt %d: %v\n", entry.LogicalName, attempt, err)

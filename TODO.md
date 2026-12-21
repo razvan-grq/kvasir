@@ -2,7 +2,7 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the Step 1 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
 **Status on 21 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/50847942972) on `ae601e8`.
 
@@ -17,14 +17,18 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] **1C · Documentation.** The [index](docs/README.md) separates operating instructions, plans and historical evidence. Contributor guidance and licensing remain open ([CS-22](docs/COLD-BACKLOG.md#cs-22)).
 - [x] **1D · External audit.** All 33 findings were reassessed against `2a40408`. The baseline review counted 15 resolved, 11 partial, 6 open and 1 disputed. After integration, CI and validator setup moved two open findings to partial. Some conclusions depend on acceptance and verification of protocol 0.1.3. The audit records stay local.
 
-## Next steps · not started
+## Step 2 — Execution records and usage
 
-2. **Execution records and usage.** Durable records of executions and their usage.
+- [x] Record immutable starts and observed outcomes for provider attempts. Preserve interrupted attempts and session rebuilds.
+- [x] Capture explicit provider counters, including partial and cumulative observations. Keep absent values distinct from reported zeroes.
+- [x] Inspect local attempts with [kvasir usage](README.md#inspect-local-attempts-and-usage). Exercise independent tasks with the [self-hosted example](docs/examples/self-hosted/README.md).
+- [ ] Improve recovery when a reviewer publishes a report but exits before delivery. The watcher flags the unfinished claim. The supervisor still needs to check the holder, epoch and evidence before arranging a continuation.
+
+## Next steps
+
 3. **Execution identities.** Separate the identities involved in an execution, and add coverage for open models.
 4. **Evidence and recovery.** Capture delivery evidence, and make recovery of interrupted work attributable.
 5. **Kvasir on Kvasir.** Move real development rounds into Kvasir and restructure the specifications.
-
-No work on these steps has been authorized yet.
 
 ## Open items carried forward
 

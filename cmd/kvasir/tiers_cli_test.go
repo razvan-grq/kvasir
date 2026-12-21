@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 // [roles.tiers] for the claimed kind beats the family's wake_tier; the chosen tier's model
@@ -25,6 +27,8 @@ func TestWakeWorkerPassesFamilyTierToProvider(t *testing.T) {
 
 	requireInvalidTierRejected(t, bin, repo, record, argsFile, env)
 
+	requireInvalidLaunchLeavesReady(t, bin, repo, record, env, argsFile)
+
 	cmd := exec.Command(bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", record, "--effort", "max")
 	cmd.Env = env
 	_, _ = cmd.CombinedOutput() // the recorder does not deliver, so INCOMPLETE_TURN is expected
@@ -34,6 +38,44 @@ func TestWakeWorkerPassesFamilyTierToProvider(t *testing.T) {
 		t.Fatalf("expected one diagnostic, got %v err=%v", diags, err)
 	}
 	requireFileContains(t, diags[0], `"tier":1`, `"model":"g-small"`, `"effort":"max"`)
+}
+
+// requireInvalidLaunchLeavesReady checks that an effort agy would refuse fails the wake
+// with INVALID_LAUNCH before the claim: no provider run, H-0001 still ready.
+func requireInvalidLaunchLeavesReady(t *testing.T, bin, repo, record string, env []string, argsFile string) {
+	t.Helper()
+	cmd := exec.Command(bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", record, "--effort", "minimal")
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "INVALID_LAUNCH") {
+		t.Fatalf("expected INVALID_LAUNCH for agy effort minimal, got err=%v\n%s", err, out)
+	}
+	if _, err := os.Stat(argsFile); err == nil {
+		t.Fatal("provider must not run when the launch is invalid")
+	}
+	status, err := exec.Command(bin, "--repo", repo, "--json", "status").CombinedOutput()
+	if err != nil || !strings.Contains(string(status), `"status":"ready"`) {
+		t.Fatalf("H-0001 must stay ready after INVALID_LAUNCH: err=%v\n%s", err, status)
+	}
+}
+
+func TestDoctorFamilyLaunchRemedy(t *testing.T) {
+	fam := func(wake []string, tiers map[string]model.TierConfig) model.FamilyConfig {
+		return model.FamilyConfig{MaxWIP: 1, WakeCmd: wake, Tiers: tiers}
+	}
+	conflict := map[string]model.TierConfig{"1": {Model: "gemini-4-neon-low", Effort: "high"}}
+	if got := familyLaunchRemedy("gemini", fam([]string{"kvasir", "wake-worker"}, conflict)); !strings.Contains(got, "conflicts") {
+		t.Fatalf("agy variant conflict not reported: %q", got)
+	}
+	ok := map[string]model.TierConfig{"1": {Model: "gemini-4-neon-low"}}
+	if got := familyLaunchRemedy("gemini", fam([]string{"kvasir", "wake-worker"}, ok)); got != "" {
+		t.Fatalf("valid tiers reported: %q", got)
+	}
+	if got := familyLaunchRemedy("gemini", fam([]string{"kvasir", "wake-worker", "--effort", "high"}, ok)); !strings.Contains(got, "conflicts") {
+		t.Fatalf("wake_cmd --effort conflict not reported: %q", got)
+	}
+	if got := familyLaunchRemedy("gemini", fam([]string{"gemini-wake"}, conflict)); got != "" {
+		t.Fatalf("custom launcher must not be checked: %q", got)
+	}
 }
 
 // setupTierFixture builds kvasir and a repo whose gemini family has wake_tier 3, tiers 1 and 3,

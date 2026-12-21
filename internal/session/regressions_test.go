@@ -304,7 +304,7 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ProviderSessionID = "old-owner-sid"
-	_, _, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", watch.WakeEvent{Stm: "STM-1", Family: "claude"}, "old decision", nil)
+	_, _, _ = ad.invokeWithRebuildTracked(t.Context(), e, ad.primaryRepo, "", watch.WakeEvent{Stm: "STM-1", Family: "claude"}, "old decision", nil, nil)
 	if len(fr.calls) != 1 {
 		t.Fatalf("GR-69: settled stimulus replayed owner turn (%d calls)", len(fr.calls))
 	}
@@ -474,8 +474,8 @@ func TestSetChildPIDFailureKillsChild(t *testing.T) {
 	pr := &pidFailRunner{}
 	ad, _, _ := setupAdapter(t, &fakeBus{}, &fakeRunner{}, "claude")
 	ad.runner = pr
-	staleEntry := Entry{Key: "missing", InvocationID: "stale", LogicalName: "s"}
-	_, _, err := ad.invokeWithRebuild(t.Context(), staleEntry, ad.primaryRepo, "", watch.WakeEvent{}, "p", nil)
+	staleEntry := Entry{Key: "missing", InvocationID: "00000000-0000-4000-8000-00000000dead", LogicalName: "s"}
+	_, _, err := ad.invokeWithRebuildTracked(t.Context(), staleEntry, ad.primaryRepo, "", watch.WakeEvent{}, "p", nil, nil)
 	if !pr.canceled || err == nil {
 		t.Fatalf("GR-71: expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", pr.canceled, err)
 	}
@@ -625,7 +625,7 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: strict-rebuilt\n"), Err: errors.New("exit status 1")},
 	}}
 	ad.runner = frObs
-	_, _, _ = ad.invokeWithRebuild(t.Context(), e, ad.primaryRepo, "", ev, "old", nil)
+	_, _, _ = ad.invokeWithRebuildTracked(t.Context(), e, ad.primaryRepo, "", ev, "old", nil, nil)
 	if len(frObs.calls) != 1 {
 		t.Fatalf("GR-74: strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
 	}

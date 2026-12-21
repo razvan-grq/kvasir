@@ -58,6 +58,8 @@ Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-p
 
 Verify both a fresh turn and a resumed turn on each installed CLI before relying on it unattended.
 
+The [three-family example](examples/self-hosted/README.md) includes an opt-in launcher and an offline rehearsal with Codex as owner, Gemini implementing and Claude reviewing.
+
 ### Model and effort per tier
 
 Each family can name a model and a reasoning effort for each of its [tiers](GLOSSARY.md) in `kvasir.toml`. The repository can also say which tier a kind of work or a capability needs. These are launcher hints outside the frozen `KV-06` field list. They never change family identity, so `KV-11` and `KV-18` independence is unaffected.
@@ -85,7 +87,20 @@ After its claim, `kvasir wake-worker` picks the tier in this order: `--tier`, th
 
 The chosen tier's values go to the CLI: `--model`/`--effort` for `claude` and `agy`, and `--model` plus `--config model_reasoning_effort="…"` for `codex`. A missing tier or field keeps the CLI's default. `--model` and `--effort` on `wake-worker` override one value for every turn of that wake. The worker sees its tier in `KVASIR_TIER`, and the attempt diagnostic records `tier`, `model` and `effort`.
 
-Values are passed verbatim. Kvasir rejects only values that start with `-` or contain characters outside letters, digits and `._:/@[]-`. Each CLI accepts its own effort names and rejects unknown ones when it runs. When delegating within its family, a worker can use a tier at or below its own.
+Values are passed verbatim. `kvasir.toml` rejects values that start with `-` or contain characters outside letters, digits and `._:/@[]-`. For `wake-worker` families, `kvasir doctor --setup` and every wake also check each tier against what the provider CLI accepted in a live check on 2026-12-21. A wake that fails this check exits with `INVALID_LAUNCH` before it takes a slot or claims, so the handoff stays `ready`. The check refuses:
+
+- an effort name the CLI does not list
+- a model from another vendor (`gpt-`/`gemini-`/`codex-` for `claude`, `claude`/`gemini` for `codex`, `claude`/`gpt-` for `agy`)
+- an `agy` model ending in an effort that differs from `effort`
+
+The lists live in `internal/session/launch_rules.go`. Update them when a CLI adds effort names. Families with their own launcher scripts are not checked. What each CLI does with a value kvasir lets through:
+
+- `claude` 2.1.353 accepts `low`, `medium`, `high`, `xhigh` and `max`. An unknown value only prints a warning on stderr, and the turn runs at the default effort with exit 0.
+- `codex` 0.179.0 sends the effort to the API, which fails the turn on an unknown value. The valid names depend on the model (`codex debug models`).
+- `agy` 1.6.1 accepts `none`, `low`, `medium`, `high`, `xhigh` and `max`, and refuses unknown values before starting. Its model IDs can already carry an effort (`gemini-4-neon-low`). Use the base model with `effort` (`model = "gemini-4-neon", effort = "high"`), or a variant with no `effort`. A variant with a different `effort` is refused as a conflict.
+- `agy` also lists Claude models. A `gemini` tier must name only Gemini models, or the family label stops meaning who did the work.
+
+None of the three reports the effort in its JSON output, and only `claude` names the model (in `modelUsage`). The attempt diagnostic records what kvasir requested, not what ran. When delegating within its family, a worker can use a tier at or below its own.
 
 ## 6. Manual Takeover, Escalation & Exit
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
