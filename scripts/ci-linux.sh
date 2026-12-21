@@ -5,6 +5,10 @@
 set -eux
 export GOTOOLCHAIN=go1.27.5 GOWORK=off
 out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+
+# Record the runner's Git for checkout --end-of-options failures.
+git --version
 
 go build ./cmd/... ./internal/...
 go test -count=1 ./cmd/... ./internal/...
@@ -15,10 +19,10 @@ go tool -modfile=tools/go.mod govulncheck ./cmd/... ./internal/...
 CGO_ENABLED=0 go build -o "$out/kvasir" ./cmd/kvasir
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/... ./internal/...
 
-"$out/kvasir" demo
+TMPDIR="$out" "$out/kvasir" demo
 sh scripts/test-agent-links.sh
 
-# Keep installed packages outside the checkout, as in spec/measurements/README.md.
+# Use the committed lockfile for CI and local reproduction outside the checkout.
 cp spec/measurements/package.json spec/measurements/package-lock.json "$out/"
 (cd "$out" && npm ci --ignore-scripts --no-audit --no-fund)
 export NODE_PATH="$out/node_modules"
