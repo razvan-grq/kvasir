@@ -14,11 +14,12 @@ node spec/measurements/validate.cjs notes/measurements/trials.jsonl
 node --test spec/measurements/validate.test.cjs
 ```
 
-With no local Ajv, use a temporary tool directory and set NODE_PATH for these commands.
+To use the same locked Ajv version as CI, run this once from the repository root before the validator commands. Installation requires npm and access to the packages. Validation itself runs offline.
 
 ```sh
 tools_dir=$(mktemp -d)
-npm install --prefix "$tools_dir" --ignore-scripts ajv@8
+cp spec/measurements/package.json spec/measurements/package-lock.json "$tools_dir/"
+(cd "$tools_dir" && npm ci --ignore-scripts --no-audit --no-fund)
 export NODE_PATH="$tools_dir/node_modules"
 ```
 

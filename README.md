@@ -27,7 +27,7 @@ The [protocol specification](spec/PROTOCOL-V2.md) defines the coordination rules
 
 ## Run the offline demo
 
-From a clean clone, use Git and Go 1.27.5 to build the CLI. The first build may download Go modules. With Git and Kvasir already on your PATH, just run `kvasir demo`. The demo needs no network, accounts or provider tools and spends no tokens.
+From a clean clone, use Go 1.27.5 and a Git version that supports `git checkout --end-of-options`. Git 2.47.3 works. Versions 2.39.5 and 2.43.0 fail when Kvasir reuses a worktree. The first build may download Go modules. With Git and Kvasir already on your PATH, just run `kvasir demo`. The demo needs no network, accounts or provider tools and spends no tokens.
 
 ```sh
 # From the clone root, in a POSIX shell
@@ -90,11 +90,11 @@ Check for `H-0001`, its epoch and worktree. Run the diff command printed by `sta
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
 - The live run used macOS on Apple silicon. Windows cross-compilation passed. Windows runtime behavior remains unverified, and cleanup of descendant processes is unsupported there.
 - The watcher has automated recovery tests. A full multi-process crash during integration or landing still needs a live test.
-- There is no continuous integration yet. Checks run locally.
+- The [CI workflow](.github/workflows/ci.yml) defines Linux and Windows jobs for pull requests and pushes to `main`. Reproduce the checks with [`sh scripts/ci-linux.sh`](scripts/ci-linux.sh) or [`bash scripts/ci-windows.sh`](scripts/ci-windows.sh) in Git Bash on Windows. The Windows script lists its test exclusions.
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 is in progress. It covers CI with native Windows tests, a deterministic end-to-end test of an interrupted delivery, documentation cleanup and a recheck of an external review's findings. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. The next planned step is to record executions and usage across runs. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 

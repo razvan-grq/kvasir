@@ -67,7 +67,7 @@ The clean-clone walkthrough and live setup instructions shipped in the [README](
 
 ### CS-22 · Public repository cleanup and contributor guidance
 
-The two README paths shipped in [Step 4A.5](../TODO.md#step-4a-5) without dependencies on private context. [Step 1C](../TODO.md#step-1) covers part of the remaining cleanup. Keep the README focused on purpose, demonstrated behavior and limitations. Give current priorities and decision gates one public home. Trim historical review instructions from the active plan while preserving decisions and evidence in versioned documentation. Keep private operational records local.
+The two README paths shipped in [Step 4A.5](../TODO.md#step-4a-5) without dependencies on private context. [Step 1C](../TODO.md#step-1) added the documentation index and condensed the roadmap. Keep the README focused on purpose, demonstrated behavior and limitations. Give current priorities and decision gates one public home. Trim historical review instructions from the active plan while preserving decisions and evidence in versioned documentation. Keep private operational records local.
 
 Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, frozen files and how to report a reproducible failure. Ask the owner to choose and document the project license before inviting reuse or contributions. Check third-party notices separately.
 
@@ -79,7 +79,7 @@ Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, 
 
 ### CS-23 · Reproducible continuous integration
 
-In progress as [Step 1A](../TODO.md#step-1). Run the documented Go build, lint, test and race checks on a clean checkout. Include cross-builds, measurement validation and the offline demo as applicable. Follow [the repository verification rules](../AGENTS.md) for protocol changes. Report platform and runtime coverage separately.
+[Step 1A](../TODO.md#step-1) added the [CI workflow](../.github/workflows/ci.yml). Confirm both hosted jobs and review the [Windows exclusions](../scripts/ci-windows.sh) before requiring checks. Follow [the repository verification rules](../AGENTS.md) for protocol changes.
 
 - **Acceptance** — A contributor can reproduce each required job locally. A deliberately broken demo transition or failing regression test fails the relevant job. Routine pull request checks need no provider credentials, private fixtures or paid turns.
 - **Why wait** — Establish which checks run reproducibly from the public tree before making them required.

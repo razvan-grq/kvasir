@@ -2,20 +2,20 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the two current sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the Step 1 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status at `2a40408` (21 December 2026).** The Go CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. `kvasir demo`, `kvasir doctor --setup` and the progress view in `kvasir status` are available; see the [README](README.md). There is no continuous integration yet, and Windows runtime behavior is unverified.
+**Status on 21 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. Hosted CI results and native Windows behavior remain unverified.
 
 <a id="step-1"></a>
 
-## Current work · Step 1 — Simplify and verify
+## Step 1 — Simplify and verify
 
-Make daily multi-provider engineering rounds easier to trust and operate. Four parts start in parallel from `2a40408`. They are coordinated manually, not through the Kvasir bus. Each part gets an independent review by another family before the owner integrates it.
+The four parts started at `2a40408` and were coordinated manually. Each received an independent cross-family review.
 
-- [ ] **1A · CI and Windows.** Minimal, reproducible CI for pull requests and `main`, including native tests on hosted Windows ([CS-23](docs/COLD-BACKLOG.md#cs-23)). Live Windows provider qualification and a self-hosted runner come later.
-- [ ] **1B · Deterministic end-to-end test of an interruption.** With the real CLI and a scripted provider, reproduce a worker that commits and drafts its report, then stops before delivering. Add a successful control through settle and land.
-- [ ] **1C · Documentation.** Shorten the path from purpose to the offline demo, a first claim, operating limits and current priorities. Separate current work, parked ideas and history (part of [CS-22](docs/COLD-BACKLOG.md#cs-22)).
-- [ ] **1D · External audit reconciliation.** Reassess the 33 findings of the external review against `2a40408`.
+- [x] **1A · CI and Windows.** The [workflow](.github/workflows/ci.yml) runs Linux checks and a native Windows subset. Confirm both jobs on hosted runners and revisit exclusions after the first run ([CS-23](docs/COLD-BACKLOG.md#cs-23)).
+- [x] **1B · Interrupted delivery.** [Offline tests](cmd/kvasir/t1_interruption_test.go) exercise a worker that commits and drafts a report before stopping, plus a successful independent review through landing. Windows skips the process-group timeout under GR-56.
+- [x] **1C · Documentation.** The [index](docs/README.md) separates operating instructions, plans and historical evidence. Contributor guidance and licensing remain open ([CS-22](docs/COLD-BACKLOG.md#cs-22)).
+- [x] **1D · External audit.** All 33 findings were reassessed against `2a40408`. The baseline review counted 15 resolved, 11 partial, 6 open and 1 disputed. Some conclusions depend on acceptance and verification of protocol 0.1.3. The audit records stay local.
 
 ## Next steps · not started
 
