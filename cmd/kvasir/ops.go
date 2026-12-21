@@ -50,7 +50,7 @@ func cmdInit(ctx context.Context, opts globalOpts, args []string) int {
 func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
 	if len(args) != 0 {
-		return p.usageErr("status takes no arguments", statusHelpText())
+		return p.noArgUsage("status", args, statusHelpText())
 	}
 	snap, trace, err := bus.Inspect(ctx, filepath.Join(opts.repo, ".kvasir"))
 	if err != nil {

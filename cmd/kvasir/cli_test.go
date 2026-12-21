@@ -215,3 +215,30 @@ func rootHelpExamples(help string) []string {
 	}
 	return out
 }
+
+func TestExplicitHelpAndInvalidArgs(t *testing.T) {
+	for _, name := range []string{"status", "demo"} {
+		for _, arg := range []string{"-h", "--help", "--bogus", "extra"} {
+			help := arg == "-h" || arg == "--help"
+			code, out, diag := runCLI(t, name, arg)
+			if code != bus.ExitUsage || out != "" || !strings.Contains(diag, "USAGE\n") || strings.HasPrefix(diag, "error") == help {
+				t.Errorf("%s %s exit %d: %s %s", name, arg, code, out, diag)
+			}
+			if help {
+				requireJSONHelp(t, name, arg)
+			}
+		}
+	}
+}
+
+func requireJSONHelp(t *testing.T, name, arg string) {
+	t.Helper()
+	code, out, diag := runCLI(t, "--json", name, arg)
+	var env jsonErrorEnvelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil || code != bus.ExitUsage || diag != "" {
+		t.Fatalf("%s %s exit %d: %s %s", name, arg, code, out, diag)
+	}
+	if strings.Contains(env.Error.Message, "takes no arguments") || !strings.Contains(env.Error.Fix, "USAGE\n") {
+		t.Errorf("%s %s JSON usage: %s", name, arg, out)
+	}
+}

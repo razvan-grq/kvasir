@@ -16,12 +16,21 @@ import (
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
+const demoHelp = `kvasir demo — run an offline review with simulated providers
+
+USAGE
+  kvasir [global flags] demo
+
+Requires Git. Runs in a disposable repository and prints the trace path.
+Ctrl-C cancels the demo. Remove the printed directory when finished.
+`
+
 // The Git adapter, verification commands and doctor all inherit process
 // environment. Run in a separate process with no caller Git or provider state.
 func cmdDemo(ctx context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
 	if len(args) != 0 {
-		return p.usageErr("demo takes no arguments", "Run kvasir demo for an offline review with simulated providers. Remove the printed directory afterwards.")
+		return p.noArgUsage("demo", args, demoHelp)
 	}
 	exe, err := os.Executable()
 	if err != nil {

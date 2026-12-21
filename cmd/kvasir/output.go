@@ -86,6 +86,18 @@ func (p printer) writeErrorJSON(body jsonErrorBody, data any) {
 	_, _ = fmt.Fprintln(p.stdout, string(raw))
 }
 
+// noArgUsage preserves the CLI's exit-2 usage contract for explicit help.
+func (p printer) noArgUsage(name string, args []string, help string) int {
+	if len(args) != 1 || (args[0] != "-h" && args[0] != "--help") {
+		return p.usageErr(name+" takes no arguments", help)
+	}
+	if p.asJSON {
+		return p.usageErr("help requested", help)
+	}
+	_, _ = fmt.Fprint(p.stderr, help)
+	return bus.ExitUsage
+}
+
 func (p printer) usageErr(msg, fix string) int {
 	if p.asJSON {
 		p.writeErrorJSON(jsonErrorBody{Code: "USAGE", Message: msg, Fix: fix}, nil)
