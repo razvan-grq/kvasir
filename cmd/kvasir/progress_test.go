@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/watch"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/session"
@@ -675,5 +679,38 @@ func assertJSONErrorCodeAndFix(t *testing.T, stdout, wantCode, wantFixSubstr str
 	}
 	if env.Status != "error" || env.Error.Code != wantCode || !strings.Contains(env.Error.Fix, wantFixSubstr) {
 		t.Fatalf("unexpected json error envelope (want code=%s fix~=%s): %+v", wantCode, wantFixSubstr, env)
+	}
+}
+
+func TestStatusRemembersLaunchFailure(t *testing.T) {
+	bin := buildTestBinary(t)
+	repo := setupBoundaryRepo(t, bin)
+	stub := writeExecutableStub(t, "provider", "#!/bin/sh\nexit 0\n")
+	configureFamilyWakeCmds(t, repo, bin, stub, stub)
+	ev := watch.WakeEvent{Family: "gemini", Type: watch.WakeReady, Stm: "STM-0001", HandoffID: "H-0001", Kind: "implement", Round: 1}
+	n := watch.ExecNotifier{Dir: repo}
+	if err := n.WakeEvent(t.Context(), ev, []string{bin, "--repo", repo, "--json", "wake-worker", "--provider", "gemini", "--bin", filepath.Join(t.TempDir(), "missing")}); err == nil {
+		t.Fatal("missing provider started")
+	}
+	requireLaunchBlocker(t, repo, "MISSING_CLI")
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := n.WakeEvent(ctx, ev, []string{"sh", "-c", "exec sleep 5"}); err == nil {
+		t.Fatal("timeout succeeded")
+	}
+	requireLaunchBlocker(t, repo, "WAKE_TIMEOUT")
+	if err := n.WakeEvent(t.Context(), ev, []string{"sh", "-c", "exit 0"}); err != nil {
+		t.Fatal(err)
+	}
+	if view := mustStatusViewJSON(t, repo); len(view.Progress.Blockers) > 0 && view.Progress.Blockers[0].Code == "WAKE_TIMEOUT" {
+		t.Fatal("old failure survived success")
+	}
+}
+
+func requireLaunchBlocker(t *testing.T, repo, code string) {
+	t.Helper()
+	view := mustStatusViewJSON(t, repo)
+	if len(view.Progress.Blockers) != 1 || view.Progress.Blockers[0].Code != code || !strings.Contains(view.Progress.Blockers[0].Summary, "watcher") {
+		t.Errorf("want %s from watcher, got %+v", code, view.Progress.Blockers)
 	}
 }

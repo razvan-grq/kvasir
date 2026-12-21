@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/razvan-grq/kvasir/internal/watch"
+
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
 )
@@ -194,6 +196,9 @@ func classifyReadyHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 	hp.ResponsibleFamily = fam
 	hp.ResponsibleRole = string(h.Kind)
 
+	if b := launchBlocker(env, watch.HandoffTarget(watch.WakeReady, fam, h), hp.ResponsibleRole, hp); b != nil {
+		return b
+	}
 	lc := env.launchers[fam]
 	if lc.missingBin != "" {
 		return markMissingLauncher(fam, string(h.Kind), h.Stm, h.ID, h.Round, h.ClaimEpoch, lc, hp)
@@ -319,6 +324,9 @@ func classifyClaimedHandoff(env *inspectEnv, h model.Handoff, hp *handoffProgres
 		markRunningClaim(h, holder, entry, hp)
 		return nil
 	}
+	if b := launchBlocker(env, watch.HandoffTarget("claimed", holder, h), hp.ResponsibleRole, hp); b != nil {
+		return b
+	}
 	if rec, ok := findLatestWorkerDiagnostic(env.diagnostics, holder, h.Stm, h.ID, h.Round, h.ClaimEpoch); ok {
 		return classifyClaimedDiagnostic(h, holder, rec, hp)
 	}
@@ -441,7 +449,7 @@ func classifyDeliveredHandoff(env *inspectEnv, stm model.Stimulus, h model.Hando
 			return b
 		}
 	}
-	if b := checkOwnerLauncherBlocker(env, stm, h, hp); b != nil {
+	if b := ownerLaunchBlocker(env, stm, h, gov, hp); b != nil {
 		return b
 	}
 	if b := checkGeneralOwnerDiagBlocker(env, stm, h, gov, hp); b != nil {

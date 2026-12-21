@@ -1,9 +1,15 @@
 package watch
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
+
+	"github.com/razvan-grq/kvasir/internal/model"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 )
@@ -22,5 +28,34 @@ func TestWakeResultOverridesOutput(t *testing.T) {
 		if err == nil || isIncompleteTurnError(job, err) != (rule == "INCOMPLETE_TURN") || isBusyError(err) || isContextMissingError(err) {
 			t.Fatalf("%s misclassified: %v", rule, err)
 		}
+	}
+}
+
+func TestTimeoutUsesActualClaim(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".kvasir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wake")
+	t.Setenv(EnvWakeResult, path)
+	h := model.Handoff{Stm: "STM", ID: "B", Round: 2, ClaimEpoch: 3, ReofferCount: 1}
+	if err := RecordAssignment("gemini", h); err != nil {
+		t.Fatal(err)
+	}
+	result, err := readResult(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), -time.Second)
+	defer cancel()
+	n := ExecNotifier{Dir: repo}
+	n.observe(ctx, WakeEvent{Type: WakeReady, Family: "gemini", Stm: "STM", HandoffID: "A"}, result, ctx.Err())
+	target := HandoffTarget("claimed", "gemini", h)
+	if code := target.Failure(repo); code != "WAKE_TIMEOUT" {
+		t.Fatalf("missing timeout on actual claim: %s", code)
+	}
+	target.Epoch++
+	if target.Failure(repo) != "" {
+		t.Fatal("stale failure leaked across epochs")
 	}
 }

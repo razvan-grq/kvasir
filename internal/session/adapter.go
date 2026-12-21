@@ -308,6 +308,9 @@ func (a *WorkerAdapter) isReadyHintStale(ctx context.Context, ev watch.WakeEvent
 }
 
 func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, slotID string, h model.Handoff, launch LaunchOptions) error {
+	if err := watch.RecordAssignment(family, h); err != nil {
+		_, _ = fmt.Fprintf(a.logger, "record wake assignment: %v\n", err)
+	}
 	releaseClaim := func(cause string) {
 		if _, relErr := a.bus.Release(ctx, h.ID, family, h.ClaimEpoch, 5); relErr != nil {
 			_, _ = fmt.Fprintf(a.logger, "session: failed to release unstartable claim %s (epoch %d, cause=%s): %v\n",

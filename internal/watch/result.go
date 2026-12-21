@@ -15,8 +15,9 @@ import (
 const EnvWakeResult = "KVASIR_WAKE_RESULT_FILE"
 
 type wakeResult struct {
-	Rule string `json:"rule"`
-	Exit int    `json:"exit"`
+	Assigned *LaunchTarget `json:"assigned,omitzero"`
+	Rule     string        `json:"rule"`
+	Exit     int           `json:"exit"`
 }
 
 // WriteWakeResult publishes only the wrapper's classification, never provider output.
@@ -25,7 +26,8 @@ func WriteWakeResult(rule string, exit int) error {
 	if path == "" {
 		return nil
 	}
-	return writeResult(path, wakeResult{Rule: rule, Exit: exit})
+	prior, _ := readResult(path)
+	return writeResult(path, wakeResult{Assigned: prior.Assigned, Rule: rule, Exit: exit})
 }
 
 func writeResult(path string, result wakeResult) error {
@@ -72,7 +74,7 @@ func readResult(path string) (wakeResult, error) {
 	return result, nil
 }
 
-func (n ExecNotifier) runWake(ctx context.Context, cmd, env []string) error {
+func (n ExecNotifier) runWake(ctx context.Context, ev WakeEvent, cmd, env []string) error {
 	dir, err := os.MkdirTemp("", "kvasir-wake-*")
 	if err != nil {
 		return err
@@ -83,10 +85,19 @@ func (n ExecNotifier) runWake(ctx context.Context, cmd, env []string) error {
 		return err
 	}
 	runErr := n.exec(ctx, cmd, append(env, EnvWakeResult+"="+path)...)
+	result, err := readResult(path)
+	classified := classifyResult(runErr, result, err)
+	n.observe(ctx, ev, result, classified)
+	return classified
+}
+
+func classifyResult(runErr error, result wakeResult, err error) error {
 	if runErr == nil {
 		return nil
 	}
-	result, err := readResult(path)
+	if result.Assigned != nil && result.Rule == "" {
+		return runErr
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return runErr
 	} // Legacy hooks have no result channel.

@@ -58,6 +58,8 @@ const (
 
 // WakeEvent carries legacy human reason text plus separate machine-readable fields.
 type WakeEvent struct {
+	Reoffers         int
+	TestedCommit     model.CommitHash
 	Type             WakeType
 	Family           model.FamilyID
 	Stm              model.StimulusID
@@ -134,7 +136,7 @@ type ExecNotifier struct {
 
 // Wake executes family's configured wake_cmd with legacy reason env vars.
 func (n ExecNotifier) Wake(ctx context.Context, family model.FamilyID, cmd []string, reason string) error {
-	return n.runWake(ctx, cmd, []string{"KVASIR_FAMILY=" + string(family), "KVASIR_WAKE_REASON=" + reason})
+	return n.runWake(ctx, WakeEvent{}, cmd, []string{"KVASIR_FAMILY=" + string(family), "KVASIR_WAKE_REASON=" + reason})
 }
 
 // Notify executes notify_cmd with reason passed via KVASIR_NOTIFY_REASON.
@@ -144,7 +146,7 @@ func (n ExecNotifier) Notify(ctx context.Context, cmd []string, reason string) e
 
 // WakeEvent implements StructuredNotifier, passing legacy and machine-readable env vars.
 func (n ExecNotifier) WakeEvent(ctx context.Context, ev WakeEvent, cmd []string) error {
-	return n.runWake(ctx, cmd, ev.EnvVars())
+	return n.runWake(ctx, ev, cmd, ev.EnvVars())
 }
 
 // NotifyAlert implements StructuredNotifier for halt and escalation alert commands.
@@ -543,7 +545,7 @@ func (w *Watcher) collectReadyWakes(
 			}
 			// GR-62: key omits volatile rank k so rank changes do not churn duplicate wakes.
 			ev := WakeEvent{
-				Type:       WakeReady,
+				Type: WakeReady, Reoffers: h.ReofferCount,
 				Family:     fam,
 				Stm:        h.Stm,
 				HandoffID:  h.ID,
@@ -599,7 +601,7 @@ func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.C
 	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
 		return dispatchJob{
 			ev: WakeEvent{
-				Type:             WakeFailedLand,
+				Type: WakeFailedLand, TestedCommit: stm.TestedCommit,
 				Family:           stm.Owner,
 				Stm:              stm.ID,
 				FailedLandCommit: *stm.FailedLandCommit,
@@ -611,7 +613,7 @@ func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.C
 	}
 	return dispatchJob{
 		ev: WakeEvent{
-			Type:   WakeLandReady,
+			Type: WakeLandReady, TestedCommit: stm.TestedCommit,
 			Family: stm.Owner,
 			Stm:    stm.ID,
 			Reason: fmt.Sprintf("ready to land %s", stm.ID),
@@ -634,7 +636,7 @@ func buildOwnerHandoffJob(
 	case model.HandoffDLQ:
 		return dispatchJob{
 			ev: WakeEvent{
-				Type: WakeDLQ, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Type: WakeDLQ, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 				Reason: fmt.Sprintf("dlq %s", h.ID), Key: fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount),
 			},
@@ -654,7 +656,7 @@ func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) d
 	if h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit {
 		return dispatchJob{
 			ev: WakeEvent{
-				Type: WakeFailedSettle, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Type: WakeFailedSettle, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch, FailedHead: *h.FailedSettleHead,
 				Reason: fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead),
 				Key:    fmt.Sprintf("failed_settle:%s:r%d:%s", h.ID, h.Round, *h.FailedSettleHead),
@@ -664,7 +666,7 @@ func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) d
 	}
 	return dispatchJob{
 		ev: WakeEvent{
-			Type: WakeDelivered, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Type: WakeDelivered, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 			Reason: fmt.Sprintf("delivered %s", h.ID),
 			Key:    fmt.Sprintf("deliv:%s:r%d:e%d:%s", h.ID, h.Round, h.ClaimEpoch, stm.TestedCommit),
@@ -689,7 +691,7 @@ func buildSettledReviewOwnerJob(
 	}
 	return dispatchJob{
 		ev: WakeEvent{
-			Type: WakeReviewSettled, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Type: WakeReviewSettled, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 			Reason: fmt.Sprintf("review settled %s", h.ID),
 			Key:    fmt.Sprintf("rev:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),

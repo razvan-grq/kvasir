@@ -596,6 +596,12 @@ func populateLandReadyStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulus
 		}
 	}
 	if env.snap.Bus.Mode != model.ModeIncident && env.cfgErr == nil {
+		if b := landLaunchBlocker(env, stm); b != nil {
+			sp.State = stateBlocked
+			sp.Blocker = b.Kind
+			sp.NextAction = b.NextAction
+			return b
+		}
 		if lc := env.launchers[stm.Owner]; lc.missingBin != "" {
 			b := markMissingLauncher(stm.Owner, string(session.RoleOwner), stm.ID, "", 0, 0, lc, nil)
 			sp.State = stateBlocked
