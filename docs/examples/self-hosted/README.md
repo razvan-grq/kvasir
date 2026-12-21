@@ -77,7 +77,7 @@ Before a live dispatch, follow the [preflight](../../WORKER-PLAYBOOK.md#5-least-
 
 Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [Go and lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain. Go keeps its home alongside each family's cache for the lifetime of the run. Go tests inherit the sandbox's temporary directory, which must be outside any Git checkout for demo isolation. Lint uses a temporary home and scratch directory inside the run for each invocation. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` and `go test` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
 
-The launcher takes a Git worktree lock before Claude starts to prevent partial deletion during review delivery. The supervisor retains the review tree for inspection. After landing, save evidence and follow the [workspace cleanup rules](../../../AGENTS.md). Only release the launcher's own lock after the provider has stopped and the tree is confirmed safe to remove. Preserve unrelated locks, unique files and uncertain paths. Never force removal.
+The launcher locks Claude worker trees and verification trees before starting the provider so Git cannot partially delete them during delivery. The supervisor retains them for inspection. After landing, save evidence and follow the [workspace cleanup rules](../../../AGENTS.md). Only release the launcher's own lock after the provider has stopped and the tree is confirmed safe to remove. Preserve unrelated locks, unique files and uncertain paths. Never force removal.
 
 ## Owner instructions
 
@@ -102,6 +102,12 @@ export KVASIR_ACTIVE_STM=STM-1,STM-2,STM-3,STM-4
 The launcher accepts one to four distinct IDs without spaces or wildcards. Open each stimulus as Codex, publish its own source and brief, and delegate its implementation before starting the watcher. Use globally unique handoff IDs and draft names. Give the owner a separate assignment and review scope for each stimulus. Keep the write scopes disjoint, including review files. If one task needs an API or fixture from another, land the prerequisite first.
 
 The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Each stimulus has its own integration branch. Kvasir serializes settlements and landings. When the target advances, Kvasir merges the updated target into the next branch and checks the combined tree before advancing the target again. Inspect each stimulus separately and confirm every expected change survives in the final target.
+
+## Mixed implementation and review
+
+The default configuration above still assigns the same roles to every stimulus. To vary them, set `ROUTES` in the disposable launcher copy **before pinning it**, with an implementer and a different reviewer for each active stimulus. For example, `ROUTES = {"STM-1": ("claude", "gemini"), "STM-2": ("gemini", "claude")}` swaps the roles for two independent tasks. Configure both families for both roles in the target branch, set the implementation and review tiers, and exclude all other families on each delegation. Routes only validate the selected worker. They cannot change which task the bus claims. This two-role mode has no tiebreak.
+
+Each review starts fresh. A returning Claude implementer can resume only after the first round. When Claude reports that the exact conversation is missing in the new worktree, the adapter rebuilds the session once from the published context. Inspect both attempts with `kvasir usage --identity`. An interrupted turn with a retained claim is a separate recovery decision. The offline rehearsal checks a rejection, a lost session and one rebuilt delivery using stand-ins.
 
 ## Permission boundaries
 
