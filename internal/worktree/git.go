@@ -273,7 +273,7 @@ func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, bas
 		if _, err := g.runGit(ctx, dir, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
 			return fmt.Errorf("reset integration worktree: %w", err)
 		}
-		if _, err := g.runGit(ctx, dir, "clean", "-fd"); err != nil {
+		if _, err := g.runGit(ctx, dir, "clean", "-fdx"); err != nil {
 			return fmt.Errorf("clean integration worktree: %w", err)
 		}
 		return nil

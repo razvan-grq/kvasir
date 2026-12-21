@@ -40,10 +40,11 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 			// GR-20: transient git error releases both locks without setting failed_settle_head.
 			return err
 		}
-		pruneBranch, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, timings, &out)
-		if err == nil && pruneBranch != "" {
-			// KV-03: prune settled handoff worktree outside bus.lock.
-			_ = b.git.RemoveWorktree(ctx, pruneBranch)
+		settled, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, timings, &out)
+		if err == nil {
+			for i := range settled {
+				b.pruneEpochs(ctx, settled[i], true)
+			}
 		}
 		return err
 	})
@@ -230,8 +231,8 @@ func (b *Bus) settlePhase2(
 	holdoutPassed *bool,
 	timings runTimings,
 	out *model.Handoff,
-) (string, error) {
-	var pruneBranch string
+) ([]model.Handoff, error) {
+	var settled []model.Handoff
 	err := b.withBusLock(ctx, func() error {
 		state, err := b.store.loadBus()
 		if err != nil {
@@ -259,10 +260,10 @@ func (b *Bus) settlePhase2(
 		if !passed {
 			return b.commitRedSettle(&state, &stm, &h, snap, actor, holdoutPassed, timings, all, out)
 		}
-		pruneBranch = worktreeBranch(stm.ID, h.ID, h.ClaimEpoch)
+		settled = settledFamily(h, all)
 		return b.commitGreenSettle(ctx, &state, &stm, &h, snap, actor, merged, holdoutPassed, timings, all, out)
 	})
-	return pruneBranch, err
+	return settled, err
 }
 
 func recheckSettleCommit(
@@ -798,4 +799,26 @@ func (b *Bus) prepareTarget(ctx context.Context, ref string, expected, next mode
 		return nil, refCheckoutConflict(refused.Ref, refused.Holders, refused.Err)
 	}
 	return update, err
+}
+
+// Keep review refs reachable until their parent settles, including across rework.
+func settledFamily(parent model.Handoff, all []model.Handoff) []model.Handoff {
+	group := []model.Handoff{parent}
+	for i := range all {
+		h := &all[i]
+		if h.Stm == parent.Stm && h.ParentID != nil && *h.ParentID == parent.ID && h.Status == model.HandoffSettled {
+			group = append(group, *h)
+		}
+	}
+	return group
+}
+
+// Cleanup is best effort after publication and outside bus.lock (KV-03).
+func (b *Bus) pruneEpochs(ctx context.Context, h model.Handoff, deleteRefs bool) {
+	for epoch := h.ClaimEpoch; epoch > 0; epoch-- {
+		branch := worktreeBranch(h.Stm, h.ID, epoch)
+		if err := b.git.RemoveWorktree(ctx, branch); err == nil && deleteRefs {
+			_ = b.git.DeleteRef(ctx, targetRef(branch))
+		}
+	}
 }

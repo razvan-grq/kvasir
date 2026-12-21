@@ -642,7 +642,6 @@ type DeliverRequest struct {
 // Deliver validates commit ancestry, scope containment, evidence floor, and verdict (KV-17).
 func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, error) {
 	var out model.Handoff
-	var pruneBranch string
 	diff, prior, err := b.prepareDelivery(ctx, req)
 	if err != nil {
 		return out, err
@@ -666,11 +665,11 @@ func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, e
 		if err := checkDeliverScope(cfg, h, prior, diff); err != nil {
 			return err
 		}
-		return b.commitDeliver(&state, cfg, &h, req, diff, &out, &pruneBranch)
+		return b.commitDeliver(&state, cfg, &h, req, diff, &out)
 	})
-	if err == nil && pruneBranch != "" {
+	if err == nil && out.Kind.IsReview() {
 		// KV-03: prune review worktree outside bus.lock.
-		_ = b.git.RemoveWorktree(ctx, pruneBranch)
+		b.pruneEpochs(ctx, out, false)
 	}
 	return out, err
 }
@@ -707,7 +706,6 @@ func (b *Bus) commitDeliver(
 	req DeliverRequest,
 	diff DiffSummary,
 	out *model.Handoff,
-	pruneBranch *string,
 ) error {
 	overlapsRisk := model.ScopesOverlap(h.WriteScope, cfg.RiskPaths) || model.ScopeOverlapsAnyPath(cfg.RiskPaths, diff.TouchedWrite)
 	minEv := cfg.MinEvidenceFor(h.Kind, h.Capability, overlapsRisk)
@@ -730,7 +728,6 @@ func (b *Bus) commitDeliver(
 	toStatus := model.HandoffDelivered
 	if h.Kind.IsReview() {
 		toStatus = model.HandoffSettled
-		*pruneBranch = worktreeBranch(h.Stm, h.ID, h.ClaimEpoch)
 	}
 	h.Status = toStatus
 	if err := b.updateGateOnDeliver(state, cfg, h, overlapsRisk); err != nil {
