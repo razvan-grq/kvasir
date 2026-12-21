@@ -25,6 +25,11 @@ const (
 // attempt already exists. Existing records are never overwritten.
 var ErrStartExists = errors.New("execution start already exists")
 
+// ErrStartNotFound is returned when the matching start record does not exist.
+var ErrStartNotFound = errors.New("execution start not found")
+
+var errExecutionsDirMissing = errors.New("executions directory not found")
+
 // Start holds the typed metadata persisted before launching a provider attempt.
 // Handoff fields (HandoffID, Round, Epoch) may be zero for owner invocations.
 type Start struct {
@@ -61,14 +66,43 @@ func WriteStart(repo string, s Start) error {
 	if err != nil {
 		return fmt.Errorf("marshal execution start: %w", err)
 	}
+	if err := checkRecordSize(data, "start"); err != nil {
+		return err
+	}
 	finalName := startFileName(s.InvocationID, s.Attempt)
-	return writeImmutable(repo, finalName, data)
+	return withExecutionsRoot(repo, true, func(execRoot *os.Root) error {
+		return writeImmutableLocked(execRoot, finalName, data, ErrStartExists, "start")
+	})
+}
+
+func checkRecordSize(data []byte, kind string) error {
+	if len(data) > maxRecordBytes {
+		return fmt.Errorf("%s record exceeds max size %d bytes (%d)", kind, maxRecordBytes, len(data))
+	}
+	return nil
 }
 
 func validateStart(repo string, s Start) error {
+	if err := validateKey(repo, s.InvocationID, s.Attempt); err != nil {
+		return err
+	}
+	return validateStartFields(s)
+}
+
+func validateKey(repo, invocationID string, attempt int) error {
 	if strings.TrimSpace(repo) == "" {
 		return errors.New("repository path is required")
 	}
+	if !isValidUUIDv4(invocationID) {
+		return fmt.Errorf("invalid invocation_id %q: must be canonical lowercase UUID v4", invocationID)
+	}
+	if attempt < 1 {
+		return fmt.Errorf("invalid attempt %d: must be positive", attempt)
+	}
+	return nil
+}
+
+func validateStartFields(s Start) error {
 	if !isValidUUIDv4(s.InvocationID) {
 		return fmt.Errorf("invalid invocation_id %q: must be canonical lowercase UUID v4", s.InvocationID)
 	}
@@ -114,58 +148,84 @@ func isLowerHex(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 }
 
-func startFileName(invocationID string, attempt int) string {
+func attemptFileName(invocationID string, attempt int, suffix string) string {
 	var b strings.Builder
-	b.Grow(len(invocationID) + len("-a.start.json") + 20)
+	b.Grow(len(invocationID) + len("-a") + 20 + len(suffix))
 	b.WriteString(invocationID)
 	b.WriteString("-a")
 	b.WriteString(strconv.Itoa(attempt))
-	b.WriteString(".start.json")
+	b.WriteString(suffix)
 	return b.String()
 }
 
-func writeImmutable(repo, finalName string, data []byte) error {
+func startFileName(invocationID string, attempt int) string {
+	return attemptFileName(invocationID, attempt, ".start.json")
+}
+
+func outcomeFileName(invocationID string, attempt int) string {
+	return attemptFileName(invocationID, attempt, ".outcome.json")
+}
+
+func withExecutionsRoot(repo string, create bool, fn func(*os.Root) error) error {
 	repoRoot, err := os.OpenRoot(repo)
 	if err != nil {
 		return fmt.Errorf("open repository root: %w", err)
 	}
 	defer func() { _ = repoRoot.Close() }()
 
+	if err := rejectSymlink(repoRoot, kvasirDirName); err != nil {
+		return err
+	}
 	kvasirRoot, err := repoRoot.OpenRoot(kvasirDirName)
 	if err != nil {
 		return fmt.Errorf("open %s root: %w", kvasirDirName, err)
 	}
 	defer func() { _ = kvasirRoot.Close() }()
 
-	execRoot, err := openExecutionsRoot(kvasirRoot)
+	execRoot, err := openExecutionsRoot(kvasirRoot, create)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = execRoot.Close() }()
 
-	if err := ensureAbsent(execRoot, finalName); err != nil {
+	return fn(execRoot)
+}
+
+func rejectSymlink(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("open %s root: %w", name, err)
+		}
+		return fmt.Errorf("stat %s dir: %w", name, err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s directory must not be a symlink", name)
+	}
+	return nil
+}
+
+func writeImmutableLocked(execRoot *os.Root, finalName string, data []byte, existsErr error, kind string) error {
+	if err := ensureAbsent(execRoot, finalName, existsErr, kind); err != nil {
+		return err
+	}
+	if err := tightenDirPerm(execRoot); err != nil {
 		return err
 	}
 	tmpName, err := tempFileName(finalName)
 	if err != nil {
 		return fmt.Errorf("generate temp filename: %w", err)
 	}
-	if err := writeTempFile(execRoot, tmpName, data); err != nil {
+	if err := writeTempFile(execRoot, tmpName, data, kind); err != nil {
 		return err
 	}
-	return publishTempFile(execRoot, tmpName, finalName)
+	return publishTempFile(execRoot, tmpName, finalName, existsErr, kind)
 }
 
-func openExecutionsRoot(kvasirRoot *os.Root) (*os.Root, error) {
-	info, err := kvasirRoot.Lstat(executionsDirName)
-	if errors.Is(err, fs.ErrNotExist) {
-		if mkErr := kvasirRoot.Mkdir(executionsDirName, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
-			return nil, fmt.Errorf("create %s dir: %w", executionsDirName, mkErr)
-		}
-		info, err = kvasirRoot.Lstat(executionsDirName)
-	}
+func openExecutionsRoot(kvasirRoot *os.Root, create bool) (*os.Root, error) {
+	info, err := statOrCreateExecutionsDir(kvasirRoot, create)
 	if err != nil {
-		return nil, fmt.Errorf("stat %s dir: %w", executionsDirName, err)
+		return nil, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s directory must not be a symlink", executionsDirName)
@@ -177,11 +237,30 @@ func openExecutionsRoot(kvasirRoot *os.Root) (*os.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s root: %w", executionsDirName, err)
 	}
-	if err := tightenDirPerm(execRoot); err != nil {
-		_ = execRoot.Close()
-		return nil, err
+	if create {
+		if err := tightenDirPerm(execRoot); err != nil {
+			_ = execRoot.Close()
+			return nil, err
+		}
 	}
 	return execRoot, nil
+}
+
+func statOrCreateExecutionsDir(kvasirRoot *os.Root, create bool) (fs.FileInfo, error) {
+	info, err := kvasirRoot.Lstat(executionsDirName)
+	if errors.Is(err, fs.ErrNotExist) {
+		if !create {
+			return nil, fmt.Errorf("%s dir: %w: %w", executionsDirName, errExecutionsDirMissing, err)
+		}
+		if mkErr := kvasirRoot.Mkdir(executionsDirName, 0o700); mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+			return nil, fmt.Errorf("create %s dir: %w", executionsDirName, mkErr)
+		}
+		info, err = kvasirRoot.Lstat(executionsDirName)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stat %s dir: %w", executionsDirName, err)
+	}
+	return info, nil
 }
 
 // tightenDirPerm clears group and other permission bits on a pre-existing
@@ -206,15 +285,15 @@ func tightenDirPerm(execRoot *os.Root) error {
 	return d.Chmod(info.Mode().Perm() &^ 0o077)
 }
 
-func ensureAbsent(execRoot *os.Root, finalName string) error {
+func ensureAbsent(execRoot *os.Root, finalName string, existsErr error, kind string) error {
 	_, err := execRoot.Lstat(finalName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("stat start record %s: %w", finalName, err)
+		return fmt.Errorf("stat %s record %s: %w", kind, finalName, err)
 	}
-	return fmt.Errorf("%w: %s: %w", ErrStartExists, finalName, fs.ErrExist)
+	return fmt.Errorf("%w: %s: %w", existsErr, finalName, fs.ErrExist)
 }
 
 func tempFileName(finalName string) (string, error) {
@@ -225,43 +304,43 @@ func tempFileName(finalName string) (string, error) {
 	return "." + finalName + "." + hex.EncodeToString(nonce[:]) + ".tmp", nil
 }
 
-func writeTempFile(execRoot *os.Root, tmpName string, data []byte) error {
+func writeTempFile(execRoot *os.Root, tmpName string, data []byte, kind string) error {
 	f, err := execRoot.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("create temp start file: %w", err)
+		return fmt.Errorf("create temp %s file: %w", kind, err)
 	}
-	if err := writeAndSyncFile(f, data); err != nil {
+	if err := writeAndSyncFile(f, data, kind); err != nil {
 		_ = execRoot.Remove(tmpName)
 		return err
 	}
 	return nil
 }
 
-func writeAndSyncFile(f *os.File, data []byte) error {
+func writeAndSyncFile(f *os.File, data []byte, kind string) error {
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("write temp start file: %w", err)
+		return fmt.Errorf("write temp %s file: %w", kind, err)
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("sync temp start file: %w", err)
+		return fmt.Errorf("sync temp %s file: %w", kind, err)
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close temp start file: %w", err)
+		return fmt.Errorf("close temp %s file: %w", kind, err)
 	}
 	return nil
 }
 
 // publishTempFile uses hard-link creation rather than rename so an existing
 // final path is never replaced. Requires a filesystem supporting hard links.
-func publishTempFile(execRoot *os.Root, tmpName, finalName string) error {
+func publishTempFile(execRoot *os.Root, tmpName, finalName string, existsErr error, kind string) error {
 	linkErr := execRoot.Link(tmpName, finalName)
 	rmErr := execRoot.Remove(tmpName)
 	if linkErr != nil {
 		if errors.Is(linkErr, fs.ErrExist) {
-			return fmt.Errorf("%w: %s: %w", ErrStartExists, finalName, linkErr)
+			return fmt.Errorf("%w: %s: %w", existsErr, finalName, linkErr)
 		}
-		return errors.Join(fmt.Errorf("link start record %s: %w", finalName, linkErr), rmErr)
+		return errors.Join(fmt.Errorf("link %s record %s: %w", kind, finalName, linkErr), rmErr)
 	}
 	return errors.Join(rmErr, syncDir(execRoot))
 }
