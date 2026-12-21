@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -112,6 +113,8 @@ func TestRecoveryKeepsUnjournaledCorruption(t *testing.T) {
 	}
 	if _, err := b.ValidateTraceFile(t.Context()); err == nil {
 		t.Error("accepted corrupt tail")
+	} else if !strings.Contains(err.Error(), "back up") || !strings.Contains(err.Error(), "restore") {
+		t.Errorf("no recovery hint: %v", err)
 	}
 	data, err := b.store.root.ReadFile(eventsFileName)
 	if err != nil || string(data) != "{broken" {

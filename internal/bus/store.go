@@ -501,7 +501,7 @@ func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
 		return hdr.Seq, nil
 	}
 	if !replay {
-		return 0, fmt.Errorf("corrupt %s tail at byte %d without pending transaction", eventsFileName, offset)
+		return 0, fmt.Errorf("corrupt %s tail at byte %d without pending transaction. Stop writers, back up .kvasir and Git refs, and restore a verified matching snapshot before running kvasir doctor", eventsFileName, offset)
 	}
 	if err := f.Truncate(offset); err != nil {
 		return 0, err
