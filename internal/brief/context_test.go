@@ -118,7 +118,9 @@ func TestDecisionReaderSeesCompleteSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(filepath.Join(dir, "decisions.jsonl"))
+	// Match LoadDecisions. On Windows, os.Root readers share delete access
+	// so a writer can replace the file while the old snapshot stays open.
+	f, err := os.OpenInRoot(dir, "decisions.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestDecisionReaderSeesCompleteSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(f)
-	if err != nil || strings.Contains(string(data), "second") {
+	if err != nil || !strings.Contains(string(data), "first") || strings.Contains(string(data), "second") {
 		t.Error("writer mutated an existing reader's decision snapshot")
 	}
 	all, err := cs.LoadDecisions(d.Stm)

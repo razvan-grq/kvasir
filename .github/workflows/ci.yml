@@ -2,7 +2,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # Allow a candidate to run both hosted jobs before fast-forwarding main.
+    branches: [main, 'ci/**']
 
 permissions:
   contents: read
@@ -29,8 +30,10 @@ jobs:
         with:
           node-version: '26.14.0'
           package-manager-cache: false
-      # Run below in a clean checkout with Go, a C compiler, Node/npm and Git.
-      - run: sh scripts/ci-linux.sh
+      # Checkout's temporary Git config expires before Go reads VCS metadata.
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          sh scripts/ci-linux.sh
 
   windows:
     runs-on: windows-2025
