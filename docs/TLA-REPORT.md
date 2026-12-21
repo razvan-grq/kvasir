@@ -1,5 +1,7 @@
 # Kvasir Protocol v0.1.2 — Step 2 Formal Verification Report (`docs/TLA-REPORT.md`)
 
+> **Historical record.** It records the Step 2 model-checking run against protocol 0.1.2. The model has changed since; see the history of [`spec/tla/`](../spec/tla/). References to `notes/` point to local review ledgers that are not in the repository. It is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
+
 - **Author:** `antigravity` | **Timestamp:** `2026-12-19T19:06+02:00` | **Commit:** *(pre-repo)* | **Status:** `verified` (`6/6` safety + `5/5` strategy liveness + `5/5` literal `KV-24` liveness PASS against frozen `PROTOCOL-V2.md` `0.1.2`; `20/20` single-guard mutation controls FAIL on exact exit code `12`/`13` + violation line under `-workers 1 -fp 1` & `20/20` PASS with toggle OFF)
 - **Verified against:**
   - `spec/PROTOCOL-V2.md` (`0.1.2`, `Status: Frozen`, 161 lines, `32,567` bytes [`+1,526` bytes over `0.1.1` across 18 lines implementing `L1`..`L14`], sha256 `d307a70f928e9ca840e09c610f5cb1ca8f294dd928f72a2ad6b3fb19f83c4312`)

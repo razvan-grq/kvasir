@@ -1,5 +1,7 @@
 # Kvasir — Neuro, Lean & Systems Vocabulary Backlog (`docs/VOCABULARY.md`)
 
+> **Design background.** Written before or during the first implementation and not kept in step with the code. The [worker playbook](WORKER-PLAYBOOK.md) and the [protocol](../spec/PROTOCOL-V2.md) describe current behavior. See the [documentation index](README.md).
+
 > Living cross-domain design backlog (seeded from `jkscli` `cross-agent/VOCABULARY.md`) mapping biological (`μ_N`), manufacturing/Lean (`μ_L`), and systems (`μ_S`) mechanisms via shared mathematical objects (`docs/FORMAL-MODEL.md` §4.9, §5.1).
 
 - **Author:** `claude` | **Timestamp:** `2026-12-18T21:05+02:00` | **Commit:** `9427ae8` | **Spec-Refs:** *(tooling only)* | **Status:** `open`
