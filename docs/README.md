@@ -4,7 +4,7 @@ Start with the [project README](../README.md): it covers the purpose, the offlin
 
 ## Current behavior
 
-Kept up to date with the code.
+Meant to match the code. Where they describe a check that is not built yet, they say so. If they disagree with the code or the [specification](../spec/PROTOCOL-V2.md), treat the code and the specification as authoritative and report the mismatch.
 
 | Document | Use it for |
 |---|---|

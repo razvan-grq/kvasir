@@ -73,6 +73,7 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 
 - [ ] GR-24 — Add a reference oracle for accepted and refused transitions, reviews, tiebreaks, escalation, expiry, multiple stimuli and the termination measure.
 - [ ] GR-42 and GR-43 — Propagate directory synchronization errors and validate event mode against replayed mode across transitions.
+- [ ] Make `kvasir doctor` compare replayed state with `.kvasir/*.json`. It validates the event log but accepts a hand-edited `bus.json`, for example a raised `seq` or a changed `mode` ([protocol notes §1](docs/PROTOCOL-NOTES.md#1-threat-model--single-user-local-cli-boundaries-poka-yoke-rungs)).
 - [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
 - [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
 
