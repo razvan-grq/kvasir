@@ -53,3 +53,11 @@ func TestSettleCleansEveryEpoch(t *testing.T) {
 		t.Fatalf("removed %v deleted %v", git.removed, git.deleted)
 	}
 }
+
+func TestSettledFamilyIncludesDeadReview(t *testing.T) {
+	parent := model.Handoff{Stm: "S", ID: "P", Status: model.HandoffSettled}
+	child := model.Handoff{Stm: "S", ID: "R", Status: model.HandoffDLQ, ParentID: &parent.ID}
+	if len(settledFamily(parent, []model.Handoff{child})) != 2 {
+		t.Fatal("leaked dead review")
+	}
+}

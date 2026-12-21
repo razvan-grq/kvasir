@@ -178,7 +178,7 @@ func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode,
 	stub := t.TempDir()
 	wrapper := filepath.Join(stub, "git")
 	script := "#!/bin/sh\n" +
-		"if [ \"$3 $4\" = \"worktree list\" ]; then\n" +
+		"if [ \"$5 $6\" = \"worktree list\" ]; then\n" +
 		"  echo list >> \"$REC/list\"\n" +
 		"  n=$(wc -l < \"$REC/list\" | tr -d ' ')\n" +
 		"  case \"$MODE:$n\" in\n" +
@@ -186,7 +186,7 @@ func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode,
 		"    attach:2) \"$REAL\" -C \"$2\" switch -q main || exit 99;;\n" +
 		"  esac\n" +
 		"fi\n" +
-		"if [ \"$3\" = update-ref ] && [ \"$5\" = refs/heads/main ]; then echo cas >> \"$REC/cas\"; fi\n" +
+		"if [ \"$5\" = update-ref ] && [ \"$7\" = refs/heads/main ]; then echo cas >> \"$REC/cas\"; fi\n" +
 		"exec \"$REAL\" \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)

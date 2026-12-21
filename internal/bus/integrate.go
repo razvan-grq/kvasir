@@ -246,7 +246,7 @@ func (b *Bus) settlePhase2(
 		if err != nil {
 			return err
 		}
-		all, err := b.store.listHandoffs(false)
+		all, err := b.store.listHandoffs(true)
 		if err != nil {
 			return err
 		}
@@ -806,7 +806,7 @@ func settledFamily(parent model.Handoff, all []model.Handoff) []model.Handoff {
 	group := []model.Handoff{parent}
 	for i := range all {
 		h := &all[i]
-		if h.Stm == parent.Stm && h.ParentID != nil && *h.ParentID == parent.ID && h.Status == model.HandoffSettled {
+		if h.Stm == parent.Stm && h.ParentID != nil && *h.ParentID == parent.ID && (h.Status == model.HandoffSettled || h.Status == model.HandoffDLQ) {
 			group = append(group, *h)
 		}
 	}

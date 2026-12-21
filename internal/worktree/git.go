@@ -196,7 +196,7 @@ func regularChange(header []byte) (string, error) {
 		switch strings.TrimPrefix(string(mode), ":") {
 		case "000000", "100644", "100755":
 		default:
-			return "", fmt.Errorf("KV-17: unsupported git mode %s (symlinks and gitlinks cannot be delivered)", mode)
+			return "", &bus.Error{Kind: bus.KindConflict, Rule: "KV-17", Msg: fmt.Sprintf("unsupported git mode %s (symlinks and gitlinks cannot be delivered)", mode)}
 		}
 	}
 	return string(fields[4]), nil
@@ -445,12 +445,28 @@ func (g *GitAdapter) WorktreeExists(branch string) (bool, error) {
 // RemoveWorktree removes the dedicated git worktree for branch if present.
 func (g *GitAdapter) RemoveWorktree(ctx context.Context, branch string) error {
 	dir := g.worktreePath(branch)
-	if _, err := os.Stat(dir); err == nil {
-		if _, err := g.runGit(ctx, g.repoDir, "worktree", "remove", "--force", dir); err != nil {
-			return fmt.Errorf("git worktree remove %s: %w", branch, err)
-		}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	_, _ = g.runGit(ctx, g.repoDir, "worktree", "prune")
+	if err != nil {
+		return err
+	}
+	ref := "refs/heads/" + branch
+	holders, err := g.WorktreesWithRef(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || len(holders) != 1 {
+		return fmt.Errorf("unrecognized worktree for %s", branch)
+	}
+	holder, err := os.Stat(holders[0])
+	if err != nil || !os.SameFile(info, holder) {
+		return fmt.Errorf("refusing to remove unrelated checkout for %s", branch)
+	}
+	if _, err := g.runGit(ctx, g.repoDir, "worktree", "remove", dir); err != nil {
+		return fmt.Errorf("git worktree remove %s: %w", branch, err)
+	}
 	return nil
 }
 

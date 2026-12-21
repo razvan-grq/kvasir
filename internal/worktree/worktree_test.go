@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/razvan-grq/kvasir/internal/bus"
+
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
@@ -280,8 +282,8 @@ func TestDiffSpecialEntries(t *testing.T) {
 				if err != nil || diff.SliceLOC == 0 {
 					t.Errorf("unscored binary: %+v %v", diff, err)
 				}
-			} else if err == nil {
-				t.Errorf("accepted %s: %+v", mode, diff)
+			} else if !bus.IsKind(err, bus.KindConflict) {
+				t.Errorf("wrong refusal for %s: %v", mode, err)
 			}
 		})
 	}
