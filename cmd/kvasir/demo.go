@@ -48,6 +48,14 @@ func cmdDemo(ctx context.Context, opts globalOpts, args []string) int {
 	cmd.Stderr = &diag
 	out, err := cmd.Output()
 	cleanup := "Remove only this demo directory when finished: " + dir
+	if errors.Is(ctx.Err(), context.Canceled) {
+		if p.asJSON {
+			p.writeErrorJSON(jsonErrorBody{Code: "CANCELLED", Message: "demo cancelled", Fix: cleanup}, nil)
+		} else {
+			_, _ = fmt.Fprintln(p.stderr, "demo cancelled\n"+cleanup)
+		}
+		return 130 // 128 + SIGINT
+	}
 	if err != nil {
 		return p.fail(fmt.Errorf("offline demo: %w %s", err, strings.TrimSpace(diag.String())), cleanup)
 	}

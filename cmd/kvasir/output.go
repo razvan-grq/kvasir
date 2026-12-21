@@ -74,37 +74,21 @@ func (p printer) failWithData(err error, fix string, data any) int {
 		fix = defaultFixHint(code)
 	}
 	if p.asJSON {
-		env := jsonErrorEnvelope{
-			Data:   data,
-			Status: "error",
-			Error: jsonErrorBody{
-				Code:      rule,
-				Message:   err.Error(),
-				Fix:       fix,
-				Transient: transient,
-			},
-		}
-		raw, _ := json.Marshal(env)
-		_, _ = fmt.Fprintln(p.stdout, string(raw))
+		p.writeErrorJSON(jsonErrorBody{Code: rule, Message: err.Error(), Fix: fix, Transient: transient}, data)
 		return code
 	}
 	_, _ = fmt.Fprintf(p.stderr, "error [%s]: %s\nFix: %s\n", rule, err.Error(), fix)
 	return code
 }
 
+func (p printer) writeErrorJSON(body jsonErrorBody, data any) {
+	raw, _ := json.Marshal(jsonErrorEnvelope{Status: "error", Error: body, Data: data})
+	_, _ = fmt.Fprintln(p.stdout, string(raw))
+}
+
 func (p printer) usageErr(msg, fix string) int {
 	if p.asJSON {
-		env := jsonErrorEnvelope{
-			Status: "error",
-			Error: jsonErrorBody{
-				Code:      "USAGE",
-				Message:   msg,
-				Fix:       fix,
-				Transient: false,
-			},
-		}
-		raw, _ := json.Marshal(env)
-		_, _ = fmt.Fprintln(p.stdout, string(raw))
+		p.writeErrorJSON(jsonErrorBody{Code: "USAGE", Message: msg, Fix: fix}, nil)
 		return bus.ExitUsage
 	}
 	_, _ = fmt.Fprintf(p.stderr, "error [USAGE]: %s\nFix: %s\n", msg, fix)

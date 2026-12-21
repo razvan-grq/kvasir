@@ -33,6 +33,9 @@ func TestDemoIsolation(t *testing.T) {
 				interruptDemo(t, cmd, temp)
 			}
 			err := cmd.Wait()
+			if mode == "cancel" {
+				requireDemoCancelled(t, cmd.ProcessState.ExitCode(), out.Bytes())
+			}
 			if (mode == "success") != (err == nil) || diag.Len() != 0 {
 				t.Fatalf("%v: %s %s", err, out.String(), diag.String())
 			}
@@ -89,5 +92,16 @@ func TestDemoRejectsTemporaryDirectoryInCheckout(t *testing.T) {
 	t.Setenv("TEMP", repo)
 	if dir, err := demoDirectory(); err == nil {
 		t.Fatalf("created %s in caller", dir)
+	}
+}
+
+func requireDemoCancelled(t *testing.T, code int, out []byte) {
+	t.Helper()
+	var env jsonErrorEnvelope
+	if err := json.Unmarshal(out, &env); err != nil {
+		t.Fatal(err)
+	}
+	if code != 130 || env.Error.Code != "CANCELLED" || env.Error.Message != "demo cancelled" || !strings.Contains(env.Error.Fix, "kvasir-demo-") {
+		t.Errorf("interrupt exit %d: %s", code, out)
 	}
 }
