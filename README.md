@@ -85,6 +85,24 @@ kvasir session list
 
 Check for `H-0001`, its epoch and worktree. Run the diff command printed by `status` and check for untracked files with `git -C <worktree> status --short`. A completed sweep alone does not confirm delivery. Stop here before another sweep wakes the owner. Ctrl-C cancels a running sweep. Wait for the watcher and workers to exit, inspect any outstanding claim and save useful changes before cleanup. Return with `cd "$src"`, verify `printf '%s\n' "$trial"` and remove only that disposable directory when finished.
 
+## Inspect local attempts and usage
+
+`kvasir usage` is a read-only view of durable attempt records under `.kvasir/executions/`. It does not modify repository files, acquire bus or merge locks, read session diagnostics, or invoke providers.
+
+```sh
+kvasir usage                        # Show all recorded attempts grouped by stimulus
+kvasir usage --stm STM-0001         # Filter attempts to one stimulus
+kvasir --json usage --stm STM-0001  # Structured JSON envelope on stdout
+```
+
+How to read the output:
+
+- **Attempts vs. launches:** each attempt is one persisted start record; `started=true`, `false`, or `unknown` distinguishes whether the provider launched.
+- **Provider exit vs. bus outcome:** `exit_code` (`unknown` or `none` when absent) is separate from `bus_outcome` (the adapter result code).
+- **Unknown completion vs. missing usage:** an attempt with no outcome record shows `unknown_completion` (for example, an interrupted run). A `v1` outcome record shows `absent_v1`. Explicit `0` counters are preserved and distinct from `null`/omitted missing or unsupported counters.
+- **Scope and billing limits:** counters are labeled `per_turn`, `cumulative_session`, `ambiguous`, or `unknown`. Kvasir does not sum token or USD grand totals across attempts or ambiguous scopes, does not infer model identity, and shows `reported_cost_usd` only when reported by the provider as an observation (not exact billing).
+- **Errors and confinement:** an initialized repository without `.kvasir/executions/` prints an empty view. Missing `.kvasir/` exits `78`. Symlinks, unexpected files, orphan outcomes, and corrupt records exit `5` with safe diagnostics that omit raw record values and arbitrary filenames.
+
 ## Current limits
 
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.

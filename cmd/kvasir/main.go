@@ -81,6 +81,7 @@ func commandRegistry() map[string]cmdHandler {
 		"init":        cmdInit,
 		"demo":        cmdDemo,
 		"status":      cmdStatus,
+		"usage":       cmdUsage,
 		"watch":       cmdWatch,
 		"doctor":      cmdDoctor,
 		"prune":       cmdPrune,
@@ -186,7 +187,7 @@ GLOBAL FLAGS (before <command>)
   --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)
 
 OPERATIONAL COMMANDS
-  demo, init, status, watch, doctor, prune, session, context, wake-worker, version, help
+  demo, init, status, usage, watch, doctor, prune, session, context, wake-worker, version, help
 
 PROTOCOL VERBS (0.1.3)
   open, delegate, claim, renew, deliver, release, fail, rework,
