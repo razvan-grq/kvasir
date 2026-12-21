@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,7 +105,7 @@ func isHexCommitHash(s string) bool {
 
 // IsAncestor reports whether ancestor is reachable from descendant.
 func (g *GitAdapter) IsAncestor(ctx context.Context, ancestor, descendant model.CommitHash) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", g.repoDir, "merge-base", "--is-ancestor", "--end-of-options", string(ancestor), string(descendant))
+	cmd := exec.CommandContext(ctx, "git", "-C", g.repoDir, "-c", "core.hooksPath="+os.DevNull, "merge-base", "--is-ancestor", "--end-of-options", string(ancestor), string(descendant))
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	err := cmd.Run()
 	if err == nil {
@@ -120,11 +121,14 @@ func (g *GitAdapter) IsAncestor(ctx context.Context, ancestor, descendant model.
 // Diff computes bus-verified KV-17 diff metrics between base and tip.
 // Renames and copies include both old and new paths in TouchedWrite.
 func (g *GitAdapter) Diff(ctx context.Context, base, tip model.CommitHash) (bus.DiffSummary, error) {
-	nsOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--name-status", "-z", "-M", "--find-renames", "--end-of-options", string(base), string(tip))
+	nsOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--raw", "--ignore-submodules=none", "-z", "-M", "--find-renames", "--end-of-options", string(base), string(tip))
 	if err != nil {
-		return bus.DiffSummary{}, fmt.Errorf("git diff --name-status: %w", err)
+		return bus.DiffSummary{}, fmt.Errorf("git diff --raw: %w", err)
 	}
-	summary := parseNameStatusZ(nsOut)
+	summary, err := parseRawDiff(nsOut)
+	if err != nil {
+		return bus.DiffSummary{}, err
+	}
 	numOut, err := g.runGit(ctx, g.repoDir, "-c", "core.quotepath=false", "diff", "--numstat", "-z", "--end-of-options", string(base), string(tip))
 	if err != nil {
 		return bus.DiffSummary{}, fmt.Errorf("git diff --numstat: %w", err)
@@ -150,15 +154,18 @@ func (ps *pathSet) add(p string) {
 	ps.summary.AllChangedFiles = append(ps.summary.AllChangedFiles, p)
 }
 
-func parseNameStatusZ(raw []byte) bus.DiffSummary {
+func parseRawDiff(raw []byte) (bus.DiffSummary, error) {
 	summary := bus.DiffSummary{AddedOnly: true}
 	if len(raw) == 0 {
-		return summary
+		return summary, nil
 	}
 	parts := bytes.Split(bytes.TrimSuffix(raw, []byte{0}), []byte{0})
 	ps := pathSet{seen: make(map[string]struct{}, len(parts)), summary: &summary}
 	for i := 0; i < len(parts); {
-		status := string(parts[i])
+		status, err := regularChange(parts[i])
+		if err != nil {
+			return bus.DiffSummary{}, err
+		}
 		i++
 		if status == "" || i >= len(parts) {
 			break
@@ -177,7 +184,22 @@ func parseNameStatusZ(raw []byte) bus.DiffSummary {
 		summary.SliceFiles++
 		i++
 	}
-	return summary
+	return summary, nil
+}
+
+func regularChange(header []byte) (string, error) {
+	fields := bytes.Fields(header)
+	if len(fields) != 5 {
+		return "", errors.New("invalid git raw diff header")
+	}
+	for _, mode := range fields[:2] {
+		switch strings.TrimPrefix(string(mode), ":") {
+		case "000000", "100644", "100755":
+		default:
+			return "", fmt.Errorf("KV-17: unsupported git mode %s (symlinks and gitlinks cannot be delivered)", mode)
+		}
+	}
+	return string(fields[4]), nil
 }
 
 func parseNumstatLOCZ(raw []byte) int {
@@ -196,6 +218,11 @@ func parseNumstatLOCZ(raw []byte) int {
 		delStr, _, ok := bytes.Cut(rest, []byte{'\t'})
 		if !ok {
 			continue
+		}
+		// Git cannot measure binary lines. Saturate the gate metric so the
+		// file cannot slip through a size-based review threshold.
+		if string(addStr) == "-" {
+			return math.MaxInt
 		}
 		if a, err := strconv.Atoi(string(addStr)); err == nil {
 			total += a
@@ -223,7 +250,7 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 		}
 		// GR-28: disable user signing & hooks for bus-owned merges; GR-26: --end-of-options.
 		if _, err := g.runGit(ctx, dir, "-c", "user.name=Kvasir", "-c", "user.email=kvasir@local",
-			"-c", "commit.gpgsign=false", "-c", "core.hooksPath="+os.DevNull,
+			"-c", "commit.gpgsign=false",
 			"merge", "--no-edit", "--no-ff", "--end-of-options", string(other)); err != nil {
 			unmerged, uErr := g.runGit(ctx, dir, "diff", "--name-only", "--diff-filter=U")
 			_, _ = g.runGit(ctx, dir, "merge", "--abort")
@@ -243,7 +270,7 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, base model.CommitHash) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		_, _ = g.runGit(ctx, dir, "merge", "--abort")
-		if _, err := g.runGit(ctx, dir, "-c", "core.hooksPath="+os.DevNull, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
+		if _, err := g.runGit(ctx, dir, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
 			return fmt.Errorf("reset integration worktree: %w", err)
 		}
 		if _, err := g.runGit(ctx, dir, "clean", "-fd"); err != nil {
@@ -255,7 +282,7 @@ func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, bas
 		return err
 	}
 	_, _ = g.runGit(ctx, g.repoDir, "worktree", "prune")
-	if _, err := g.runGit(ctx, g.repoDir, "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "--force", "--detach", "--end-of-options", dir, string(base)); err != nil {
+	if _, err := g.runGit(ctx, g.repoDir, "worktree", "add", "--force", "--detach", "--end-of-options", dir, string(base)); err != nil {
 		return fmt.Errorf("create integration worktree: %w", err)
 	}
 	return nil
@@ -425,8 +452,8 @@ func (g *GitAdapter) validateAllowedRef(ref string) error {
 }
 
 func (g *GitAdapter) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	full := make([]string, 0, len(args)+2)
-	full = append(full, "-C", dir)
+	full := make([]string, 0, len(args)+4)
+	full = append(full, "-C", dir, "-c", "core.hooksPath="+os.DevNull)
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")

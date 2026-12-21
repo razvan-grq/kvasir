@@ -255,3 +255,44 @@ func TestClaimSetupRejectsExistingWorktree(t *testing.T) {
 		t.Fatal("accepted stale claim directory")
 	}
 }
+
+func TestDiffSpecialEntries(t *testing.T) {
+	for _, mode := range []string{"120000", "160000", "binary"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, g, base := initTestRepo(t)
+			switch mode {
+			case "binary":
+				writeFile(t, filepath.Join(dir, "blob"), "\x00data")
+				runGitCmd(t, dir, "add", "blob")
+			case "120000":
+				blob, err := g.Head(t.Context(), "HEAD:a.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				runGitCmd(t, dir, "update-index", "--add", "--cacheinfo", mode, string(blob), "link")
+			case "160000":
+				runGitCmd(t, dir, "update-index", "--add", "--cacheinfo", mode, string(base), "module")
+			}
+			runGitCmd(t, dir, "commit", "-m", "special entry")
+			diff, err := g.Diff(t.Context(), base, "HEAD")
+			if mode == "binary" {
+				if err != nil || diff.SliceLOC == 0 {
+					t.Errorf("unscored binary: %+v %v", diff, err)
+				}
+			} else if err == nil {
+				t.Errorf("accepted %s: %+v", mode, diff)
+			}
+		})
+	}
+}
+
+func TestClaimSkipsHooks(t *testing.T) {
+	dir, g, base := initTestRepo(t)
+	hook := filepath.Join(dir, ".git", "hooks", "post-checkout")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CreateWorktree(t.Context(), "kvasir/STM/H/e1", base); err != nil {
+		t.Fatal(err)
+	}
+}
