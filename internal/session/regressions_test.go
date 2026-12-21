@@ -1006,3 +1006,39 @@ func TestAttemptDiagnosticRecordsLaunch(t *testing.T) {
 		t.Fatalf("diagnostic launch = %d %q %q", d.Tier, d.Model, d.Effort)
 	}
 }
+
+func TestStartupSlotFencesSession(t *testing.T) {
+	repo := t.TempDir()
+	r := mustOpenReg(t, repo)
+	if err := r.ReserveSlot("claude", 2, "startup", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	meta := Entry{Key: "same", Family: "claude", SlotID: "startup", Role: RoleOwner, Stm: "STM-1"}
+	if _, err := r.Acquire(meta); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := r.AcquireSlotLock(meta.SlotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := mustOpenReg(t, repo)
+	next.aliveFn = func(int) bool { return false }
+	if err = next.ReserveSlot("claude", 2, "other", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	meta.SlotID = "other"
+	for _, err := range []error{next.Clear(meta.Key), next.ResetProviderID(meta.Key, "")} {
+		if !errors.Is(err, ErrSessionBusy) {
+			t.Errorf("takeover during startup: %v", err)
+		}
+	}
+	if _, err = next.Acquire(meta); !errors.Is(err, ErrSessionBusy) {
+		t.Errorf("duplicate acquire: %v", err)
+	}
+	if err = guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = next.Acquire(meta); err != nil {
+		t.Fatal(err)
+	}
+}

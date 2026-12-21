@@ -289,7 +289,7 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 	if err := validateSlotID(slotID); err != nil {
 		return nil, err
 	}
-	lockName := "slot-" + slotID + ".lock"
+	lockName := slotLockName(slotID)
 	var guard *SlotGuard
 	err := r.withFileLock(func() error {
 		slots, err := r.loadCapacityLocked()
@@ -323,6 +323,8 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 	})
 	return guard, err
 }
+
+func slotLockName(id string) string { return "slot-" + id + ".lock" }
 
 func validateSlotID(slotID string) error {
 	if slotID == "" || strings.ContainsAny(slotID, "/\\\x00") || slotID == "." || slotID == ".." {
@@ -478,7 +480,14 @@ func probeSlotLockAlive(root *os.Root, lockName string) bool {
 }
 
 func (r *Registry) entryHasLiveProcess(e Entry) bool {
-	return (e.ActivePID != 0 && r.aliveFn(e.ActivePID)) || (e.ChildPID != 0 && r.aliveFn(e.ChildPID))
+	slot := CapacitySlot{PID: e.ActivePID, ChildPID: e.ChildPID}
+	if e.SlotID != "" {
+		if validateSlotID(e.SlotID) != nil {
+			return true
+		}
+		slot.LockFile = slotLockName(e.SlotID)
+	}
+	return r.slotIsAlive(slot)
 }
 
 // BindWorktree updates worktree and epoch on the session owned by invocationID (GR-50).
