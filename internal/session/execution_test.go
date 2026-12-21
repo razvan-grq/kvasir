@@ -207,6 +207,12 @@ func TestExecutionWorkerRebuildDistinctAttemptsAndSingleKey(t *testing.T) {
 		t.Fatalf("expected single invocation id across rebuild, got %v", ids)
 	}
 	assertRebuildPair(t, ad.primaryRepo, ids[0], 7, execution.ResultIncompleteClaimed)
+	for i, mode := range []execution.SessionMode{execution.SessionModeResumed, execution.SessionModeRebuilt} {
+		a := mustReadAttempt(t, ad.primaryRepo, ids[0], i+1)
+		if a.LaunchIdentity == nil || a.LaunchIdentity.SessionMode != mode || a.ObservedIdentity != nil {
+			t.Fatalf("attempt %d identity = %+v, want %s and no served model", i+1, a.LaunchIdentity, mode)
+		}
+	}
 }
 
 func assertRebuildPair(t *testing.T, repo, id string, firstExit int, secondResult string) {
@@ -671,7 +677,8 @@ func testExecutionMissingOutcomeUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ad.persistExecutionStart(e, &model.Handoff{ID: "H-A", Round: 2, ClaimEpoch: 4}, nil, 1, time.Now().UTC()); err != nil {
+	run := &attemptRun{entry: e, assigned: &model.Handoff{ID: "H-A", Round: 2, ClaimEpoch: 4}, attempt: 1, startAt: time.Now().UTC(), dir: ad.primaryRepo}
+	if err := ad.persistExecutionStart(run, "interrupted"); err != nil {
 		t.Fatal(err)
 	}
 	got := mustReadAttempt(t, ad.primaryRepo, e.InvocationID, 1)

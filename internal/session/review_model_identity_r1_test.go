@@ -313,13 +313,8 @@ func TestR1MIDPreservesUsageAndSessionBehavior(t *testing.T) {
 	control := r2uRunWorker(t, "claude", "", "")
 	got := r2uRunWorker(t, "claude", r1mClaudeTop+"\n", "")
 	r2uAssertExact(t, "worker usage", got.attempt.Usage, want)
-	if v, ok := r2uFirstNumber(t, got.outcome, "schema_version"); !ok || v != "2" {
-		t.Fatalf("expected v2 outcome, got %s", got.outcome)
-	}
 	if slices.Contains(r2uKeys(t, control.outcome), "usage") {
 		t.Fatalf("control without stdout must stay v1: %s", control.outcome)
 	}
-	forbidden := []string{"sid-r1m-raw", "claude-opus-5-6", "modelUsage", "served_model", "model_revision", "inference_provider"}
-	assertNoForbiddenSubstrings(t, "outcome", got.outcome, forbidden)
-	assertNoForbiddenSubstrings(t, "start", got.start, forbidden)
+	assertReportedClaudeModel(t, got, "sid-r1m-raw")
 }

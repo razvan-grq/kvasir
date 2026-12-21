@@ -10,7 +10,7 @@ func usageHelpText() string {
 	return `kvasir usage — read-only view of local provider attempts, observed usage, and gaps
 
 USAGE
-  kvasir [global flags] usage [--stm <ID>]
+  kvasir [global flags] usage [--stm <ID>] [--identity]
 
 DESCRIPTION
   Reads durable attempt records under .kvasir/executions/ without modifying files,
@@ -19,17 +19,20 @@ DESCRIPTION
   or session rebuilds without implying exact billing or summing ambiguous scopes.
 
 FLAGS
+  --identity     Include requested and reported models, launch mode and instruction hashes
   --stm string   Optional stimulus ID filter (letters, digits, '.', '_', '-')
 
 EXAMPLES
+  kvasir usage --identity              Compare launch settings and reported identity
   kvasir usage                         Show all recorded attempts grouped by stimulus
   kvasir usage --stm STM-0001          Filter attempts to one stimulus
   kvasir --json usage --stm STM-0001   Emit structured JSON envelope on stdout
 
 INTERPRETATION
-  attempts vs launches   Each attempt is one recorded start; started=true/false/unknown tracks launch.
+  attempts vs launches   Each attempt has a start record. Check started for launch status.
+  identity               The actor owns the turn. Only explicit observations identify a served model.
   exit vs bus outcome    exit_code is the provider exit (or unknown/none); bus_outcome is the adapter result.
-  usage coverage         complete, partial, unknown, absent (v1), or unknown (no outcome recorded).
+  usage coverage         complete, partial, unknown, absent, or unknown (no outcome recorded).
   usage scope            per_turn, cumulative_session, ambiguous, or unknown; no grand total is summed.
   reported_cost_usd      Shown only when reported by the provider; not an invoice or billing guarantee.
 
@@ -100,6 +103,9 @@ func writeUsageGroup(b *strings.Builder, grp *usageStimulusGroup) {
 func writeUsageAttempt(b *strings.Builder, av *usageAttemptView) {
 	fmt.Fprintf(b, "\n  attempt %s#%d provider=%s role=%s %s",
 		av.InvocationID, av.Attempt, av.Provider, av.Role, formatHandoffLabel(av))
+	if av.Identity != nil {
+		writeUsageIdentity(b, av.Identity)
+	}
 	if av.Outcome == nil {
 		b.WriteString("\n    outcome: unknown (no outcome recorded)")
 	} else {
@@ -133,6 +139,8 @@ func writeAttemptUsageLines(b *strings.Builder, av *usageAttemptView) {
 	switch av.UsageStatus {
 	case usageStatusUnknownCompletion:
 		b.WriteString("\n    usage: unknown (completion unknown)")
+	case usageStatusAbsent:
+		b.WriteString("\n    usage: absent (no usage persisted)")
 	case usageStatusAbsentV1:
 		b.WriteString("\n    usage: absent (v1 outcome; no usage persisted)")
 	case usageStatusRecordedUnknown:

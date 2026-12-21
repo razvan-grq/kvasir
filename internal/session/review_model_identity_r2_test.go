@@ -1,7 +1,6 @@
 package session
 
-// Independent V-3022 review of H-3002 round 2 (4ce809b2acb8902dcae28340c9a0d96b3f7ed525)
-// against source.json revision 1. Inputs are synthetic. Helpers reuse
+// Independent review of the model allowlist. Inputs are synthetic. Helpers reuse
 // r2uProviders, r2uWrappers, r2uAssertExact, r2uRunWorker, r2uSameTurn,
 // r2uFirstNumber and r2uWant from review_usage_r2_test.go,
 // assertNoForbiddenSubstrings from execution_test.go, and identityClaudeTop,
@@ -337,7 +336,7 @@ func TestR2MIDCrossProviderAndNoGuessedFields(t *testing.T) {
 }
 
 // TestR2MIDPreservesUsageAndSessionBehavior confirms extractExecutionUsage and
-// the worker adapter remain unchanged and do not persist identity fields yet.
+// the turn result are preserved when the worker also records model identity.
 func TestR2MIDPreservesUsageAndSessionBehavior(t *testing.T) {
 	claudeOut := strings.ReplaceAll(r2uClaudeTop, "model-r2u-name", "claude-opus-5-6")
 	r2uAssertExact(t, "claude usage", extractExecutionUsage("claude", []byte(claudeOut), false), r2uProviders()[1].want)
@@ -347,12 +346,7 @@ func TestR2MIDPreservesUsageAndSessionBehavior(t *testing.T) {
 	got := r2uRunWorker(t, "claude", claudeOut+"\n", "")
 	r2uSameTurn(t, "claude", got, control)
 	r2uAssertExact(t, "claude adapter usage", got.attempt.Usage, r2uProviders()[1].want)
-	if v, ok := r2uFirstNumber(t, got.outcome, "schema_version"); !ok || v != "2" {
-		t.Fatalf("expected schema_version 2: %s", got.outcome)
-	}
-	forbidden := []string{"claude-opus-5-6", "served_model", "model_revision", "inference_provider", "sid-r2u-raw", "7099"}
-	assertNoForbiddenSubstrings(t, "outcome", got.outcome, forbidden)
-	assertNoForbiddenSubstrings(t, "start", got.start, forbidden)
+	assertReportedClaudeModel(t, got, "sid-r2u-raw")
 
 	for _, p := range r2uProviders() {
 		if p.name == "claude" {

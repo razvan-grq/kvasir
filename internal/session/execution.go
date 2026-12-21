@@ -38,8 +38,8 @@ func buildExecutionStart(
 		HandoffID:      string(handoffID),
 		Round:          round,
 		Epoch:          uint64(epoch),
-		RequestedModel: entry.Launch.Model,
-		Effort:         entry.Launch.Effort,
+		RequestedModel: execution.PublicLaunchLabel(entry.Launch.Model),
+		Effort:         execution.PublicLaunchLabel(entry.Launch.Effort),
 	}
 }
 
@@ -65,16 +65,19 @@ func exitCodeForResult(res ExecResult) *int {
 	return &code
 }
 
-func (a *WorkerAdapter) persistExecutionStart(
-	entry Entry,
-	assigned *model.Handoff,
-	decision *ownerDecision,
-	attempt int,
-	startedAt time.Time,
-) error {
-	s := buildExecutionStart(entry, assigned, decision, attempt, startedAt)
-	if err := execution.WriteStart(a.primaryRepo, s); err != nil {
-		return fmt.Errorf("persist execution start for %s attempt %d: %w", entry.LogicalName, attempt, err)
+func (a *WorkerAdapter) persistExecutionStart(run *attemptRun, prompt string) error {
+	s := buildExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt)
+	rev := captureInstructionRevisions(run.dir, prompt)
+	identity := execution.LaunchIdentity{
+		Harness:        launchHarness(a.provider.Name()),
+		Executor:       "local",
+		SessionMode:    launchMode(run),
+		PromptSHA256:   identityField(rev.PromptSHA256),
+		AgentsMDSHA256: identityField(rev.AgentsSHA256),
+		GuideMDSHA256:  identityField(rev.GuideSHA256),
+	}
+	if err := execution.WriteStartWithIdentity(a.primaryRepo, s, identity); err != nil {
+		return fmt.Errorf("persist execution start for %s attempt %d: %w", run.entry.LogicalName, run.attempt, err)
 	}
 	return nil
 }
@@ -96,19 +99,61 @@ func (a *WorkerAdapter) persistExecutionOutcome(
 		SessionLost:  sessionLost,
 		Result:       result,
 	}
-	var usage *execution.Usage
-	if res.Started {
-		usage = extractExecutionUsage(a.provider.Name(), res.Stdout, entry.ProviderSessionID != "")
-	}
-	if err := writeExecutionOutcome(a.primaryRepo, o, usage); err != nil {
+	if err := a.writeExecutionOutcome(o, res.Stdout, entry.ProviderSessionID != ""); err != nil {
 		_, _ = fmt.Fprintf(a.logger, "session: failed to write execution outcome for %s attempt %d: %v\n",
 			entry.LogicalName, attempt, err)
 	}
 }
 
-func writeExecutionOutcome(repo string, o execution.Outcome, usage *execution.Usage) error {
-	if usage != nil {
-		return execution.WriteOutcomeWithUsage(repo, o, *usage)
+func (a *WorkerAdapter) writeExecutionOutcome(o execution.Outcome, stdout []byte, resumed bool) error {
+	if !o.Started {
+		return execution.WriteOutcome(a.primaryRepo, o)
 	}
-	return execution.WriteOutcome(repo, o)
+	provider := a.provider.Name()
+	usage := extractExecutionUsage(provider, stdout, resumed)
+	observed := extractServedIdentity(provider, stdout)
+	if observed != (servedIdentity{}) {
+		return execution.WriteOutcomeWithIdentity(a.primaryRepo, o, usage, execution.ObservedIdentity{
+			ServedModel:         identityField(observed.ServedModel),
+			ServedModelRevision: identityField(observed.ModelRevision),
+			InferenceProvider:   identityField(observed.InferenceProvider),
+		})
+	}
+	if usage != nil {
+		return execution.WriteOutcomeWithUsage(a.primaryRepo, o, *usage)
+	}
+	return execution.WriteOutcome(a.primaryRepo, o)
+}
+
+// The selected adapter describes the harness, even when the bus actor
+// has a different name. It cannot establish the inference provider.
+func launchHarness(adapter string) execution.Harness {
+	switch adapter {
+	case "claude":
+		return execution.HarnessClaude
+	case "codex":
+		return execution.HarnessCodex
+	case "gemini":
+		return execution.HarnessAgy
+	default:
+		return execution.HarnessUnknown
+	}
+}
+
+func launchMode(run *attemptRun) execution.SessionMode {
+	switch {
+	case run.rebuilt:
+		return execution.SessionModeRebuilt
+	case run.entry.ProviderSessionID != "":
+		return execution.SessionModeResumed
+	default:
+		return execution.SessionModeFresh
+	}
+}
+
+func identityField(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
