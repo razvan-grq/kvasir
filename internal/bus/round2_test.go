@@ -49,3 +49,51 @@ func TestLandPropagatesAncestryError(t *testing.T) {
 		t.Fatalf("merge count %d err %v", git.nextSeq, err)
 	}
 }
+
+func TestDrainUsesPendingEvents(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		b, clock, _ := openProbeBus(t)
+		cfg := b.configs.(probeCfgLoader)
+		cfg.cfg.Limits.DrainTriggerReoffers = 1
+		if batch {
+			cfg.cfg.Limits.DrainTriggerReoffers = 2
+		}
+		b.configs = cfg
+		_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
+		first := claimFixture(t, b, "H-1")
+		second := claimFixture(t, b, "H-2")
+		if batch {
+			clock.now = *second.LeaseExpiresAtNs
+			_, _ = b.Claim(t.Context(), "gemini")
+		} else if _, err := b.Fail(t.Context(), first.ID, "gemini", first.ClaimEpoch); err != nil {
+			t.Fatal(err)
+		}
+		checkDrain(t, b, batch)
+	}
+}
+func checkDrain(t *testing.T, b *Bus, batch bool) {
+	state, err := b.store.loadBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := b.store.readEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 1
+	ids := []model.HandoffID{"H-1"}
+	if batch {
+		want = 0
+		ids = append(ids, "H-2")
+	}
+	last := events[len(events)-1]
+	if state.DrainUntilNs <= state.LastNowNs || last.Verb != model.VerbReset || last.FamilyWIP["gemini"] != want {
+		t.Errorf("batch=%v drain=%d last=%s wip=%v", batch, state.DrainUntilNs, last.Verb, last.FamilyWIP)
+	}
+	for i, id := range ids {
+		h, err := b.store.loadHandoff(id)
+		if err != nil || h.ReadyAfterNs < state.DrainUntilNs || events[len(events)-1-len(ids)+i].FamilyWIP["gemini"] != 1-i {
+			t.Errorf("%s wrong backoff or WIP: %d %v", id, h.ReadyAfterNs, err)
+		}
+	}
+}

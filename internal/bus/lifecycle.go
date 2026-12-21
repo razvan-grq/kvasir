@@ -709,6 +709,7 @@ func (b *Bus) commitDeliver(
 	if err != nil {
 		return err
 	}
+	replaceInSlice(all, *h)
 	wip, famWIP := computeWIP(h.Stm, all)
 	ev := b.baseEvent(state, model.VerbDeliver, model.FamilyActor(req.Actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
 	populateDeliveryEvent(&ev, h)

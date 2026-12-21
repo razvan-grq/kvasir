@@ -43,19 +43,13 @@ func (b *Bus) releaseOrFail(
 		if err := requireHolderFence(h, actor, epoch); err != nil {
 			return err
 		}
+		all, err := b.store.listHandoffs(false)
+		if err != nil {
+			return err
+		}
 		txn := newTxn()
-		if err := b.reofferOrDLQ(txn, &state, cfg, &h, verb, model.FamilyActor(actor), retryAfterS); err != nil {
-			return err
-		}
-		if verb == model.VerbFail {
-			if err := b.maybeAutoDrain(txn, &state, cfg); err != nil {
-				return err
-			}
-		}
-		if err := txn.putBus(state); err != nil {
-			return err
-		}
-		if err := b.store.commitTxn(txn); err != nil {
+		b.reofferOrDLQ(txn, &state, cfg, all, &h, verb, model.FamilyActor(actor), retryAfterS)
+		if err := b.commitReoffers(txn, &state, cfg, all, []*model.Handoff{&h}, verb == model.VerbFail); err != nil {
 			return err
 		}
 		out = h
@@ -67,7 +61,7 @@ func (b *Bus) releaseOrFail(
 func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model.Handoff) error {
 	b.busNow(state)
 	txn := newTxn()
-	swept := false
+	swept := make([]*model.Handoff, 0, len(all))
 	for i := range all {
 		h := &all[i]
 		if h.Status != model.HandoffClaimed || h.LeaseExpiresAtNs == nil {
@@ -76,16 +70,28 @@ func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model
 		if state.LastNowNs < *h.LeaseExpiresAtNs {
 			continue
 		}
-		if err := b.reofferOrDLQ(txn, state, cfg, h, model.VerbExpire, model.ActorBus, 0); err != nil {
-			return err
-		}
-		swept = true
+		b.reofferOrDLQ(txn, state, cfg, all, h, model.VerbExpire, model.ActorBus, 0)
+		swept = append(swept, h)
 	}
-	if !swept {
+	if len(swept) == 0 {
 		return nil
 	}
-	if err := b.maybeAutoDrain(txn, state, cfg); err != nil {
-		return err
+	return b.commitReoffers(txn, state, cfg, all, swept, true)
+}
+
+func (b *Bus) commitReoffers(txn *txnRecord, state *model.Bus, cfg model.Config, all []model.Handoff, changed []*model.Handoff, checkDrain bool) error {
+	if checkDrain {
+		if err := b.maybeAutoDrain(txn, state, cfg, all); err != nil {
+			return err
+		}
+	}
+	for _, h := range changed {
+		if h.Status == model.HandoffReady {
+			h.ReadyAfterNs = max(h.ReadyAfterNs, state.DrainUntilNs)
+		}
+		if err := txn.putHandoff(*h); err != nil {
+			return err
+		}
 	}
 	if err := txn.putBus(*state); err != nil {
 		return err
@@ -97,11 +103,11 @@ func (b *Bus) reofferOrDLQ(
 	txn *txnRecord,
 	state *model.Bus,
 	cfg model.Config,
-	h *model.Handoff,
+	all []model.Handoff, h *model.Handoff,
 	verb model.Verb,
 	actor model.Actor,
 	retryAfterS int64,
-) error {
+) {
 	if h.ClaimedBy != nil && !slices.Contains(h.TriedFamilies, *h.ClaimedBy) {
 		h.TriedFamilies = append(h.TriedFamilies, *h.ClaimedBy)
 	}
@@ -114,10 +120,6 @@ func (b *Bus) reofferOrDLQ(
 	} else {
 		h.Status = model.HandoffDLQ
 	}
-	all, err := b.store.listHandoffs(false)
-	if err != nil {
-		return err
-	}
 	replaceInSlice(all, *h)
 	wip, famWIP := computeWIP(h.Stm, all)
 	ev := b.baseEvent(state, verb, actor, &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
@@ -125,11 +127,7 @@ func (b *Bus) reofferOrDLQ(
 		ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
 		ev.BranchAgeS = int64Ptr(max(ageS, 0))
 	}
-	if err := txn.putHandoff(*h); err != nil {
-		return err
-	}
 	txn.setEvent(ev)
-	return nil
 }
 
 func applyReofferFields(
@@ -531,7 +529,7 @@ func validateHumanReset(state model.Bus, utcNow, busNow int64, all []model.Hando
 	return errConflict("KV-16", "reset requires clock regression or claimed/reoffered handoff")
 }
 
-func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config) error {
+func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config, all []model.Handoff) error {
 	if state.LastNowNs < state.DrainUntilNs {
 		return nil
 	}
@@ -541,6 +539,7 @@ func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config)
 	}
 	cutoff := state.LastNowNs - cfg.Limits.DefaultClaimTTLS*1e9
 	count := 0
+	events = append(events, txn.Events...)
 	for i := range events {
 		if events[i].TsNs >= cutoff && (events[i].Verb == model.VerbExpire || events[i].Verb == model.VerbFail) {
 			count++
@@ -550,7 +549,8 @@ func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config)
 		return nil
 	}
 	state.DrainUntilNs = state.LastNowNs + cfg.Limits.DefaultClaimTTLS*1e9
-	ev := b.baseEvent(state, model.VerbReset, model.ActorBus, nil, nil, nil, nil, nil, map[model.FamilyID]int{})
+	_, families := computeWIP("", all)
+	ev := b.baseEvent(state, model.VerbReset, model.ActorBus, nil, nil, nil, nil, nil, families)
 	txn.setEvent(ev)
 	return nil
 }
