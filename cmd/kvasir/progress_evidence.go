@@ -117,26 +117,35 @@ func findLatestOwnerReviewDiagnostic(
 	return diagRecord{}, false
 }
 
-func findLatestCurrentOwnerDiagnostic(env *inspectEnv, stm model.StimulusID, owner model.FamilyID) (diagRecord, bool) {
-	var lastEventTs int64
-	if act, ok := env.events.byStm[stm]; ok {
-		lastEventTs = act.TsNs
-	}
+func findLatestCurrentOwnerDiagnostic(env *inspectEnv, stm model.Stimulus, h model.Handoff) (diagRecord, bool) {
 	for i := range env.diagnostics {
-		rec := env.diagnostics[i]
-		if !isGeneralOwnerDiag(&rec.diag, stm, owner) {
+		rec := &env.diagnostics[i]
+		if !matchesOwnerDiagnostic(&rec.diag, stm, h) {
 			continue
 		}
-		if rec.finishedNs > 0 && lastEventTs > rec.finishedNs {
+		if env.events.byStm[stm.ID].TsNs > rec.finishedNs {
 			return diagRecord{}, false
 		}
-		return rec, rec.diag.BusOutcome == "owner_error" || rec.diag.BusOutcome == "runner_error"
+		switch rec.diag.BusOutcome {
+		case "owner_error", "runner_error", "incomplete_owner_decision":
+			return *rec, true
+		default:
+			return diagRecord{}, false
+		}
 	}
 	return diagRecord{}, false
 }
 
-func isGeneralOwnerDiag(d *session.AttemptDiagnostic, stm model.StimulusID, owner model.FamilyID) bool {
-	return d.Role == session.RoleOwner && d.Family == owner && d.Stm == stm && d.HandoffID == ""
+func matchesOwnerDiagnostic(d *session.AttemptDiagnostic, stm model.Stimulus, h model.Handoff) bool {
+	if d.Role != session.RoleOwner || d.Family != stm.Owner || d.Stm != stm.ID {
+		return false
+	}
+	// Legacy successes and failures lacked a handoff. An incomplete
+	// decision with no handoff belongs to the land decision alone.
+	if d.HandoffID == "" && h.ID != "" {
+		return d.BusOutcome != "incomplete_owner_decision"
+	}
+	return d.HandoffID == h.ID && d.Round == h.Round && d.Epoch == h.ClaimEpoch
 }
 
 func readEventsSummary(data []byte) eventsSummary {

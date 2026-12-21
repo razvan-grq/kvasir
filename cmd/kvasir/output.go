@@ -107,12 +107,7 @@ func (p printer) noArgUsage(name string, args []string, help string) int {
 }
 
 func (p printer) usageErr(msg, fix string) int {
-	if p.asJSON {
-		p.writeErrorJSON(jsonErrorBody{Code: "USAGE", Message: msg, Fix: fix}, nil)
-		return bus.ExitUsage
-	}
-	_, _ = fmt.Fprintf(p.stderr, "error [USAGE]: %s\nFix: %s\n", msg, fix)
-	return bus.ExitUsage
+	return p.reportError(bus.ExitUsage, jsonErrorBody{Code: "USAGE", Message: msg, Fix: fix}, nil)
 }
 
 func defaultFixHint(exitCode int) string {

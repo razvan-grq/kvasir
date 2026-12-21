@@ -445,6 +445,10 @@ func TestOwnerDLQReviewParentRework(t *testing.T) {
 	checkOwnerExit(t, ev, pre, pre, ErrIncompleteOwnerDecision)
 	post := pre
 	post.Handoffs = []model.Handoff{pre.Handoffs[0], pre.Handoffs[1]}
+	post.Handoffs = append(post.Handoffs, model.Handoff{
+		ID: "H-0003", Stm: ev.Stm, Kind: model.KindImplement, Round: 1, Status: model.HandoffReady,
+	})
+	checkOwnerExit(t, ev, pre, post, ErrIncompleteOwnerDecision)
 	post.Handoffs[0].Round++
 	post.Handoffs[0].Status = model.HandoffReady
 	checkOwnerExit(t, ev, pre, post, nil)

@@ -86,12 +86,16 @@ func (d *ownerDecision) captureReview(stm model.Stimulus, r model.Handoff, all [
 // or a decision on the failed review's parent, which can settle or be reworked.
 func (d *ownerDecision) captureDLQ(h model.Handoff, all []model.Handoff) *ownerDecision {
 	d.reoffers = h.ReofferCount
-	if h.ParentID != nil {
+	if h.Kind != model.KindImplement {
+		if h.ParentID == nil {
+			return nil
+		}
 		parent, ok := findHandoffForStm(all, h.Stm, *h.ParentID)
 		if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
 			return nil
 		}
 		d.parentID, d.reviewedCommit = parent.ID, h.BaseCommit
+		return d
 	}
 	for i := range all {
 		if all[i].Stm == h.Stm && all[i].Kind == model.KindImplement {

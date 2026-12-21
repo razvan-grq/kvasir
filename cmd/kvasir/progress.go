@@ -595,23 +595,30 @@ func populateLandReadyStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulus
 			NextAction: sp.NextAction,
 		}
 	}
-	if env.snap.Bus.Mode != model.ModeIncident && env.cfgErr == nil {
+	sp.NextAction = fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
+	if b := landOwnerBlocker(env, stm, sp.NextAction); b != nil {
+		sp.State = stateBlocked
+		sp.Blocker = b.Kind
+		sp.NextAction = b.NextAction
+		return b
+	}
+	sp.State = stateWaiting
+	return nil
+}
+
+func landOwnerBlocker(env *inspectEnv, stm model.Stimulus, next string) *blockerDetail {
+	checkLauncher := env.snap.Bus.Mode != model.ModeIncident && env.cfgErr == nil
+	if checkLauncher {
 		if b := landLaunchBlocker(env, stm); b != nil {
-			sp.State = stateBlocked
-			sp.Blocker = b.Kind
-			sp.NextAction = b.NextAction
-			return b
-		}
-		if lc := env.launchers[stm.Owner]; lc.missingBin != "" {
-			b := markMissingLauncher(stm.Owner, string(session.RoleOwner), stm.ID, "", 0, 0, lc, nil)
-			sp.State = stateBlocked
-			sp.Blocker = "missing_launcher"
-			sp.NextAction = b.NextAction
 			return b
 		}
 	}
-	sp.State = stateWaiting
-	sp.NextAction = fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
+	if rec, ok := findLatestCurrentOwnerDiagnostic(env, stm, model.Handoff{}); ok {
+		return ownerDiagnosticBlocker(stm, model.Handoff{}, rec, next)
+	}
+	if lc := env.launchers[stm.Owner]; checkLauncher && lc.missingBin != "" {
+		return markMissingLauncher(stm.Owner, string(session.RoleOwner), stm.ID, "", 0, 0, lc, nil)
+	}
 	return nil
 }
 

@@ -31,6 +31,31 @@ func TestWakeResultOverridesOutput(t *testing.T) {
 	}
 }
 
+func TestLaunchCodeStructuredFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh")
+	}
+	for _, tc := range []struct {
+		rule string
+		exit int
+		want string
+	}{
+		{"USAGE", bus.ExitUsage, "LAUNCH_FAILED"},
+		{"KV-06", bus.ExitConfig, "LAUNCH_FAILED"},
+		{"MISSING_CLI", bus.ExitConfig, "MISSING_CLI"},
+		{"SESSION_BUSY", bus.ExitLockBusy, ""},
+		{"CONTEXT_MISSING", bus.ExitConflict, ""},
+		{"INCOMPLETE_OWNER_DECISION", bus.ExitConflict, ""},
+		{"INTERNAL", bus.ExitInternal, ""},
+	} {
+		script := fmt.Sprintf(`echo '{"rule":"%s","exit":%d}' > "$KVASIR_WAKE_RESULT_FILE"; exit %d`, tc.rule, tc.exit, tc.exit)
+		err := (ExecNotifier{}).WakeEvent(t.Context(), WakeEvent{Type: WakeReady}, []string{"sh", "-c", script})
+		if got := launchCode(t.Context(), err); err == nil || got != tc.want {
+			t.Errorf("%s: launch code %q, want %q (err=%v)", tc.rule, got, tc.want, err)
+		}
+	}
+}
+
 func TestTimeoutUsesActualClaim(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".kvasir"), 0o700); err != nil {

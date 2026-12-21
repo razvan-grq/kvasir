@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/razvan-grq/kvasir/internal/watch"
-
 	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
+	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
 func TestStatusHelpExplainsStatesAndInspectionCommands(t *testing.T) {
@@ -682,6 +682,58 @@ func assertJSONErrorCodeAndFix(t *testing.T, stdout, wantCode, wantFixSubstr str
 	}
 }
 
+func TestStatusOwnerDiagnostic(t *testing.T) {
+	stm := model.Stimulus{ID: "STM-0001", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "abc"}
+	h := model.Handoff{Stm: stm.ID, ID: "H-0001", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 2, ClaimEpoch: 3}
+	env := &inspectEnv{repoDir: t.TempDir(), events: eventsSummary{byStm: make(map[model.StimulusID]confirmedAction)}}
+	d := session.AttemptDiagnostic{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Round: h.Round, Epoch: h.ClaimEpoch}
+	for _, tc := range []struct {
+		outcome, code string
+	}{
+		{"owner_error", "INTERNAL"},
+		{"incomplete_owner_decision", "INCOMPLETE_OWNER_DECISION"},
+	} {
+		d.BusOutcome = tc.outcome
+		env.diagnostics = []diagRecord{{diag: d, path: "owner.json", finishedNs: 10}}
+		hp := handoffProgress{}
+		b := classifyDeliveredHandoff(env, stm, h, &hp)
+		if b == nil || b.Code != tc.code || b.Diagnostic != "owner.json" || hp.State != stateBlocked || hp.DiagnosticOutcome != tc.outcome {
+			t.Errorf("delivered %s: blocker=%+v progress=%+v", tc.outcome, b, hp)
+		}
+	}
+	h.ClaimEpoch++
+	if b := classifyDeliveredHandoff(env, stm, h, &handoffProgress{}); b != nil {
+		t.Errorf("stale epoch: %+v", b)
+	}
+	h.ClaimEpoch--
+	env.events.byStm[stm.ID] = confirmedAction{TsNs: 11}
+	if b := classifyDeliveredHandoff(env, stm, h, &handoffProgress{}); b != nil {
+		t.Errorf("stale delivery: %+v", b)
+	}
+}
+
+func TestStatusOwnerDiagnosticLand(t *testing.T) {
+	stm := model.Stimulus{ID: "STM-0001", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "abc"}
+	d := session.AttemptDiagnostic{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, BusOutcome: "incomplete_owner_decision"}
+	env := &inspectEnv{
+		repoDir:     t.TempDir(),
+		events:      eventsSummary{byStm: map[model.StimulusID]confirmedAction{stm.ID: {TsNs: 11}}},
+		diagnostics: []diagRecord{{diag: d, path: "owner.json", finishedNs: 10}},
+	}
+	if b := populateLandReadyStimulus(env, stm, &stimulusProgress{}); b != nil {
+		t.Errorf("stale land: %+v", b)
+	}
+	env.diagnostics[0].finishedNs = 12
+	sp := stimulusProgress{}
+	if b := populateLandReadyStimulus(env, stm, &sp); b == nil || b.Code != "INCOMPLETE_OWNER_DECISION" || b.Diagnostic != "owner.json" || sp.State != stateBlocked {
+		t.Errorf("land: blocker=%+v progress=%+v", b, sp)
+	}
+	env.sessions = []session.Entry{{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, ActivePID: os.Getpid()}}
+	if b := populateLandReadyStimulus(env, stm, &sp); b != nil || sp.State != stateRunning {
+		t.Errorf("live owner: blocker=%+v progress=%+v", b, sp)
+	}
+}
+
 func TestStatusRemembersLaunchFailure(t *testing.T) {
 	bin := buildTestBinary(t)
 	repo := setupBoundaryRepo(t, bin)
@@ -689,6 +741,10 @@ func TestStatusRemembersLaunchFailure(t *testing.T) {
 	configureFamilyWakeCmds(t, repo, bin, stub, stub)
 	ev := watch.WakeEvent{Family: "gemini", Type: watch.WakeReady, Stm: "STM-0001", HandoffID: "H-0001", Kind: "implement", Round: 1}
 	n := watch.ExecNotifier{Dir: repo}
+	if err := n.WakeEvent(t.Context(), ev, []string{bin, "--repo", repo, "--json", "wake-worker", "--tier", "4"}); err == nil || !strings.HasPrefix(err.Error(), "error [USAGE]") {
+		t.Errorf("invalid tier should return USAGE, got %v", err)
+	}
+	requireLaunchBlocker(t, repo, "LAUNCH_FAILED")
 	if err := n.WakeEvent(t.Context(), ev, []string{bin, "--repo", repo, "--json", "wake-worker", "--provider", "gemini", "--bin", filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Fatal("missing provider started")
 	}

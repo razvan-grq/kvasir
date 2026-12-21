@@ -111,15 +111,27 @@ func launchCode(ctx context.Context, err error) string {
 		return "MISSING_CLI"
 	}
 	if rule, ok := resultRule(err); ok {
-		if rule == "MISSING_CLI" && hasExitCode(err, bus.ExitConfig) {
-			return rule
-		}
-		return ""
+		return structuredLaunchCode(rule, err)
 	}
 	if ctx.Err() != nil {
 		return ""
 	}
 	return "LAUNCH_FAILED"
+}
+
+// Usage and configuration errors stop the wrapper before a turn. Busy,
+// context and provider failures have their own diagnostics.
+func structuredLaunchCode(rule string, err error) string {
+	if hasExitCode(err, bus.ExitConfig) {
+		if rule == "MISSING_CLI" {
+			return rule
+		}
+		return "LAUNCH_FAILED"
+	}
+	if rule == "USAGE" && hasExitCode(err, bus.ExitUsage) {
+		return "LAUNCH_FAILED"
+	}
+	return ""
 }
 
 func (n ExecNotifier) observe(ctx context.Context, ev WakeEvent, result wakeResult, err error) {

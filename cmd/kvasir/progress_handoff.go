@@ -493,18 +493,26 @@ func checkGeneralOwnerDiagBlocker(
 	gov *model.Handoff,
 	hp *handoffProgress,
 ) *blockerDetail {
-	rec, ok := findLatestCurrentOwnerDiagnostic(env, stm.ID, stm.Owner)
+	rec, ok := findLatestCurrentOwnerDiagnostic(env, stm, h)
 	if !ok {
 		return nil
 	}
-	nextAct := deliveredOwnerNextAction(env, stm, h, gov)
+	b := ownerDiagnosticBlocker(stm, h, rec, deliveredOwnerNextAction(env, stm, h, gov))
 	hp.State = stateBlocked
-	hp.Blocker = "owner_wake_failed"
+	hp.Blocker = b.Kind
 	hp.Diagnostic = rec.path
 	hp.DiagnosticOutcome = rec.diag.BusOutcome
-	hp.Reason = fmt.Sprintf("owner %s wake failed (%s) while %s awaits owner action", stm.Owner, rec.diag.BusOutcome, h.ID)
-	hp.NextAction = nextAct
-	return &blockerDetail{
+	hp.Reason = b.Summary
+	hp.NextAction = b.NextAction
+	return b
+}
+
+func ownerDiagnosticBlocker(stm model.Stimulus, h model.Handoff, rec diagRecord, next string) *blockerDetail {
+	subject := string(h.ID)
+	if subject == "" {
+		subject = "landing " + string(stm.ID)
+	}
+	b := &blockerDetail{
 		Kind:       "owner_wake_failed",
 		Code:       "INTERNAL",
 		Family:     stm.Owner,
@@ -514,9 +522,15 @@ func checkGeneralOwnerDiagBlocker(
 		Round:      h.Round,
 		Epoch:      h.ClaimEpoch,
 		Diagnostic: rec.path,
-		Summary:    hp.Reason,
-		NextAction: nextAct,
+		Summary:    fmt.Sprintf("owner %s wake failed (%s) for %s", stm.Owner, rec.diag.BusOutcome, subject),
+		NextAction: next,
 	}
+	if rec.diag.BusOutcome == "incomplete_owner_decision" {
+		b.Kind = "incomplete_owner_decision"
+		b.Code = "INCOMPLETE_OWNER_DECISION"
+		b.Summary = fmt.Sprintf("owner %s exited without completing the decision for %s", stm.Owner, subject)
+	}
+	return b
 }
 
 func classifyDeliveredWithActiveReview(env *inspectEnv, activeRev model.Handoff, hp *handoffProgress) *blockerDetail {
