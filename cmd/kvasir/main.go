@@ -166,6 +166,7 @@ USAGE
 
 EXAMPLES
   kvasir init --branch main --write-config     Initialize .kvasir/ and starter kvasir.toml
+  kvasir doctor --setup                        Check offline readiness before starting workers
   kvasir open --stm STM-0001 --actor claude    Open a new stimulus owned by claude
   kvasir --json claim --actor gemini           Claim the highest-WSJF ready handoff
 

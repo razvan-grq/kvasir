@@ -104,8 +104,14 @@ func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdDoctor(ctx context.Context, opts globalOpts, args []string) int {
-	if !parseSubFlags(opts, "doctor", args, func(*flag.FlagSet) {}) {
+	var setup bool
+	if !parseSubFlags(opts, "doctor", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&setup, "setup", false, "check committed configuration, launchers, worktree access and target availability offline")
+	}) {
 		return bus.ExitUsage
+	}
+	if setup {
+		return checkSetup(ctx, opts)
 	}
 	p := newPrinter(opts)
 	b, _, err := openBus(opts)
