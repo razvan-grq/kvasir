@@ -40,6 +40,10 @@ install -m 500 scripts/scoped-lint "$run/bin/golangci-lint"
 install -m 500 scripts/launch-scoped "$run/bin/launch-scoped"
 mkdir "$run/hooks"
 install -m 500 scripts/commit-msg "$run/hooks/commit-msg"
+if command -v xcrun >/dev/null; then
+    gitbin=$(xcrun --find git)
+    export PATH="$(dirname "$gitbin"):$PATH"
+fi
 export PATH="$run/bin:$PATH"
 KVASIR_RUNNER_SHA256=$(shasum -a 256 "$run/bin/kvasir" | cut -d ' ' -f 1)
 export KVASIR_RUNNER_SHA256
@@ -60,6 +64,7 @@ cp -R "$(go env GOROOT)" "$tools/go"
 export PATH="$tools/go/bin:$PATH" GOROOT="$tools/go" GOENV=off GOTOOLCHAIN=local
 export GOMODCACHE="$tools/mod"
 go mod download
+install -m 500 "$src/scripts/scoped-lint" "$run/bin/go"
 export GOPROXY=off
 export GOCACHE="$run/repo/.kvasir/go-build/supervisor"
 export GOLANGCI_LINT_CACHE="$run/repo/.kvasir/go-lint/supervisor"
@@ -70,7 +75,7 @@ printf 'Run directory %s\n' "$run"
 
 Before a live dispatch, follow the [preflight](../../WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight). Check fresh and resumed turns in a disposable fixture, including Git staging, scoped commits, report publication and denial of a write outside the run. Check quotas. Keep `candidate` free in every worktree.
 
-Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain and a disposable home under the run’s `.kvasir` directory. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
+Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [Go and lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain and confines temporary files to the run. Go keeps its home alongside each family's cache for the lifetime of the run. Lint uses a temporary home for each invocation. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` and `go test` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
 
 The launcher takes a Git worktree lock before Claude starts to prevent partial deletion during review delivery. The supervisor retains the review tree for inspection. After landing, save evidence and follow the [workspace cleanup rules](../../../AGENTS.md). Only release the launcher's own lock after the provider has stopped and the tree is confirmed safe to remove. Preserve unrelated locks, unique files and uncertain paths. Never force removal.
 

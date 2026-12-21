@@ -217,7 +217,7 @@ def rehearse(run):
         sys.stderr.write(log.read_text())
     stimulus = state["Stimuli"][0]
     review = run / "repo/.kvasir/worktrees/kvasir__STM-1__V-1__e1"
-    assert not list((run / "repo/.kvasir").glob("lint.*"))
+    assert not list((run / "repo/.kvasir").glob("tool.*"))
     assert (review / "foo_test.go").is_file()
     assert "locked Kvasir scoped review" in call("git", "worktree", "list", "--porcelain")
     if os.environ.get("TEST_RED"):

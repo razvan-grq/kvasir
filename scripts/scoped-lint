@@ -1,6 +1,6 @@
 #!/bin/sh
-# Install as RUN/bin/golangci-lint next to the pinned golangci-lint.real.
-# Only the linter and Go subprocesses need this temporary HOME.
+# Install as RUN/bin/go and RUN/bin/golangci-lint next to golangci-lint.real.
+# Only these commands and their children get the disposable HOME and TMPDIR.
 set -eu
 bin=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$bin/../repo" && pwd -P)
@@ -8,6 +8,20 @@ export GOROOT="$repo/.kvasir/go-env/go"
 export PATH="$GOROOT/bin:$PATH"
 export GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off
 export GOMODCACHE="$repo/.kvasir/go-env/mod"
-home=$(mktemp -d "$repo/.kvasir/lint.XXXXXXXX")
+if test "${0##*/}" = go; then
+    # Go may still be writing telemetry after the foreground process exits.
+    # Keep its home with the per-family build cache for the life of this run.
+    case "${KVASIR_FAMILY:-}" in
+        claude|codex|gemini) ;;
+        *) exec "$GOROOT/bin/go" "$@" ;;
+    esac
+    home="$repo/.kvasir/go-build/$KVASIR_FAMILY/home"
+    test "$GOCACHE" = "${home%/home}"
+    test ! -L "$home"
+    mkdir -p "$home"
+    export HOME="$home" GOPATH="$home/go" TMPDIR="$home/" TMP="$home" TEMP="$home"
+    exec "$GOROOT/bin/go" "$@"
+fi
+home=$(mktemp -d "$repo/.kvasir/tool.XXXXXXXX")
 trap 'rm -rf -- "$home"' EXIT
 HOME="$home" GOPATH="$home/go" TMPDIR="$home" "$bin/golangci-lint.real" "$@"
