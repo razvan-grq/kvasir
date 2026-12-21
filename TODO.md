@@ -36,11 +36,8 @@ No work on these steps has been authorized yet.
 
 #### S4-002-SV1 · Final EHRbase verification for #776
 
-- [ ] **Wait for SDK acceptance and owner dispatch.** Use a fresh Kvasir stimulus and sessions in an isolated local copy of the owner's confirmed EHRbase fork. Rotate from Gemini / Codex / Claude to **Claude owning, Codex implementing the verification harness and Gemini independently reviewing**. Keep SDK and server production code frozen.
-- [ ] **Compare the same server revision with two SDK builds.** Prove the loaded SDK identities at runtime. Submit the three unchanged generated STRUCTURED examples using synthetic data, check persisted values and repeated events, and retain the ordinal FLAT control. Record the reported version pair separately when it differs. A baseline pass cannot count as a fix.
-- [ ] **Measure the workflow.** Capture setup, bootstrap, handoff and review timings, stalls, wake failures, intervention counts and minutes by actor, observed usage, independent verdict, local target and cleanup. Keep server reproduction, patched behavior and autonomy separate in the trial journal. This is an uncontrolled pilot outside 4B/C.
-- [ ] **Stop after 90 minutes from setup or one implementation plus at most one focused harness correction and fresh retest, whichever comes first.** Stop early on verified completion or a decisive blocker. Record unrelated defects and missing evidence, then close this investigation without automatic reruns, production fixes or a wider review.
-- [ ] **Decide the 4A workflow gate once.** Require evidence of a real locally landed fix passing the agreed checks without human message relay. Record any unmet condition for an explicit owner decision. An HTTP pass or a test-only landing alone cannot establish that gate.
+- [x] **Verification harness run on 20 December 2026.** One fresh stimulus with Claude owning, Codex implementing the harness and Gemini reviewing, in a disposable copy of the owner's EHRbase fork. Server reproduction 3/3, patched behavior 3/3 and the FLAT control passed on both SDK builds. Gemini approved, and the harness landed locally in one round with no corrections. SV1 autonomy passed. The SDK was accepted for SV1 with limits, the reported EHRbase 2.38.0 / SDK 2.36.0 pair stays unverified, and A01 autonomy remains a fail. Evidence is in the local trial journal.
+- [ ] **Decide the 4A workflow gate.** The owner kept Step 4A open after SV1. Record any unmet condition for an explicit owner decision. An HTTP pass or a test-only landing alone cannot establish that gate.
 
 <a id="step-4a-5"></a>
 
@@ -59,7 +56,7 @@ The planned CLI work was then finished in manually coordinated implement, review
 
 <a id="exit-checks-and-stop-rule"></a>
 
-Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks for first use, repeatability, setup and diagnosis passed in a maintainer rehearsal recorded locally. The paid live step, provider permissions and quota, cold dependency downloads and native Windows were not verified.
+Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks for first use, repeatability, setup and diagnosis passed in a maintainer rehearsal recorded locally. Diagnosis passed subject to one open review finding (R1-04), and the compatibility check was not recorded separately. The paid live step, provider permissions and quota, cold dependency downloads and native Windows were not verified. The exit-check table, the frozen-runner rule and the five-day stop rule are in `git show 2a40408:TODO.md`.
 
 ### Step 3.5 coverage gaps
 
@@ -80,7 +77,9 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 
 ### Release
 
-- [x] Publish the repository on GitHub. `main` is at `2a40408`.
+The release items were planned for after a successful Step 4. They wait for that or for an owner decision.
+
+- [x] Push the repository to GitHub. `origin/main` is at `2a40408`.
 - [ ] Add a release workflow for the five build targets, with provenance.
 - [ ] Finalize the logo in light and dark variants.
 

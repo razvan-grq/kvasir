@@ -207,7 +207,7 @@ One family proposes hypotheses with `write_scope = []` and `("read", "none")` ev
 
 Replace the JSON state, `events.jsonl` and `txn.json` write-ahead record (GR-21) with a queryable store and one transaction per verb.
 
-- **Why wait** — Protocol 0.1.2, the TLA+ model and trace checks assume the file layout. The current transaction record already supports recovery. Investigate GR-36 separately. A pure-Go SQLite driver for `CGO_ENABLED=0` would also expand the dependency budget in AGENTS.md §5.
+- **Why wait** — Protocol 0.1.3, the TLA+ model and trace checks assume the file layout. The current transaction record already supports recovery. Investigate GR-36 separately. A pure-Go SQLite driver for `CGO_ENABLED=0` would also expand the dependency budget in AGENTS.md §5.
 - **Trigger** — Step 4+ runs need queries across many stimuli, `events.jsonl` grows large enough that scans hurt (`GR-35`), many concurrent readers contend on `bus.lock`, or crash recovery on the JSON store keeps producing bugs. Needs a spec revision.
 
 <a id="cs-15"></a>
@@ -257,7 +257,7 @@ Start with two machines under one operator. A worker advertises capabilities, ac
 
 Can a team restricted to one vendor catch more defects or unblock work sooner by inviting a teammate's agents to review a change? Start with an opt-in, read-only review using [CS-17](#cs-17) for remote work and [CS-18](#cs-18) for approvals. Each principal controls their own skills, subagents, credentials and spend under applicable seat and project rules. Share only the approved brief, pinned snapshot and resulting evidence. Keep sessions private and quota separate.
 
-Run this comparison offline. Protocol 0.1.2 requires at least two registered families (KV-06) and excludes the implementing family from `verify` (KV-11). Same-family results are advisory only. Never register seats as distinct families or count these results toward required verification.
+Run this comparison offline. Protocol 0.1.3 requires at least two registered families (KV-06) and excludes the implementing family from `verify` (KV-11). Same-family results are advisory only. Never register seats as distinct families or count these results toward required verification.
 
 For each candidate, use fresh sessions, the same neutral brief, model version, effort and total budget including subagents. Keep reviewers blind to each other's findings. Rotate participants across tasks.
 
