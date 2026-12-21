@@ -24,7 +24,7 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
 
 ## 4. Roles & Workflows
 
-Each role runs in a named provider session. The adapter maps the logical name to the provider's own session ID.
+Each role runs in a named provider session. The adapter stores the provider's own session ID under an exact key built from the repository, family, stimulus, role and handoff. The logical name is a display label. Two handoffs whose IDs differ only in punctuation, such as `H-1` and `H_1`, get the same name but separate sessions. `kvasir session clear` and `reset-id` refuse an ambiguous name; take the exact `key` from `kvasir --json session list` and pass it to `--name`.
 
 | Role | Example logical name | Reuse boundary |
 |---|---|---|
