@@ -280,3 +280,14 @@ func BenchmarkTestPathMatchesFile(b *testing.B) {
 		_ = tp.MatchesFile("internal/bus/settle_two_phase_TEST.go")
 	}
 }
+
+func TestUnsafeRepoPathFailsClosed(t *testing.T) {
+	for _, p := range []string{"a\\b", "a\x00b", "./kvasir.toml", "a/../kvasir.toml"} {
+		if err := model.ValidateRepoRelPath(p); err == nil {
+			t.Errorf("accepted path %q", p)
+		}
+		if !model.TouchesKvasirConfig(nil, []string{p}) {
+			t.Errorf("unsafe path %q bypassed config guard", p)
+		}
+	}
+}

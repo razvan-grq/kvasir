@@ -189,7 +189,7 @@ func TouchesKvasirConfig(writeScope []ScopeEntry, touchedWrite []string) bool {
 		}
 	}
 	for i := range touchedWrite {
-		if asciiEqualFold(touchedWrite[i], "kvasir.toml") {
+		if ValidateRepoRelPath(touchedWrite[i]) != nil || asciiEqualFold(touchedWrite[i], "kvasir.toml") {
 			return true
 		}
 	}
@@ -346,20 +346,20 @@ func isValidSegment(seg string) bool {
 	if seg == "" || seg == "." || seg == ".." {
 		return false
 	}
-	return !hasWildcardByte(seg)
+	return !hasForbiddenByte(seg)
 }
 
 func isValidSuffix(suf string) bool {
 	if suf == "" || strings.IndexByte(suf, '/') >= 0 {
 		return false
 	}
-	return !hasWildcardByte(suf)
+	return !hasForbiddenByte(suf)
 }
 
-func hasWildcardByte(s string) bool {
+func hasForbiddenByte(s string) bool {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '*', '?', '[', ']':
+		case '*', '?', '[', ']', '\\', 0:
 			return true
 		}
 	}
