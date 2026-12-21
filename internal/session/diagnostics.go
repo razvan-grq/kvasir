@@ -38,6 +38,9 @@ type AttemptDiagnostic struct {
 	Role           Role             `json:"role"`
 	Family         model.FamilyID   `json:"family"`
 	Provider       string           `json:"provider"`
+	Tier           int              `json:"tier,omitzero"`
+	Model          string           `json:"model,omitzero"`
+	Effort         string           `json:"effort,omitzero"`
 	Stm            model.StimulusID `json:"stm"`
 	HandoffID      model.HandoffID  `json:"handoff_id,omitzero"`
 	Round          int              `json:"round,omitzero"`
@@ -263,6 +266,8 @@ func trimDiagMetadata(d *AttemptDiagnostic, limit int) {
 	d.Stm = model.StimulusID(sanitizeDiagField(string(d.Stm), limit))
 	d.HandoffID = model.HandoffID(sanitizeDiagField(string(d.HandoffID), limit))
 	d.Provider = sanitizeDiagField(d.Provider, limit)
+	d.Model = sanitizeDiagField(d.Model, min(limit, 64))
+	d.Effort = sanitizeDiagField(d.Effort, min(limit, 16))
 	d.Role = Role(sanitizeDiagField(string(d.Role), limit))
 	d.ProviderStatus = sanitizeDiagField(d.ProviderStatus, min(limit, 40))
 	d.APIErrorType = sanitizeDiagField(d.APIErrorType, min(limit, 40))
@@ -344,6 +349,9 @@ func buildAttemptDiagnostic(
 		Role:          entry.Role,
 		Family:        entry.Family,
 		Provider:      entry.Provider,
+		Tier:          entry.Launch.Tier,
+		Model:         entry.Launch.Model,
+		Effort:        entry.Launch.Effort,
 		Stm:           entry.Stm,
 		HandoffID:     entry.HandoffID,
 		Round:         0,

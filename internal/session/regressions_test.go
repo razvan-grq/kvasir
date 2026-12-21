@@ -899,3 +899,108 @@ func waitPIDExit(t *testing.T, pid int) {
 		t.Fatalf("child %d did not exit in time", pid)
 	}
 }
+
+func TestProvidersPassTierModelAndEffort(t *testing.T) {
+	const sid = "00000000-0000-4000-8000-0000000000bb"
+	opts := LaunchOptions{Tier: 3, Model: "m-1", Effort: "high"}
+	cases := []struct {
+		fam        string
+		resume     bool
+		wantSubseq []string
+	}{
+		{"claude", false, []string{"--model", "m-1", "--effort", "high", "--session-id"}},
+		{"claude", true, []string{"--model", "m-1", "--effort", "high", "--resume", sid, "do it"}},
+		{"codex", false, []string{"exec", "--json", "--model", "m-1", "--config", `model_reasoning_effort="high"`, "do it"}},
+		{"codex", true, []string{"exec", "resume", "--json", "--model", "m-1", "--config", `model_reasoning_effort="high"`, sid, "do it"}},
+		{"gemini", true, []string{"--model", "m-1", "--effort", "high", "--conversation", sid, "--print=do it"}},
+	}
+	for _, tc := range cases {
+		p, err := BuiltinProvider(tc.fam, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := InvocationRequest{Prompt: "do it", Launch: opts}
+		if tc.resume {
+			req.ProviderSessionID = sid
+		}
+		_, args, _, err := p.BuildInvocation(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !containsInOrder(args, tc.wantSubseq) {
+			t.Errorf("%s resume=%v: args %q lack %q in order", tc.fam, tc.resume, args, tc.wantSubseq)
+		}
+		if got := args[len(args)-1]; !strings.HasSuffix(got, "do it") {
+			t.Errorf("%s: prompt must stay last, got %q", tc.fam, got)
+		}
+	}
+}
+
+func TestDefaultProvidersPassNoModelOrEffort(t *testing.T) {
+	for _, fam := range []string{"claude", "codex", "gemini"} {
+		p, _ := BuiltinProvider(fam, "")
+		_, args, _, _ := p.BuildInvocation(InvocationRequest{Prompt: "x"})
+		if slices.ContainsFunc(args, func(a string) bool { return a == "--model" || a == "--effort" || a == "--config" }) {
+			t.Errorf("%s: default provider passed a model or effort flag: %q", fam, args)
+		}
+	}
+}
+
+func containsInOrder(args, want []string) bool {
+	i := 0
+	for _, a := range args {
+		if i < len(want) && a == want[i] {
+			i++
+		}
+	}
+	return i == len(want)
+}
+
+func TestLaunchForTierPrecedence(t *testing.T) {
+	cfg := model.Config{
+		Families: map[model.FamilyID]model.FamilyConfig{
+			"claude": {WakeTier: model.Tier1, Tiers: map[string]model.TierConfig{
+				"1": {Model: "small", Effort: "low"},
+				"2": {Model: "mid"},
+				"3": {Model: "big", Effort: "high"},
+			}},
+		},
+		Roles:        model.RolesConfig{Tiers: model.KindTiers{Verify: model.Tier3}},
+		Capabilities: map[model.Capability]model.CapabilityConfig{"logs": {Tier: model.Tier1}, "core": {}},
+	}
+	impl := &model.Handoff{Kind: model.KindImplement, Capability: "core"}
+	verify := &model.Handoff{Kind: model.KindVerify, Capability: "core"}
+	logsVerify := &model.Handoff{Kind: model.KindVerify, Capability: "logs"}
+	cases := []struct {
+		name     string
+		override LaunchOptions
+		h        *model.Handoff
+		want     LaunchOptions
+	}{
+		{"owner uses wake_tier", LaunchOptions{}, nil, LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
+		{"implement without kind tier uses wake_tier", LaunchOptions{}, impl, LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
+		{"roles.tiers.verify", LaunchOptions{}, verify, LaunchOptions{Tier: 3, Model: "big", Effort: "high"}},
+		{"capability beats kind", LaunchOptions{}, logsVerify, LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
+		{"--tier beats capability", LaunchOptions{Tier: 2}, logsVerify, LaunchOptions{Tier: 2, Model: "mid"}},
+		{"--effort overrides one value", LaunchOptions{Effort: "max"}, verify, LaunchOptions{Tier: 3, Model: "big", Effort: "max"}},
+	}
+	for _, tc := range cases {
+		a := &WorkerAdapter{override: tc.override}
+		if got := a.launchFor(cfg, "claude", tc.h); got != tc.want {
+			t.Errorf("%s: got %+v want %+v", tc.name, got, tc.want)
+		}
+	}
+	if got := (&WorkerAdapter{}).launchFor(cfg, "gemini", verify); got != (LaunchOptions{Tier: 3}) {
+		t.Errorf("family without tiers keeps CLI defaults at the resolved tier, got %+v", got)
+	}
+}
+
+func TestAttemptDiagnosticRecordsLaunch(t *testing.T) {
+	e := Entry{InvocationID: "inv", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1",
+		Launch: LaunchOptions{Tier: 3, Model: "big", Effort: "high"}}
+	now := time.Now()
+	d := buildAttemptDiagnostic(e, 1, false, now, now, ExecResult{Started: true}, false, "owner_exit_ok")
+	if d.Tier != 3 || d.Model != "big" || d.Effort != "high" {
+		t.Fatalf("diagnostic launch = %d %q %q", d.Tier, d.Model, d.Effort)
+	}
+}

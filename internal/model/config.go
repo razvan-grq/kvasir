@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/bits"
 	"slices"
+	"strings"
 )
 
 // Priority carries WSJF dispatch parameters for a Handoff (PROTOCOL-V2.md §3, KV-12).
@@ -39,9 +40,90 @@ func (p Priority) CompareWSJF(other Priority) int {
 }
 
 // FamilyConfig defines [families.<id>] in kvasir.toml (KV-06).
+//
+// WakeTier and Tiers are optional launcher hints outside the frozen KV-06 field list.
+// They never change family identity (KV-11, KV-18).
 type FamilyConfig struct {
-	MaxWIP  int      `json:"max_wip" toml:"max_wip"`
-	WakeCmd []string `json:"wake_cmd" toml:"wake_cmd"`
+	MaxWIP   int                   `json:"max_wip" toml:"max_wip"`
+	WakeCmd  []string              `json:"wake_cmd" toml:"wake_cmd"`
+	WakeTier Tier                  `json:"wake_tier,omitzero" toml:"wake_tier"`
+	Tiers    map[string]TierConfig `json:"tiers,omitzero" toml:"tiers"`
+}
+
+// Tier is a cost and reasoning gear inside one family (GLOSSARY "Tiers 1 / 2 / 3"):
+// 1 fast and cheap mechanical work, 2 daily builder, 3 heavy reasoning.
+type Tier int
+
+// Tier values. TierUnset falls back to DefaultWakeTier.
+const (
+	TierUnset Tier = iota
+	Tier1
+	Tier2
+	Tier3
+)
+
+// DefaultWakeTier is the tier a family is woken at when wake_tier is omitted.
+const DefaultWakeTier = Tier2
+
+// Valid reports whether t is 1, 2 or 3.
+func (t Tier) Valid() bool { return t >= Tier1 && t <= Tier3 }
+
+// TierConfig names the provider model and reasoning effort for one tier
+// ([families.<id>.tiers] 1 / 2 / 3). Empty fields keep the provider CLI's default.
+type TierConfig struct {
+	Model  string `json:"model,omitzero" toml:"model"`
+	Effort string `json:"effort,omitzero" toml:"effort"`
+}
+
+// EffectiveWakeTier returns wake_tier, or DefaultWakeTier when it is omitted.
+func (f FamilyConfig) EffectiveWakeTier() Tier {
+	if f.WakeTier == TierUnset {
+		return DefaultWakeTier
+	}
+	return f.WakeTier
+}
+
+// Tier returns the model and effort configured for t (zero value if not configured).
+func (f FamilyConfig) Tier(t Tier) TierConfig {
+	if !t.Valid() {
+		return TierConfig{}
+	}
+	return f.Tiers[string(rune('0'+t))]
+}
+
+// validLaunchValue reports whether s is safe to pass as a single provider CLI flag value:
+// it must not start with '-' and may only contain ASCII letters, digits and ._:/@[]-
+func validLaunchValue(s string) bool {
+	return s != "" && s[0] != '-' && strings.Trim(s, launchValueChars) == ""
+}
+
+const launchValueChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/@[]-"
+
+// Validate checks that model and effort, when set, are safe single CLI flag values.
+// field names the config location used in errors.
+func (tc TierConfig) Validate(field string) error {
+	if tc.Model != "" && !validLaunchValue(tc.Model) {
+		return fmt.Errorf("%s.model %q must not start with '-' and may only contain letters, digits and ._:/@[]-", field, tc.Model)
+	}
+	if tc.Effort != "" && !validLaunchValue(tc.Effort) {
+		return fmt.Errorf("%s.effort %q must not start with '-' and may only contain letters, digits and ._:/@[]-", field, tc.Effort)
+	}
+	return nil
+}
+
+func (f FamilyConfig) validateTiers(id FamilyID) error {
+	if f.WakeTier != TierUnset && !f.WakeTier.Valid() {
+		return fmt.Errorf("families.%s.wake_tier must be 1, 2 or 3 (got %d)", id, f.WakeTier)
+	}
+	for _, key := range slices.Sorted(maps.Keys(f.Tiers)) {
+		if key != "1" && key != "2" && key != "3" {
+			return fmt.Errorf("families.%s.tiers key %q must be 1, 2 or 3", id, key)
+		}
+		if err := f.Tiers[key].Validate(fmt.Sprintf("families.%s.tiers.%s", id, key)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RolesConfig defines [roles] default ranked failover lists in kvasir.toml (KV-06).
@@ -49,6 +131,41 @@ type RolesConfig struct {
 	Implement []FamilyID `json:"implement" toml:"implement"`
 	Verify    []FamilyID `json:"verify" toml:"verify"`
 	Tiebreak  []FamilyID `json:"tiebreak" toml:"tiebreak"`
+	// Tiers is the optional [roles.tiers] launcher hint: the tier a worker uses per handoff kind.
+	Tiers KindTiers `json:"tiers,omitzero" toml:"tiers"`
+}
+
+// KindTiers maps handoff kinds to tiers ([roles.tiers]); TierUnset means no preference.
+type KindTiers struct {
+	Implement Tier `json:"implement,omitzero" toml:"implement"`
+	Verify    Tier `json:"verify,omitzero" toml:"verify"`
+	Tiebreak  Tier `json:"tiebreak,omitzero" toml:"tiebreak"`
+}
+
+// ForKind returns the tier configured for kind, or TierUnset.
+func (k KindTiers) ForKind(kind HandoffKind) Tier {
+	switch kind {
+	case KindImplement:
+		return k.Implement
+	case KindVerify:
+		return k.Verify
+	case KindTiebreak:
+		return k.Tiebreak
+	default:
+		return TierUnset
+	}
+}
+
+func (k KindTiers) validate() error {
+	for _, kt := range []struct {
+		name string
+		t    Tier
+	}{{"implement", k.Implement}, {"verify", k.Verify}, {"tiebreak", k.Tiebreak}} {
+		if kt.t != TierUnset && !kt.t.Valid() {
+			return fmt.Errorf("roles.tiers.%s must be 1, 2 or 3 (got %d)", kt.name, kt.t)
+		}
+	}
+	return nil
 }
 
 // ForKind returns the role family ranking for kind.
@@ -71,6 +188,8 @@ type CapabilityConfig struct {
 	Verify      []FamilyID `json:"verify,omitzero" toml:"verify"`
 	Tiebreak    []FamilyID `json:"tiebreak,omitzero" toml:"tiebreak"`
 	MinEvidence *Evidence  `json:"min_evidence,omitzero" toml:"min_evidence"`
+	// Tier is an optional launcher hint: the tier a worker uses for any handoff with this capability.
+	Tier Tier `json:"tier,omitzero" toml:"tier"`
 }
 
 // ForKind returns the capability-specific family list for kind (empty if not overridden).
@@ -180,6 +299,19 @@ func (c Config) EffectiveVerifyMinEvidence() Evidence {
 	return DefaultVerifyEvidenceFloor
 }
 
+// WorkTier resolves the tier family uses for a handoff of (capability, kind):
+// capabilities.<capability>.tier, else roles.tiers.<kind>, else the family's wake_tier, else 2.
+// Owner turns pass an empty capability and kind and get the family's wake tier.
+func (c Config) WorkTier(family FamilyID, capability Capability, kind HandoffKind) Tier {
+	if t := c.Capabilities[capability].Tier; capability != "" && t.Valid() {
+		return t
+	}
+	if t := c.Roles.Tiers.ForKind(kind); t.Valid() {
+		return t
+	}
+	return c.Families[family].EffectiveWakeTier()
+}
+
 // Ranked resolves ranked(capability, kind) per KV-06, returning a defensive copy.
 func (c Config) Ranked(capability Capability, kind HandoffKind) []FamilyID {
 	if ov, ok := c.Capabilities[capability]; ok {
@@ -272,6 +404,9 @@ func (c Config) validateFamilies() error {
 		if len(fam.WakeCmd) == 0 || fam.WakeCmd[0] == "" {
 			return fmt.Errorf("families.%s.wake_cmd must be non-empty", id)
 		}
+		if err := fam.validateTiers(id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -290,6 +425,9 @@ func (c Config) validateRolesAndCapabilities() error {
 	if err := c.validateFamilyList("roles.tiebreak", c.Roles.Tiebreak, 1); err != nil {
 		return err
 	}
+	if err := c.Roles.Tiers.validate(); err != nil {
+		return err
+	}
 	for _, tag := range slices.Sorted(maps.Keys(c.Capabilities)) {
 		capCfg := c.Capabilities[tag]
 		if err := c.validateCapabilityOverride(tag, capCfg, minVerifyLen); err != nil {
@@ -299,12 +437,22 @@ func (c Config) validateRolesAndCapabilities() error {
 	return nil
 }
 
+func (capCfg CapabilityConfig) validateHints(tag Capability) error {
+	if capCfg.Tier != TierUnset && !capCfg.Tier.Valid() {
+		return fmt.Errorf("capabilities.%s.tier must be 1, 2 or 3 (got %d)", tag, capCfg.Tier)
+	}
+	if capCfg.MinEvidence != nil && !capCfg.MinEvidence.Valid() {
+		return fmt.Errorf("capabilities.%s.min_evidence is invalid", tag)
+	}
+	return nil
+}
+
 func (c Config) validateCapabilityOverride(tag Capability, capCfg CapabilityConfig, minVerifyLen int) error {
 	if tag == "" {
 		return errors.New("capabilities key must not be empty")
 	}
-	if capCfg.MinEvidence != nil && !capCfg.MinEvidence.Valid() {
-		return fmt.Errorf("capabilities.%s.min_evidence is invalid", tag)
+	if err := capCfg.validateHints(tag); err != nil {
+		return err
 	}
 	if len(capCfg.Implement) > 0 {
 		if err := c.validateFamilyList("capabilities."+string(tag)+".implement", capCfg.Implement, 1); err != nil {

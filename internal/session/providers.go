@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
@@ -17,6 +18,7 @@ type InvocationRequest struct {
 	WorktreeDir       string
 	ContextDir        string
 	Prompt            string
+	Launch            LaunchOptions // tier, model and effort for this turn; empty keeps CLI defaults
 }
 
 // Provider builds non-interactive CLI invocations without ever resuming "latest"
@@ -33,6 +35,14 @@ type Provider interface {
 // against the exact expected provider session ID (GR-66).
 type LossMatcher interface {
 	IsSessionLostFor(sessionID string, res ExecResult) bool
+}
+
+// LaunchOptions carries the resolved tier and its optional model and reasoning-effort
+// selections (kvasir.toml [families.<id>.tiers]). Empty fields keep the CLI default.
+type LaunchOptions struct {
+	Tier   int    `json:"tier,omitzero"`
+	Model  string `json:"model,omitzero"`
+	Effort string `json:"effort,omitzero"`
 }
 
 // BuiltinProvider creates a Provider for "codex", "claude", or "gemini" (default binary "agy"
@@ -113,11 +123,22 @@ func (p codexProvider) IsSessionLostFor(id string, res ExecResult) bool {
 }
 
 func (p codexProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
+	args := []string{"exec"}
+	if req.ProviderSessionID != "" {
+		args = append(args, "resume")
+	}
+	args = append(args, "--json")
+	if req.Launch.Model != "" {
+		args = append(args, "--model", req.Launch.Model)
+	}
+	if req.Launch.Effort != "" {
+		args = append(args, "--config", "model_reasoning_effort="+strconv.Quote(req.Launch.Effort))
+	}
 	if req.ProviderSessionID != "" {
 		// Explicit session ID only — NEVER pass --last.
-		return p.bin, []string{"exec", "resume", "--json", req.ProviderSessionID, req.Prompt}, req.ProviderSessionID, nil
+		return p.bin, append(args, req.ProviderSessionID, req.Prompt), req.ProviderSessionID, nil
 	}
-	return p.bin, []string{"exec", "--json", req.Prompt}, "", nil
+	return p.bin, append(args, req.Prompt), "", nil
 }
 
 func (p codexProvider) ExtractSessionID(stdout []byte) string {
@@ -137,15 +158,16 @@ func (p claudeProvider) IsSessionLostFor(id string, res ExecResult) bool {
 }
 
 func (p claudeProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
+	args := req.Launch.appendFlags([]string{"--print", "--output-format", "json"})
 	if req.ProviderSessionID != "" {
 		// Explicit session ID only — NEVER pass --continue.
-		return p.bin, []string{"--print", "--output-format", "json", "--resume", req.ProviderSessionID, req.Prompt}, req.ProviderSessionID, nil
+		return p.bin, append(args, "--resume", req.ProviderSessionID, req.Prompt), req.ProviderSessionID, nil
 	}
 	id, err := newUUIDv4()
 	if err != nil {
 		return "", nil, "", err
 	}
-	return p.bin, []string{"--print", "--output-format", "json", "--session-id", id, req.Prompt}, id, nil
+	return p.bin, append(args, "--session-id", id, req.Prompt), id, nil
 }
 
 func (p claudeProvider) ExtractSessionID(stdout []byte) string {
@@ -165,7 +187,7 @@ func (p geminiProvider) IsSessionLostFor(id string, res ExecResult) bool {
 }
 
 func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string, string, error) {
-	args := []string{"--output-format", "json"}
+	args := req.Launch.appendFlags([]string{"--output-format", "json"})
 	if req.WorktreeDir != "" {
 		args = append(args, "--add-dir", req.WorktreeDir)
 	}
@@ -180,6 +202,17 @@ func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string
 
 func (p geminiProvider) ExtractSessionID(stdout []byte) string {
 	return extractJSONField(stdout, "conversation_id", "session_id")
+}
+
+// appendFlags adds --model and --effort, the spelling shared by claude and agy.
+func (o LaunchOptions) appendFlags(args []string) []string {
+	if o.Model != "" {
+		args = append(args, "--model", o.Model)
+	}
+	if o.Effort != "" {
+		args = append(args, "--effort", o.Effort)
+	}
+	return args
 }
 
 func extractJSONField(raw []byte, keys ...string) string {

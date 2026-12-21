@@ -46,6 +46,35 @@ Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-p
 
 Verify both a fresh turn and a resumed turn on each installed CLI before starting Step 4.
 
+### Model and effort per tier
+
+Each family can name a model and a reasoning effort for each of its [tiers](GLOSSARY.md) in `kvasir.toml`. The repository can also say which tier a kind of work or a capability needs. These are launcher hints outside the frozen `KV-06` field list. They never change family identity, so `KV-11` and `KV-18` independence is unaffected.
+
+```toml
+[families.claude]
+max_wip = 2
+wake_cmd = ["kvasir", "wake-worker"]
+wake_tier = 2                        # default tier for this family; default 2
+
+[families.claude.tiers]
+1 = { model = "haiku",  effort = "low" }
+2 = { model = "sonnet", effort = "medium" }
+3 = { model = "opus",   effort = "high" }
+
+[roles.tiers]                        # tier per handoff kind, any family
+verify = 3
+tiebreak = 3
+
+[capabilities.logs]                  # tier for one capability, any kind
+tier = 1
+```
+
+After its claim, `kvasir wake-worker` picks the tier in this order: `--tier`, then `capabilities.<capability>.tier`, then `roles.tiers.<kind>`, then the family's `wake_tier`, then `2`. Owner turns have no claim and start at the family's `wake_tier`.
+
+The chosen tier's values go to the CLI: `--model`/`--effort` for `claude` and `agy`, and `--model` plus `--config model_reasoning_effort="…"` for `codex`. A missing tier or field keeps the CLI's default. `--model` and `--effort` on `wake-worker` override one value for every turn of that wake. The worker sees its tier in `KVASIR_TIER`, and the attempt diagnostic records `tier`, `model` and `effort`.
+
+Values are passed verbatim. Kvasir rejects only values that start with `-` or contain characters outside letters, digits and `._:/@[]-`. Each CLI accepts its own effort names and rejects unknown ones when it runs. A worker uses the other tiers of its family for its subagents (see [self-orchestration](../.agents/skills/self-orchestration/SKILL.md)).
+
 ## 6. Manual Takeover, Escalation & Exit
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
@@ -54,7 +83,7 @@ Verify both a fresh turn and a resumed turn on each installed CLI before startin
 ## 7. Attempt Diagnostics (`GR-79`)
 Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kvasir/sessions/diagnostics/<invocation_id>-a<attempt>.json` (directory `0700`, files `0600`), outside shared context and `events.jsonl`.
 - **Bounds:** max `4 KiB` per record (`truncated: true` when trimmed) and max `64` retained records (oldest pruned).
-- **Contents:** correlation metadata (role, family, assignment, invocation, attempt, `rebuilt`, timestamps, `bus_outcome`), exit code, concise stderr signal, allowlisted provider status/API error/tool denial names/failed command exit codes, and numeric usage counters. Raw transcripts, reasoning, prompts, credentials, env dumps, and raw session IDs are excluded and redacted.
+- **Contents:** correlation metadata (role, family, tier, model, effort, assignment, invocation, attempt, `rebuilt`, timestamps, `bus_outcome`), exit code, concise stderr signal, allowlisted provider status/API error/tool denial names/failed command exit codes, and numeric usage counters. Raw transcripts, reasoning, prompts, credentials, env dumps, and raw session IDs are excluded and redacted.
 - **Inspection:** After an `INCOMPLETE_TURN` or `POST_CHECK_FAILED` wake failure, inspect the referenced diagnostic file together with `kvasir status` and the handoff worktree before releasing or waiting for lease expiry. Do not share diagnostics with reviewers.
 
 ## 8. Safe Local Landing & Working Branch Setup (`GR-81`)

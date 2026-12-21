@@ -72,6 +72,8 @@ type Entry struct {
 	ChildPID          int              `json:"child_pid,omitzero"`
 	ActiveStartedNs   int64            `json:"active_started_ns,omitzero"`
 	UpdatedAtNs       int64            `json:"updated_at_ns"`
+	// Launch is the tier, model and effort resolved for this wake. It is not persisted.
+	Launch LaunchOptions `json:"-"`
 }
 
 // CapacitySlot tracks one live execution slot shared across all wake-worker processes (GR-51, GR-71).

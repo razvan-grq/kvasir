@@ -15,7 +15,7 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 - **Family (Model Family):** One independent AI stack/vendor (e.g., `claude`, `gemini`, `codex`, `local`) with its own private memory folder (`.claude/`, `.gemini/`) and internal subagents. Families never peek into each other's private folders (`KV-02`).
 - **Gateway vs. Tier 1 / Tier 2 / Tier 3 Workers:**
   - **Gateway:** A lightweight "dispatcher" session for a family that watches the Kvasir bus and routes tasks without bloating its context window with 50 source files.
-  - **Tiers 1 / 2 / 3:** Cost and reasoning gears *inside* a family—**Tier 1** (fast/cheap: watching, grepping, mechanical checks), **Tier 2** (daily builder: coding and running tests), **Tier 3** (heavy reasoning: architecture, security review, untangling hard stalls).
+  - **Tiers 1 / 2 / 3:** Cost and reasoning gears *inside* a family—**Tier 1** (fast/cheap: watching, grepping, mechanical checks), **Tier 2** (daily builder: coding and running tests), **Tier 3** (heavy reasoning: architecture, security review, untangling hard stalls). Each family names the model and reasoning effort behind each tier in `kvasir.toml` (`[families.<id>.tiers]`, see [WORKER-PLAYBOOK §5](WORKER-PLAYBOOK.md#model-and-effort-per-tier)).
 - **Stimulus (`stm`, `STM-0001`) & Stimulus Owner (`KV-01`):**
   - **Stimulus:** The external event that kicks off work—a prompt from you, a failing CI run, or a bug report.
   - **Stimulus Owner:** Whichever family received that stimulus. Any family can be the front door, and only that stimulus's owner is allowed to split work, judge settlement, or merge branches into `target_branch`.

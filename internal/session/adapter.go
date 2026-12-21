@@ -2,12 +2,14 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
@@ -18,6 +20,9 @@ import (
 
 // EnvRepo points every worker and owner subprocess at the primary repository root (GR-45).
 const EnvRepo = "KVASIR_REPO"
+
+// EnvTier tells the worker which tier (1, 2 or 3) kvasir launched it at.
+const EnvTier = "KVASIR_TIER"
 
 // BusPort is the narrow consumer-owned port satisfied by *bus.Bus.
 type BusPort interface {
@@ -96,6 +101,29 @@ type WorkerAdapter struct {
 	runner      Runner
 	logger      io.Writer
 	lookPath    func(string) (string, error)
+	override    LaunchOptions
+}
+
+// SetLaunchOverride makes every turn use o's non-zero fields over the tier kvasir.toml
+// resolves (o.Tier) and over that tier's model and effort.
+func (a *WorkerAdapter) SetLaunchOverride(o LaunchOptions) { a.override = o }
+
+// launchFor resolves the tier for family's turn on h (nil for owner turns) and its
+// model and effort, applying the adapter's override.
+func (a *WorkerAdapter) launchFor(cfg model.Config, family model.FamilyID, h *model.Handoff) LaunchOptions {
+	tier := cfg.WorkTier(family, "", "")
+	if h != nil {
+		tier = cfg.WorkTier(family, h.Capability, h.Kind)
+	}
+	if t := model.Tier(a.override.Tier); t.Valid() {
+		tier = t
+	}
+	tc := cfg.Families[family].Tier(tier)
+	return LaunchOptions{
+		Tier:   int(tier),
+		Model:  cmp.Or(a.override.Model, tc.Model),
+		Effort: cmp.Or(a.override.Effort, tc.Effort),
+	}
 }
 
 // NewWorkerAdapter constructs a WorkerAdapter for one family/provider against primaryRepo.
@@ -186,6 +214,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	if err != nil {
 		return err
 	}
+	entry.Launch = a.launchFor(cfg, ev.Family, nil)
 	// GR-69: recheck live bus state after acquiring slot and session lock.
 	freshSnap, err := a.bus.Status(ctx)
 	if err != nil {
@@ -232,7 +261,7 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		}
 		return err
 	}
-	return a.runAssigned(ctx, ev.Family, slotID, assigned)
+	return a.runAssigned(ctx, ev.Family, slotID, assigned, a.launchFor(cfg, ev.Family, &assigned))
 }
 
 func (a *WorkerAdapter) preflightBinary() error {
@@ -273,7 +302,7 @@ func (a *WorkerAdapter) isReadyHintStale(ctx context.Context, ev watch.WakeEvent
 	return false, nil
 }
 
-func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, slotID string, h model.Handoff) error {
+func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, slotID string, h model.Handoff, launch LaunchOptions) error {
 	releaseClaim := func(cause string) {
 		if _, relErr := a.bus.Release(ctx, h.ID, family, h.ClaimEpoch, 5); relErr != nil {
 			_, _ = fmt.Fprintf(a.logger, "session: failed to release unstartable claim %s (epoch %d, cause=%s): %v\n",
@@ -306,6 +335,7 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 		releaseClaim("session busy")
 		return err
 	}
+	entry.Launch = launch
 	_ = a.registry.BindWorktree(entry.Key, entry.InvocationID, wtDir, h.ClaimEpoch)
 	ev := watch.WakeEvent{
 		Type: watch.WakeReady, Family: family, Stm: h.Stm, HandoffID: h.ID,
@@ -413,6 +443,9 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 ) (bool, string, error) {
 	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
+	if entry.Launch.Tier > 0 {
+		extraEnv = append(extraEnv, EnvTier+"="+strconv.Itoa(entry.Launch.Tier))
+	}
 	attempt := 1
 	rebuilt := false
 	startAt := time.Now().UTC()
@@ -605,6 +638,7 @@ func (a *WorkerAdapter) runOnce(ctx context.Context, entry Entry, dir string, ex
 		ProviderSessionID: entry.ProviderSessionID,
 		WorktreeDir:       dir,
 		Prompt:            prompt,
+		Launch:            entry.Launch,
 	})
 	if err != nil {
 		return ExecResult{}, "", err

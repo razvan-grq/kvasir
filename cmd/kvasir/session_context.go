@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -251,9 +252,14 @@ func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.S
 
 func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	var provName, binOverride string
+	var launchFlags session.LaunchOptions
+	var tierFlag int
 	if !parseSubFlags(opts, "wake-worker", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&provName, "provider", "", "provider override (defaults to KVASIR_FAMILY)")
 		fs.StringVar(&binOverride, "bin", "", "optional provider binary path override")
+		fs.IntVar(&tierFlag, "tier", 0, "tier 1, 2 or 3 for every turn (defaults to capability, [roles.tiers], wake_tier, else 2)")
+		fs.StringVar(&launchFlags.Model, "model", "", "model override for this wake (defaults to the tier's model)")
+		fs.StringVar(&launchFlags.Effort, "effort", "", "reasoning effort override for this wake (defaults to the tier's effort)")
 	}) {
 		return bus.ExitUsage
 	}
@@ -262,10 +268,11 @@ func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	if ev.Family == "" || ev.Type == "" {
 		return p.usageErr("KVASIR_FAMILY and KVASIR_WAKE_TYPE env vars are required", "Invoke via `kvasir watch`.")
 	}
-	if provName == "" {
-		provName = string(ev.Family)
+	launchFlags.Tier = tierFlag
+	if err := validateLaunchFlags(launchFlags); err != nil {
+		return p.usageErr(err.Error(), "Omit --tier, --model or --effort to use kvasir.toml.")
 	}
-	prov, err := session.BuiltinProvider(provName, binOverride)
+	prov, err := session.BuiltinProvider(cmp.Or(provName, string(ev.Family)), binOverride)
 	if err != nil {
 		return p.usageErr(err.Error(), "Pass --provider codex|claude|gemini.")
 	}
@@ -285,10 +292,19 @@ func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	}
 	defer func() { _ = cs.Close() }()
 	adapter := session.NewWorkerAdapter(opts.repo, b, reg, cs, prov, session.OSRunner{})
+	adapter.SetLaunchOverride(launchFlags)
 	if err := adapter.HandleWake(ctx, ev); err != nil {
 		return failSessionErr(p, err, "")
 	}
 	return p.ok(map[string]any{"handled": ev.Type, "family": ev.Family}, fmt.Sprintf("handled wake %s for %s", ev.Type, ev.Family), "")
+}
+
+// validateLaunchFlags checks --tier (0 or 1-3) and that --model / --effort are safe flag values.
+func validateLaunchFlags(o session.LaunchOptions) error {
+	if o.Tier != 0 && !model.Tier(o.Tier).Valid() {
+		return fmt.Errorf("--tier must be 1, 2 or 3 (got %d)", o.Tier)
+	}
+	return model.TierConfig{Model: o.Model, Effort: o.Effort}.Validate("wake-worker")
 }
 
 func failSessionErr(p printer, err error, fix string) int {
