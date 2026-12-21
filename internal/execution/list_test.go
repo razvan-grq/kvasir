@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -292,8 +293,13 @@ func TestListAttemptsRejectsRecordAndTempSymlinks(t *testing.T) {
 }
 
 func TestListAttemptsRejectsUnexpectedNamesSafely(t *testing.T) {
+	// Win32 rejects ESC in filenames. Use the single-code-point CSI there.
+	csi := "\x1b["
+	if runtime.GOOS == "windows" {
+		csi = "\u009b"
+	}
 	badNames := []string{
-		"evil\x1b[31m" + listSecret + ".txt",
+		"evil" + csi + "31m" + listSecret + ".txt",
 		listUUID2 + "-a0.start.json",
 		listUUID2 + "-a01.start.json",
 		".arbitrary-" + listSecret + ".tmp",
@@ -352,7 +358,7 @@ func assertSafeLedgerErr(t *testing.T, repo, label string, want error) {
 	if !errors.Is(err, want) {
 		t.Fatalf("%s: err = %v, want %v", label, err, want)
 	}
-	if strings.Contains(err.Error(), listSecret) || strings.Contains(err.Error(), "\x1b") {
+	if strings.Contains(err.Error(), listSecret) || strings.ContainsAny(err.Error(), "\x1b\u009b") {
 		t.Fatalf("%s: unsafe error leaked raw data: %q", label, err.Error())
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -66,7 +67,12 @@ func reviewR1Cases() []reviewR1Case {
 			reviewR1Write(t, filepath.Join(execDir, reviewR1UUIDHostil+"-a1.outcome.json"), reviewR1RawOutcome(reviewR1UUIDHostil, true, "0", ""))
 		}},
 		{"unexpected_name_with_escape", func(t *testing.T, _, execDir, _ string) {
-			reviewR1Write(t, filepath.Join(execDir, "notes-\x1b[31m"+reviewR1Secret+".json"), reviewR1Secret)
+			// Win32 rejects ESC in filenames. Use the single-code-point CSI there.
+			csi := "\x1b["
+			if runtime.GOOS == "windows" {
+				csi = "\u009b"
+			}
+			reviewR1Write(t, filepath.Join(execDir, "notes-"+csi+"31m"+reviewR1Secret+".json"), reviewR1Secret)
 		}},
 		{"uppercase_uuid_name", func(t *testing.T, _, execDir, _ string) {
 			reviewR1Write(t, filepath.Join(execDir, strings.ToUpper(reviewR1UUIDHostil)+"-a1.start.json"), "{}")
@@ -209,7 +215,7 @@ func assertReviewR1ErrorEnvelope(t *testing.T, raw string) {
 
 func assertReviewR1Safe(t *testing.T, mode, out, repo, outside string) {
 	t.Helper()
-	for _, banned := range []string{reviewR1Secret, "\x1b", "\r", repo, outside, "notes-", "MODEL_"} {
+	for _, banned := range []string{reviewR1Secret, "\x1b", "\u009b", "\r", repo, outside, "notes-", "MODEL_"} {
 		if strings.Contains(out, banned) {
 			t.Fatalf("%s error leaked %q: %q", mode, banned, out)
 		}
