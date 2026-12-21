@@ -80,7 +80,7 @@ func TestGR78CLICompletedDeliverReturnsZero(t *testing.T) {
 		"echo 'complete' >> foo.go\n" +
 		"git add -- foo.go && git commit -q -m 'done' -- foo.go\n" +
 		"SHA=$(git rev-parse HEAD)\n" +
-		"TMP=$(mktemp)\n" +
+		"TMP=$(mktemp \"$KVASIR_REPO/.kvasir/report.XXXXXXXX\")\n" +
 		"printf '{\"stm\":\"STM-0001\",\"handoff_id\":\"H-0001\",\"round\":1,\"epoch\":1,\"commit\":\"%s\",\"rationale\":\"done\",\"tests_run\":[\"none\"],\"results\":\"ok\",\"uncertainties\":[],\"findings\":[]}' \"$SHA\" > \"$TMP\"\n" +
 		bin + " context publish-report --file \"$TMP\" >/dev/null\n" +
 		"rm -f \"$TMP\"\n" +

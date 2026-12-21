@@ -1,0 +1,98 @@
+# A three-family Kvasir round
+
+This opt-in example uses a separate clone with a local `candidate` branch. The [launcher](../../../scripts/launch-scoped) runs on macOS with Python 3.9+ and Git 2.47.3 or later. The [configuration](kvasir.toml) requests these assignments.
+
+| Role | Model requested | Effort | Capacity |
+|---|---|---|---|
+| Owner | Codex, GPT-6.3 Astra | high | One owner turn at a time |
+| Implementer | Gemini Helium via agy (`gemini-helium-high`) | high | Up to two disjoint claims |
+| Verifier | Claude Opus 5.5 | high | One fresh review at a time |
+| Optional tiebreak | Codex, GPT-6.3 Astra | xhigh | Fresh session, shares Codex capacity |
+
+Check the signed-in model catalog before a live run, especially the Gemini ID with `agy models`. The table records requests. The CLI or account can reject a model or return a different one.
+
+## Offline rehearsal
+
+From the repository root with Go 1.27.5 and dependencies available, run the following.
+
+```sh
+GOWORK=off GOTOOLCHAIN=go1.27.5 python3 scripts/test-launch-scoped.py
+```
+
+The test puts stand-ins for all three providers and the linter in disposable directories. It exercises the real launcher, lint wrapper, watcher, Git and Go tests. It checks normal landing, a tiebreak and a simulated lint failure on the combined patch. The failed run must leave the target unchanged and wake the owner to escalate the out-of-scope defect. None of the runs calls a model.
+
+## Prepare a separate checkout
+
+Start from a trusted checkout. Use a fresh shell and stop on error. Keep this shell for the round. The following commands do not start a watcher.
+
+```sh
+set -eu
+umask 077
+unset KVASIR_REPO
+export GOWORK=off GOTOOLCHAIN=go1.27.5
+src=$(pwd -P)
+run=$(mktemp -d)
+run=$(cd "$run" && pwd -P)
+mkdir "$run/bin"
+CGO_ENABLED=0 go build -trimpath -o "$run/bin/kvasir" ./cmd/kvasir
+go build -modfile=tools/go.mod -o "$run/bin/golangci-lint.real" github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+install -m 500 scripts/scoped-lint "$run/bin/golangci-lint"
+install -m 500 scripts/launch-scoped "$run/bin/launch-scoped"
+mkdir "$run/hooks"
+install -m 500 scripts/commit-msg "$run/hooks/commit-msg"
+if command -v xcrun >/dev/null; then
+    gitbin=$(xcrun --find git)
+    export PATH="$(dirname "$gitbin"):$PATH"
+fi
+export PATH="$run/bin:$PATH"
+KVASIR_RUNNER_SHA256=$(shasum -a 256 "$run/bin/kvasir" | cut -d ' ' -f 1)
+export KVASIR_RUNNER_SHA256
+git init -q -b candidate "$run/repo"
+cd "$run/repo"
+git fetch -q "$src" HEAD
+git checkout -q -B candidate FETCH_HEAD
+git config core.hooksPath "$run/hooks"
+cp "$src/docs/examples/self-hosted/kvasir.toml" .
+cp "$src/docs/WORKER-PLAYBOOK.md" GUIDE.md
+git add kvasir.toml GUIDE.md
+git commit -qm "chore(ci): configure isolated self-hosting round"
+git switch -q -c operator
+kvasir init --branch candidate
+tools="$run/repo/.kvasir/go-env"
+mkdir -p "$tools" .kvasir/drafts
+cp -R "$(go env GOROOT)" "$tools/go"
+export PATH="$tools/go/bin:$PATH" GOROOT="$tools/go" GOENV=off GOTOOLCHAIN=local
+export GOMODCACHE="$tools/mod"
+go mod download
+install -m 500 "$src/scripts/scoped-lint" "$run/bin/go"
+export GOPROXY=off
+export GOCACHE="$run/repo/.kvasir/go-build/supervisor"
+export GOLANGCI_LINT_CACHE="$run/repo/.kvasir/go-lint/supervisor"
+golangci-lint run ./cmd/... ./internal/...
+kvasir doctor --setup
+printf 'Run directory %s\n' "$run"
+```
+
+Before a live dispatch, follow the [preflight](../../WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight). Check fresh and resumed turns in a disposable fixture, including Git staging, scoped commits, report publication and denial of a write outside the run. Check quotas. Keep `candidate` free in every worktree.
+
+Run the package checks inside a fresh reviewer turn with a test file present. The launcher sets separate `GOCACHE` and `GOLANGCI_LINT_CACHE` directories per family under `.kvasir`. The [Go and lint wrapper](../../../scripts/scoped-lint) uses the prepared toolchain. Go keeps its home alongside each family's cache for the lifetime of the run. Go tests inherit the sandbox's temporary directory, which must be outside any Git checkout for demo isolation. Lint uses a temporary home and scratch directory inside the run for each invocation. This keeps Go subprocesses away from home-directory telemetry files. Run `golangci-lint run` and `go test` without inline environment overrides. A permission refusal or missing tool leaves the check unverified.
+
+The launcher takes a Git worktree lock before Claude starts to prevent partial deletion during review delivery. The supervisor retains the review tree for inspection. After landing, save evidence and follow the [workspace cleanup rules](../../../AGENTS.md). Only release the launcher's own lock after the provider has stopped and the tree is confirmed safe to remove. Preserve unrelated locks, unique files and uncertain paths. Never force removal.
+
+## Owner instructions
+
+Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. Open it with `--actor codex`. Publish the source and each brief before delegation. Use a non-login shell to preserve the prepared PATH. The integration command verifies its worktree and invokes both wrappers directly, even when a login shell puts a different Go first. Kvasir supplies `KVASIR_REPO` on owner wakes. For manual settlement in this example, export `KVASIR_REPO="$run/repo"` in the prepared shell first.
+
+Include the following review policy in the owner instructions.
+
+- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. Require Claude verification on each delivery, excluding Gemini and Codex from the verify handoff.
+- A rejection normally goes back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
+- Use a formal tiebreak only to resolve a specific dispute after Claude's review settles. Target the original implement handoff, exclude Gemini and Claude, and use a fresh Codex session. Its settled verdict governs under KV-18. It cannot provide two independent approvals. The owner and tiebreaker share a model family and recorded decisions.
+- Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after settlement even on exit 0. A recorded `failed_settle_head` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
+- Land only on the local candidate branch. Record the tested commit, checks and interventions. Keep the fixture setup commit out of the product branch when importing accepted changes.
+
+## Permission boundaries
+
+The launcher checks the pinned runner, active stimulus, role, context, working directory and Git common directory. It supports the project and Kvasir worktrees under its `.kvasir/worktrees`. Each family gets a separate Go build cache. There is no per-command list. The [Codex approval reviewer](https://developers.openai.com/codex/agent-approvals-security) and [agy auto mode](https://antigravity.google/docs/sandbox/?tab=cli) can approve requests beyond their sandboxes. [Claude's Bash sandbox](https://code.claude.com/docs/en/sandbox-setup) must start and permits sandboxed commands automatically. No provider gets a blanket bypass flag.
+
+The checks establish where a turn starts. The project root includes the shared bus and sibling worktrees. Provider settings can still deny commands, and these options do not guarantee isolation from other files or network access. The worker's assigned write scope still applies. Use a separate VM for untrusted code or if strict host isolation is required. Keep credentials, private state and unrelated repositories out of the clone.

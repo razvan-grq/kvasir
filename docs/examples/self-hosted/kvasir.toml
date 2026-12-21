@@ -1,0 +1,71 @@
+# Run only in an isolated clone. Open the stimulus with --actor codex.
+target_branch = "candidate"
+# Login shells can put an incompatible system Go ahead of the prepared tools.
+integration_cmd = ["sh", "-ec", '''
+test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
+bin="$KVASIR_REPO/../bin"
+"$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 ./cmd/... ./internal/...
+''']
+risk_paths = []
+risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
+verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }
+
+[verify]
+test_paths = ["**/*_test.go", "tests/**"]
+
+[limits]
+max_active_stimuli = 1
+max_wip_per_stimulus = 4
+max_slices_per_stimulus = 32
+default_claim_ttl_s = 1800
+lease_cap_s = 7200
+max_renewals = 16
+default_max_rounds = 2
+hard_max_rounds = 3
+max_reoffers = 3
+base_backoff_s = 5
+wake_grace_s = 15
+integration_timeout_s = 600
+drain_trigger_reoffers = 6
+
+[gate]
+leak_num = 1
+leak_den = 2
+threshold = 0
+max_unverified_loc = 400
+max_unverified_files = 8
+weights = { low = 10, medium = 40, high = 100 }
+
+[families.codex]
+max_wip = 1
+wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
+wake_tier = 2
+
+[families.codex.tiers]
+2 = { model = "gpt-6.3-astra", effort = "high" }
+3 = { model = "gpt-6.3-astra", effort = "xhigh" }
+
+[families.gemini]
+max_wip = 2
+wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
+wake_tier = 3
+
+[families.gemini.tiers]
+3 = { model = "gemini-helium-high", effort = "high" }
+
+[families.claude]
+max_wip = 1
+wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
+wake_tier = 3
+
+[families.claude.tiers]
+3 = { model = "claude-opus-5-5", effort = "high" }
+
+[roles]
+implement = ["gemini"]
+verify = ["claude"]
+# Optional, explicitly delegated after verify. Its settled verdict governs.
+tiebreak = ["codex"]
+
+[roles.tiers]
+tiebreak = 3
