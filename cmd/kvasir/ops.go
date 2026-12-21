@@ -63,24 +63,30 @@ func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
 
 func inspectionFailure(p printer, snap bus.Snapshot, err error, setup bool) int {
 	fix := defaultFixHint(bus.ExitCodeOf(err))
-	var data any
+	var data map[string]any
 	switch {
 	case bus.IsKind(err, bus.KindConfig):
 		fix = "Run kvasir init --branch main to initialize this repository."
 	case bus.IsKind(err, bus.KindConflict):
 		fix = "Run kvasir doctor (without --setup) to complete recovery, then repeat this check."
-		if snap.Bus.TargetBranch != "" {
-			data = map[string]any{"unconfirmed_snapshot": snap}
-			if !p.asJSON {
-				_, _ = fmt.Fprintf(p.stderr, "unconfirmed snapshot: mode=%s seq=%d target=%s handoffs=%d\n", snap.Bus.Mode, snap.Bus.Seq, snap.Bus.TargetBranch, len(snap.Handoffs))
-				for _, stm := range snap.Stimuli {
-					_, _ = fmt.Fprintf(p.stderr, "  stimulus %s status=%s\n", stm.ID, stm.Status)
-				}
-			}
-		}
 	}
 	if setup {
+		checks := newSetupChecks()
+		checks.record("inspection", fix)
+		data = checks.data(snap.Bus.TargetBranch)
 		fix += " " + untested
+	}
+	if snap.Bus.TargetBranch != "" {
+		if data == nil {
+			data = map[string]any{}
+		}
+		data["unconfirmed_snapshot"] = snap
+		if !p.asJSON {
+			_, _ = fmt.Fprintf(p.stderr, "unconfirmed snapshot: mode=%s seq=%d target=%s handoffs=%d\n", snap.Bus.Mode, snap.Bus.Seq, snap.Bus.TargetBranch, len(snap.Handoffs))
+			for _, stm := range snap.Stimuli {
+				_, _ = fmt.Fprintf(p.stderr, "  stimulus %s status=%s\n", stm.ID, stm.Status)
+			}
+		}
 	}
 	return p.failWithData(err, fix, data)
 }

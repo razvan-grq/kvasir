@@ -73,11 +73,15 @@ func (p printer) failWithData(err error, fix string, data any) int {
 	if fix == "" {
 		fix = defaultFixHint(code)
 	}
+	return p.reportError(code, jsonErrorBody{Code: rule, Message: err.Error(), Fix: fix, Transient: transient}, data)
+}
+
+func (p printer) reportError(code int, body jsonErrorBody, data any) int {
 	if p.asJSON {
-		p.writeErrorJSON(jsonErrorBody{Code: rule, Message: err.Error(), Fix: fix, Transient: transient}, data)
-		return code
+		p.writeErrorJSON(body, data)
+	} else {
+		_, _ = fmt.Fprintf(p.stderr, "error [%s]: %s\nFix: %s\n", body.Code, body.Message, body.Fix)
 	}
-	_, _ = fmt.Fprintf(p.stderr, "error [%s]: %s\nFix: %s\n", rule, err.Error(), fix)
 	return code
 }
 
