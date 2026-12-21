@@ -66,6 +66,32 @@ func WriteStart(repo string, s Start) error {
 	if err != nil {
 		return fmt.Errorf("marshal execution start: %w", err)
 	}
+	return writeStartBytes(repo, s, data)
+}
+
+// WriteStartWithIdentity durably publishes one immutable versioned
+// (schema_version=2) start record carrying typed LaunchIdentity observations
+// alongside the validated v1 Start base fields. Existing start records are
+// never overwritten.
+func WriteStartWithIdentity(repo string, s Start, id LaunchIdentity) error {
+	if err := validateStart(repo, s); err != nil {
+		return err
+	}
+	if err := validateLaunchIdentity(id); err != nil {
+		return err
+	}
+	data, err := json.Marshal(startV2Record{
+		SchemaVersion:  startSchemaVersionV2,
+		Start:          s,
+		LaunchIdentity: id,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal execution start v2: %w", err)
+	}
+	return writeStartBytes(repo, s, data)
+}
+
+func writeStartBytes(repo string, s Start, data []byte) error {
 	if err := checkRecordSize(data, "start"); err != nil {
 		return err
 	}

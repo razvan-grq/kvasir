@@ -89,13 +89,45 @@ func WriteOutcomeWithUsage(repo string, o Outcome, u Usage) error {
 	return writeOutcomeBytes(repo, o, data)
 }
 
+// WriteOutcomeWithIdentity durably publishes one immutable versioned
+// (schema_version=3) outcome record carrying typed ObservedIdentity
+// observations and optional Usage (nil serialized as JSON null) alongside the
+// validated v1 Outcome base fields. Existing outcome records are never
+// overwritten.
+func WriteOutcomeWithIdentity(repo string, o Outcome, u *Usage, id ObservedIdentity) error {
+	if err := validateOutcome(repo, o); err != nil {
+		return err
+	}
+	var usageCopy *Usage
+	if u != nil {
+		if err := validateUsage(*u); err != nil {
+			return err
+		}
+		v := *u
+		usageCopy = &v
+	}
+	if err := validateObservedIdentity(id); err != nil {
+		return err
+	}
+	data, err := json.Marshal(outcomeV3Record{
+		SchemaVersion:    outcomeSchemaVersionV3,
+		Outcome:          o,
+		Usage:            usageCopy,
+		ObservedIdentity: id,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal execution outcome v3: %w", err)
+	}
+	return writeOutcomeBytes(repo, o, data)
+}
+
 func writeOutcomeBytes(repo string, o Outcome, data []byte) error {
 	if err := checkRecordSize(data, "outcome"); err != nil {
 		return err
 	}
 	finalName := outcomeFileName(o.InvocationID, o.Attempt)
 	err := withExecutionsRoot(repo, false, func(execRoot *os.Root) error {
-		if _, err := readAndValidateStart(execRoot, o.InvocationID, o.Attempt); err != nil {
+		if _, _, err := readAndValidateStart(execRoot, o.InvocationID, o.Attempt); err != nil {
 			return err
 		}
 		return writeImmutableLocked(execRoot, finalName, data, ErrOutcomeExists, "outcome")
