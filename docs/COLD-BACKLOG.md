@@ -1,6 +1,6 @@
 # Kvasir cold backlog
 
-The offline demo (CS-20), first-run instructions (CS-21) and parts of CS-14 and CS-22 moved to [Step 4A.5](../TODO.md#step-4a-5). The remaining work below stays parked. Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable.
+The offline demo (CS-20), the README walkthroughs and offline setup checks (parts of CS-14, CS-21 and CS-22) shipped during [Step 4A.5](../TODO.md#step-4a-5). Reproducible CI (CS-23) and part of CS-22 are in [Step 1](../TODO.md#step-1) of the roadmap. The remaining work below stays parked. Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable.
 
 | Priority | When to revisit | Ideas in suggested order |
 |---|---|---|
@@ -13,7 +13,7 @@ The offline demo (CS-20), first-run instructions (CS-21) and parts of CS-14 and 
 | [5](#5-wait-for-a-new-use-case-or-bottleneck) | Wait for a new use case or bottleneck | [CS-03 Planning handoffs](#cs-03), [CS-04 Exploration](#cs-04), [CS-10 SQLite](#cs-10), [CS-15 Trial collection](#cs-15) |
 | [5](#future-worker-options) | Wait for a workload that needs another execution environment or team | [CS-16 Local inference](#cs-16), [CS-17 Remote workers](#cs-17), [CS-25 Same-family team review](#cs-25), [CS-18 Cross-team approvals](#cs-18), [CS-19 Trusted peers](#cs-19) |
 
-Revisit an item only when its trigger appears in real [Step 4 runs](../TODO.md#b-measure-repeated-runs-across-projects) or later. Pair `events.jsonl` with the trial journal. Record failures before delegation in the journal even when no bus trace exists. Keep protocol 0.1.2 and the event schema frozen. Any proposal that changes either needs a separate owner decision.
+Revisit an item only when its trigger appears in real [Step 4 runs](../TODO.md#b-measure-repeated-runs-across-projects) or later. Pair `events.jsonl` with the trial journal. Record failures before delegation in the journal even when no bus trace exists. Any proposal that changes the protocol or the event schema needs a separate owner decision.
 
 ## 1. Watch the next runs
 
@@ -23,7 +23,7 @@ LF-001 and LF-002 both stopped before delegation. Start by measuring what it tak
 
 ### CS-14 · Project-specific permission discovery
 
-[Step 4A.5](../TODO.md#step-4a-5) covers offline setup checks. Keep active permission probes parked. A future check could test required operations by project, role and provider in a disposable worktree, verify actual effects and propose narrowly scoped grants for operator approval. Never expand permissions automatically.
+Offline setup checks shipped as `kvasir doctor --setup` in [Step 4A.5](../TODO.md#step-4a-5). Keep active permission probes parked. A future check could test required operations by project, role and provider in a disposable worktree, verify actual effects and propose narrowly scoped grants for operator approval. Never expand permissions automatically.
 
 - **Why wait** — LF-001 and LF-002 stopped before delegation on a single fixture. Provider defaults, quota and host restrictions can look like missing project permissions.
 - **Trigger** — Revisit if Step 4 trial journals and corresponding `events.jsonl` traces show recurring permission failures or repeated manual setup across projects. Include pre-delegation failures in the journal even when no trace exists. Compare affected operations, recovery, operator decisions and hands-on minutes across the next runs.
@@ -52,13 +52,13 @@ An immutable brief reference pinned at `delegate` could give `verify` and `tiebr
 
 <a id="cs-20"></a>
 
-**CS-20 · Offline demo** moved to [Step 4A.5](../TODO.md#step-4a-5).
+**CS-20 · Offline demo** shipped as `kvasir demo` in [Step 4A.5](../TODO.md#step-4a-5).
 
 <a id="cs-21"></a>
 
 ### CS-21 · Compatibility across environments
 
-The clean-clone walkthrough and live setup instructions moved to [Step 4A.5](../TODO.md#step-4a-5). Keep a broader compatibility table parked.
+The clean-clone walkthrough and live setup instructions shipped in the [README](../README.md) during [Step 4A.5](../TODO.md#step-4a-5). Keep a broader compatibility table parked.
 
 - **Acceptance** — Record dated OS, architecture, provider CLI and version, fresh launch, resume, known constraints and evidence links. Distinguish cross-builds, offline checks and live turns.
 - **Trigger** — A second environment repeats manual setup or a new user reports different behavior. Feed recurring permission failures into [CS-14](#cs-14).
@@ -67,7 +67,7 @@ The clean-clone walkthrough and live setup instructions moved to [Step 4A.5](../
 
 ### CS-22 · Public repository cleanup and contributor guidance
 
-[Step 4A.5](../TODO.md#step-4a-5) covers the two README paths and removes dependencies on private context from those instructions. Keep the README focused on purpose, demonstrated behavior and limitations. Give current priorities and decision gates one public home. Trim historical review instructions from the active plan while preserving decisions and evidence in versioned documentation. Keep private operational records local.
+The two README paths shipped in [Step 4A.5](../TODO.md#step-4a-5) without dependencies on private context. [Step 1C](../TODO.md#step-1) covers part of the remaining cleanup. Keep the README focused on purpose, demonstrated behavior and limitations. Give current priorities and decision gates one public home. Trim historical review instructions from the active plan while preserving decisions and evidence in versioned documentation. Keep private operational records local.
 
 Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, frozen files and how to report a reproducible failure. Ask the owner to choose and document the project license before inviting reuse or contributions. Check third-party notices separately.
 
@@ -79,7 +79,7 @@ Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, 
 
 ### CS-23 · Reproducible continuous integration
 
-Run the documented Go build, lint, test and race checks on a clean checkout. Include cross-builds, measurement validation and the offline demo as applicable. Follow [the repository verification rules](../AGENTS.md) for protocol changes. Report platform and runtime coverage separately.
+In progress as [Step 1A](../TODO.md#step-1). Run the documented Go build, lint, test and race checks on a clean checkout. Include cross-builds, measurement validation and the offline demo as applicable. Follow [the repository verification rules](../AGENTS.md) for protocol changes. Report platform and runtime coverage separately.
 
 - **Acceptance** — A contributor can reproduce each required job locally. A deliberately broken demo transition or failing regression test fails the relevant job. Routine pull request checks need no provider credentials, private fixtures or paid turns.
 - **Why wait** — Establish which checks run reproducibly from the public tree before making them required.
