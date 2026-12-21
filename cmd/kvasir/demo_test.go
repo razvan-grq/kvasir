@@ -83,6 +83,7 @@ func checkDemoOutput(t *testing.T, out []byte, mode string) {
 	if data["simulated"] != true {
 		t.Error("missing simulated label")
 	}
+	requireDemoEvidence(t, filepath.Dir(data["trace"].(string)))
 	requireFileContains(t, data["trace"].(string), `"verb":"claim"`, `"verdict":"reject"`, `"verb":"rework"`, `"verdict":"approve"`, `"verb":"land"`)
 }
 
@@ -103,5 +104,25 @@ func requireDemoCancelled(t *testing.T, code int, out []byte) {
 	}
 	if code != 130 || env.Error.Code != "CANCELLED" || env.Error.Message != "demo cancelled" || !strings.Contains(env.Error.Fix, "kvasir-demo-") {
 		t.Errorf("interrupt exit %d: %s", code, out)
+	}
+}
+
+// The trace records verdicts. The handoffs identify the commits backing them.
+func requireDemoEvidence(t *testing.T, dir string) {
+	t.Helper()
+	for _, id := range []string{"H-1", "V-1", "V-2"} {
+		data, err := os.ReadFile(filepath.Join(dir, "handoffs", id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h struct {
+			Commit string `json:"delivered_commit"`
+		}
+		if err := json.Unmarshal(data, &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Commit == "" || gitOut(t, filepath.Dir(dir), "for-each-ref", "--contains="+h.Commit, "--format=%(refname)") == "" {
+			t.Errorf("%s delivery %q has no retaining ref", id, h.Commit)
+		}
 	}
 }

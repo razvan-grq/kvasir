@@ -59,7 +59,7 @@ type GitRepo interface {
 	WorktreesWithRef(ctx context.Context, ref string) ([]string, error)
 	CreateWorktree(ctx context.Context, branch string, base model.CommitHash) error
 	RemoveWorktree(ctx context.Context, branch string) error
-	DeleteRef(ctx context.Context, ref string) error
+	DeleteRef(ctx context.Context, ref string, expected model.CommitHash) error
 }
 
 // Runner executes external integration_cmd and holdout_cmd subprocesses (KV-19).

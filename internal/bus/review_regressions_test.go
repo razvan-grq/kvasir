@@ -84,7 +84,7 @@ func (g *probeGit) WorktreesWithRef(_ context.Context, ref string) ([]string, er
 
 func (g *probeGit) CreateWorktree(context.Context, string, model.CommitHash) error { return nil }
 func (g *probeGit) RemoveWorktree(context.Context, string) error                   { return nil }
-func (g *probeGit) DeleteRef(context.Context, string) error                        { return nil }
+func (g *probeGit) DeleteRef(context.Context, string, model.CommitHash) error      { return nil }
 
 type probeCfgLoader struct{ cfg model.Config }
 

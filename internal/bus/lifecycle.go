@@ -413,7 +413,7 @@ func (b *Bus) Claim(ctx context.Context, actor model.FamilyID) (model.Handoff, e
 	})
 	if !committing {
 		if removeErr := b.git.RemoveWorktree(ctx, branch); removeErr == nil {
-			_ = b.git.DeleteRef(ctx, targetRef(branch))
+			_ = b.git.DeleteRef(ctx, targetRef(branch), start)
 		}
 	}
 	return claimed, err
@@ -669,7 +669,7 @@ func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, e
 	})
 	if err == nil && out.Kind.IsReview() {
 		// KV-03: prune review worktree outside bus.lock.
-		b.pruneEpochs(ctx, out, false)
+		b.pruneEpochs(ctx, out, "")
 	}
 	return out, err
 }

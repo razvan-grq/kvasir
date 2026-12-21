@@ -206,9 +206,12 @@ func (g *fakeGit) RemoveWorktree(_ context.Context, branch string) error {
 	return nil
 }
 
-func (g *fakeGit) DeleteRef(_ context.Context, ref string) error {
+func (g *fakeGit) DeleteRef(_ context.Context, ref string, expected model.CommitHash) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.refs[ref] != expected {
+		return fmt.Errorf("ref %s changed", ref)
+	}
 	delete(g.refs, ref)
 	return nil
 }

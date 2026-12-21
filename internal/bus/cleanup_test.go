@@ -17,7 +17,7 @@ func (g *cleanupProbe) RemoveWorktree(_ context.Context, branch string) error {
 	return nil
 }
 
-func (g *cleanupProbe) DeleteRef(_ context.Context, ref string) error {
+func (g *cleanupProbe) DeleteRef(_ context.Context, ref string, _ model.CommitHash) error {
 	g.deleted = append(g.deleted, ref)
 	return nil
 }

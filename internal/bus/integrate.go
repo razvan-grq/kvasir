@@ -43,7 +43,7 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		settled, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, timings, &out)
 		if err == nil {
 			for i := range settled {
-				b.pruneEpochs(ctx, settled[i], true)
+				b.pruneEpochs(ctx, settled[i], merged)
 			}
 		}
 		return err
@@ -814,11 +814,23 @@ func settledFamily(parent model.Handoff, all []model.Handoff) []model.Handoff {
 }
 
 // Cleanup is best effort after publication and outside bus.lock (KV-03).
-func (b *Bus) pruneEpochs(ctx context.Context, h model.Handoff, deleteRefs bool) {
+func (b *Bus) pruneEpochs(ctx context.Context, h model.Handoff, integrated model.CommitHash) {
 	for epoch := h.ClaimEpoch; epoch > 0; epoch-- {
 		branch := worktreeBranch(h.Stm, h.ID, epoch)
-		if err := b.git.RemoveWorktree(ctx, branch); err == nil && deleteRefs {
-			_ = b.git.DeleteRef(ctx, targetRef(branch))
+		if err := b.git.RemoveWorktree(ctx, branch); err == nil && integrated != "" {
+			b.pruneIntegratedRef(ctx, targetRef(branch), integrated)
 		}
+	}
+}
+
+// A rejected review can be the sole ref to a reproducer. Preserve any
+// unmerged tip, including when ancestry cannot be established.
+func (b *Bus) pruneIntegratedRef(ctx context.Context, ref string, integrated model.CommitHash) {
+	tip, err := b.git.Head(ctx, ref)
+	if err != nil {
+		return
+	}
+	if ok, err := b.git.IsAncestor(ctx, tip, integrated); err == nil && ok {
+		_ = b.git.DeleteRef(ctx, ref, tip)
 	}
 }

@@ -391,12 +391,12 @@ func parseWorktreesWithRef(raw []byte, targetRef string) ([]string, error) {
 	return holders, nil
 }
 
-// DeleteRef removes a Kvasir-managed ref under refs/heads/kvasir/*.
-func (g *GitAdapter) DeleteRef(ctx context.Context, ref string) error {
+// DeleteRef removes a Kvasir-managed ref only if it still points at expected.
+func (g *GitAdapter) DeleteRef(ctx context.Context, ref string, expected model.CommitHash) error {
 	if !strings.HasPrefix(ref, kvasirRefPrefix) {
 		return fmt.Errorf("KV-05: refusing to delete non-kvasir ref %q", ref)
 	}
-	_, err := g.runGit(ctx, g.repoDir, "update-ref", "-d", "--", ref)
+	_, err := g.runGit(ctx, g.repoDir, "update-ref", "-d", "--", ref, string(expected))
 	if err != nil {
 		return fmt.Errorf("git delete-ref %s: %w", ref, err)
 	}
