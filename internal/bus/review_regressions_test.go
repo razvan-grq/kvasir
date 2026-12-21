@@ -321,6 +321,9 @@ func TestGR36TornEventTailRecovery(t *testing.T) {
 		t.Fatalf("OpenStimulus: %v", err)
 	}
 	appendRaw := func(s string) {
+		if err := b.store.writeJSONAtomic(txnFileName, newTxn()); err != nil {
+			t.Fatal(err)
+		}
 		f, err := b.store.root.OpenFile(eventsFileName, os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			t.Fatalf("open events: %v", err)

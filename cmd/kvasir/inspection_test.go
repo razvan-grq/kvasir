@@ -50,7 +50,7 @@ func seedPendingRecovery(t *testing.T, repo, kind string) string {
 	data := []byte("{}\n")
 	if kind == "pending_head" {
 		stm := readRawBusSnapshot(t, repo).Stimuli[0]
-		stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: model.CommitHash(strings.Repeat("a", 40))}
+		stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: model.CommitHash(gitOut(t, repo, "commit-tree", "HEAD^{tree}", "-m", "unapplied land"))}
 		file = filepath.Join(repo, ".kvasir", "stimuli", "STM-1.json")
 		var err error
 		data, err = json.Marshal(stm)

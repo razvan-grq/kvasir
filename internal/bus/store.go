@@ -192,10 +192,12 @@ func releaseLock(f *os.File) {
 // commitTxn persists txn.json atomically as the single commit point, replays all
 // file writes, deletes, and the idempotent event append, then clears txn.json (GR-21).
 func (s *store) commitTxn(txn *txnRecord) error {
+	if _, err := s.eventTail(false); err != nil {
+		return err
+	}
 	if err := s.writeJSONAtomic(txnFileName, txn); err != nil {
 		return err
 	}
-	syncDir(s.root)
 	return s.applyTxn(txn)
 }
 
@@ -208,6 +210,9 @@ func (s *store) replayTxnIfPresent() error {
 	if err != nil {
 		return fmt.Errorf("load pending txn: %w", err)
 	}
+	if _, err := s.eventTail(true); err != nil {
+		return err
+	}
 	return s.applyTxn(&txn)
 }
 
@@ -217,10 +222,8 @@ func (s *store) applyTxn(txn *txnRecord) error {
 			return err
 		}
 	}
-	for _, rel := range txn.Deletes {
-		if err := s.root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", rel, err)
-		}
+	if err := s.applyDeletes(txn); err != nil {
+		return err
 	}
 	for i := range txn.Events {
 		if err := s.appendEventIdempotent(txn.Events[i]); err != nil {
@@ -230,8 +233,7 @@ func (s *store) applyTxn(txn *txnRecord) error {
 	if err := s.root.Remove(txnFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("clear %s: %w", txnFileName, err)
 	}
-	syncDir(s.root)
-	return nil
+	return syncDir(s.root, ".")
 }
 
 func (s *store) writeJSONAtomic(relPath string, v any) error {
@@ -274,7 +276,7 @@ func (s *store) writeBytesAtomic(relPath string, data []byte) error {
 		_ = s.root.Remove(tmpName)
 		return fmt.Errorf("rename %s -> %s: %w", tmpName, relPath, err)
 	}
-	return nil
+	return syncDir(s.root, dir)
 }
 
 func (s *store) readJSON(relPath string, dst any) error {
@@ -445,89 +447,67 @@ func (s *store) listHandoffsIn(dir string) ([]model.Handoff, error) {
 	return out, nil
 }
 
-// repairTornEventTail truncates ONLY a torn/unterminated last line in events.jsonl
-// back to the previous newline so txn.json replay can re-append it (GR-36, KV-03).
-// Corruption in any earlier line remains a hard error in ValidateTrace/readEvents.
-func (s *store) repairTornEventTail() error {
-	data, err := s.root.ReadFile(eventsFileName)
-	if errors.Is(err, fs.ErrNotExist) || len(data) == 0 {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	truncTo, needTrunc := tornTailOffset(data)
-	if !needTrunc {
-		return nil
-	}
-	f, err := s.root.OpenFile(eventsFileName, os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("open %s for tail repair: %w", eventsFileName, err)
-	}
-	if err := f.Truncate(truncTo); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("truncate torn tail in %s: %w", eventsFileName, err)
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("sync repaired %s: %w", eventsFileName, err)
-	}
-	return f.Close()
-}
-
-func tornTailOffset(data []byte) (int64, bool) {
-	if data[len(data)-1] != '\n' {
-		lastNL := bytes.LastIndexByte(data, '\n')
-		if lastNL < 0 {
-			return 0, true
+// lastLine expands the read window only when the final record spans it.
+func lastLine(f *os.File, size int64) ([]byte, int64, error) {
+	for width := int64(4096); ; width *= 2 {
+		start := max(0, size-width)
+		data := make([]byte, size-start)
+		if _, err := f.ReadAt(data, start); err != nil {
+			return nil, 0, err
 		}
-		return int64(lastNL + 1), true
+		offset := bytes.LastIndexByte(data[:len(data)-1], '\n') + 1
+		if offset > 0 || start == 0 {
+			return data[offset:], start + int64(offset), nil
+		}
 	}
-	trimmed := bytes.TrimRight(data, "\r\n")
-	if len(trimmed) == 0 {
-		return 0, false
-	}
-	prevNL := bytes.LastIndexByte(trimmed, '\n')
-	lastLine := trimmed[prevNL+1:]
-	var probe struct {
-		Seq model.Seq `json:"seq"`
-	}
-	if err := json.Unmarshal(lastLine, &probe); err == nil {
-		return 0, false
-	}
-	if prevNL < 0 {
-		return 0, true
-	}
-	return int64(prevNL + 1), true
 }
 
-func (s *store) lastEventSeq() (model.Seq, error) {
-	data, err := s.root.ReadFile(eventsFileName)
+// Only replay of a durable txn.json may discard an incomplete append.
+func (s *store) eventTail(replay bool) (model.Seq, error) {
+	flags := os.O_RDONLY
+	if replay {
+		flags = os.O_RDWR
+	}
+	f, err := s.root.OpenFile(eventsFileName, flags, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" {
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() == 0 {
 		return 0, nil
 	}
-	lastLine := trimmed
-	if _, after, ok := strings.CutLast(trimmed, "\n"); ok {
-		lastLine = strings.TrimSpace(after)
+	return parseTail(f, info.Size(), replay)
+}
+
+func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
+	line, offset, err := lastLine(f, size)
+	if err != nil {
+		return 0, err
 	}
 	var hdr struct {
 		Seq model.Seq `json:"seq"`
 	}
-	if err := json.Unmarshal([]byte(lastLine), &hdr); err != nil {
-		return 0, fmt.Errorf("parse last event seq: %w", err)
+	if line[len(line)-1] == '\n' && json.Unmarshal(line, &hdr) == nil {
+		return hdr.Seq, nil
 	}
-	return hdr.Seq, nil
+	if !replay {
+		return 0, fmt.Errorf("corrupt %s tail at byte %d without pending transaction", eventsFileName, offset)
+	}
+	if err := f.Truncate(offset); err != nil {
+		return 0, err
+	}
+	return 0, f.Sync()
 }
 
 func (s *store) appendEventIdempotent(ev model.Event) error {
-	last, err := s.lastEventSeq()
+	last, err := s.eventTail(false)
 	if err != nil {
 		return err
 	}
@@ -582,4 +562,16 @@ func (s *store) readEvents() ([]model.Event, error) {
 		out = append(out, ev)
 	}
 	return out, nil
+}
+
+func (s *store) applyDeletes(txn *txnRecord) error {
+	for _, rel := range txn.Deletes {
+		if err := s.root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", rel, err)
+		}
+		if err := syncDir(s.root, path.Dir(rel)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

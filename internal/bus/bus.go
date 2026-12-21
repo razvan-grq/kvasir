@@ -280,9 +280,6 @@ func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
 		return err
 	}
 	defer releaseLock(f)
-	if err := b.store.repairTornEventTail(); err != nil {
-		return err
-	}
 	if err := b.store.replayTxnIfPresent(); err != nil {
 		return err
 	}
@@ -330,7 +327,14 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus) error
 		return fmt.Errorf("recover pending_head for %s (%s): %w", stm.ID, ph.Ref, err)
 	}
 	txn := newTxn()
-	if head == ph.Commit {
+	applied := head == ph.Commit
+	if !applied && ph.Ref != integrationRef(stm.ID) && ph.HandoffID == nil {
+		applied, err = b.git.IsAncestor(ctx, ph.Commit, head)
+		if err != nil {
+			return fmt.Errorf("recover pending land for %s: %w", stm.ID, err)
+		}
+	}
+	if applied {
 		if err := b.completePendingCommit(txn, stm, ph); err != nil {
 			return err
 		}

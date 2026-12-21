@@ -40,6 +40,7 @@ type brokenAncestor struct {
 func (g brokenAncestor) IsAncestor(context.Context, model.CommitHash, model.CommitHash) (bool, error) {
 	return false, g.err
 }
+
 func TestLandPropagatesAncestryError(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	failure := errors.New("cannot establish ancestry")
@@ -71,6 +72,7 @@ func TestDrainUsesPendingEvents(t *testing.T) {
 		checkDrain(t, b, batch)
 	}
 }
+
 func checkDrain(t *testing.T, b *Bus, batch bool) {
 	state, err := b.store.loadBus()
 	if err != nil {
@@ -90,10 +92,46 @@ func checkDrain(t *testing.T, b *Bus, batch bool) {
 	if state.DrainUntilNs <= state.LastNowNs || last.Verb != model.VerbReset || last.FamilyWIP["gemini"] != want {
 		t.Errorf("batch=%v drain=%d last=%s wip=%v", batch, state.DrainUntilNs, last.Verb, last.FamilyWIP)
 	}
+	checkReoffers(t, b, state, events, ids)
+}
+
+func checkReoffers(t *testing.T, b *Bus, state model.Bus, events []model.Event, ids []model.HandoffID) {
 	for i, id := range ids {
 		h, err := b.store.loadHandoff(id)
 		if err != nil || h.ReadyAfterNs < state.DrainUntilNs || events[len(events)-1-len(ids)+i].FamilyWIP["gemini"] != 1-i {
 			t.Errorf("%s wrong backoff or WIP: %d %v", id, h.ReadyAfterNs, err)
 		}
+	}
+}
+
+func TestRecoveryKeepsUnjournaledCorruption(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
+	if err := b.store.root.WriteFile(eventsFileName, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ValidateTraceFile(t.Context()); err == nil {
+		t.Error("accepted corrupt tail")
+	}
+	data, err := b.store.root.ReadFile(eventsFileName)
+	if err != nil || string(data) != "{broken" {
+		t.Fatalf("lost evidence: %q, %v", data, err)
+	}
+}
+
+func TestPendingLandAdvancedTarget(t *testing.T) {
+	b, _, g := openProbeBus(t)
+	stm, err := b.OpenStimulus(t.Context(), "STM-1", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: "landed"}
+	g.heads[stm.PendingHead.Ref] = "descendant"
+	if err := b.store.saveStimulus(stm); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := b.Status(t.Context())
+	if err != nil || snap.Stimuli[0].Status != model.StimulusSettled {
+		t.Fatalf("lost landed target: %v", err)
 	}
 }

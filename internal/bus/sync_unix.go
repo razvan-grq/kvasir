@@ -2,14 +2,20 @@
 
 package bus
 
-import "os"
+import (
+	"errors"
+	"fmt"
+	"os"
+)
 
-// syncDir fsyncs the root directory so txn.json rename/remove metadata is durable (GR-37).
-func syncDir(root *os.Root) {
-	f, err := root.Open(".")
+// syncDir persists directory entries after rename or removal.
+func syncDir(root *os.Root, dir string) error {
+	f, err := root.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
-	_ = f.Sync()
-	_ = f.Close()
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return fmt.Errorf("sync directory %s: %w", dir, err)
+	}
+	return nil
 }
