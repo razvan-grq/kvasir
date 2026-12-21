@@ -87,21 +87,19 @@ Check for `H-0001`, its epoch and worktree. Run the diff command printed by `sta
 
 ## Inspect local attempts and usage
 
-`kvasir usage` is a read-only view of durable attempt records under `.kvasir/executions/`. It does not modify repository files, acquire bus or merge locks, read session diagnostics, or invoke providers.
+Use `kvasir usage` to see which provider calls started, which returned an outcome and what each provider reported.
 
 ```sh
-kvasir usage                        # Show all recorded attempts grouped by stimulus
-kvasir usage --stm STM-0001         # Filter attempts to one stimulus
-kvasir --json usage --stm STM-0001  # Structured JSON envelope on stdout
+kvasir usage
+kvasir usage --stm STM-0001
+kvasir --json usage --stm STM-0001
 ```
 
-How to read the output:
+Each attempt has a start record. A missing outcome means completion is unknown. A rebuild creates another attempt under the same invocation ID. Check both the provider exit code and the adapter result. A successful process exit alone cannot confirm that a worker delivered its work.
 
-- **Attempts vs. launches:** each attempt is one persisted start record; `started=true`, `false`, or `unknown` distinguishes whether the provider launched.
-- **Provider exit vs. bus outcome:** `exit_code` (`unknown` or `none` when absent) is separate from `bus_outcome` (the adapter result code).
-- **Unknown completion vs. missing usage:** an attempt with no outcome record shows `unknown_completion` (for example, an interrupted run). A `v1` outcome record shows `absent_v1`. Explicit `0` counters are preserved and distinct from `null`/omitted missing or unsupported counters.
-- **Scope and billing limits:** counters are labeled `per_turn`, `cumulative_session`, `ambiguous`, or `unknown`. Kvasir does not sum token or USD grand totals across attempts or ambiguous scopes, does not infer model identity, and shows `reported_cost_usd` only when reported by the provider as an observation (not exact billing).
-- **Errors and confinement:** an initialized repository without `.kvasir/executions/` prints an empty view. Missing `.kvasir/` exits `78`. Symlinks, unexpected files, orphan outcomes, and corrupt records exit `5` with safe diagnostics that omit raw record values and arbitrary filenames.
+The view distinguishes reported zeroes from missing counters. A v1 outcome has no usage data. A v2 outcome can report per-turn, cumulative or ambiguous usage. Adding these numbers across attempts can count the same work twice. A reported USD amount is the provider's observation. Kvasir does not estimate prices or calculate a bill.
+
+The command reads `.kvasir/executions/` without taking bus or merge locks, changing files or starting providers. An initialized repository with no records returns an empty view. Missing `.kvasir/` exits with code 78. A corrupt record, orphaned outcome or unsafe directory entry exits with code 5. Preserve the affected files for inspection before retrying.
 
 ## Current limits
 
@@ -112,7 +110,7 @@ How to read the output:
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. The next planned step is to record executions and usage across runs. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 adds local execution records and the [usage view](#inspect-local-attempts-and-usage). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 
