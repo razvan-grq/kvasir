@@ -6,7 +6,7 @@ This opt-in example uses a separate clone with a local `candidate` branch. The [
 |---|---|---|---|
 | Owner | Codex, GPT-6.3 Astra | high | One owner turn at a time |
 | Implementer | Gemini Helium via agy (`gemini-helium-high`) | high | Up to two disjoint claims |
-| Verifier | Claude Opus 5.5 | high | One fresh review at a time |
+| Verifier | Claude Opus 5.6 | high | One fresh review at a time |
 | Optional tiebreak | Codex, GPT-6.3 Astra | xhigh | Fresh session, shares Codex capacity |
 
 Check the signed-in model catalog before a live run, especially the Gemini ID with `agy models`. The table records requests. The CLI or account can reject a model or return a different one.

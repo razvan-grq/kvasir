@@ -92,6 +92,7 @@ def fake_provider(name):
         assert "resume" not in args and "offline-owner-" + stm not in args
         mode = "verify"
     else:
+        assert args[args.index("--model") + 1] == "claude-opus-5-6"
         sandbox = json.loads(args[args.index("--settings") + 1])["sandbox"]
         assert sandbox["enabled"] and sandbox["failIfUnavailable"]
         assert sandbox["autoAllowBashIfSandboxed"] and not sandbox["allowUnsandboxedCommands"]
