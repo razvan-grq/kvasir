@@ -263,6 +263,19 @@ func assertOwnerReviewBlockerCorrelation(t *testing.T, bl blockerDetail) {
 	}
 }
 
+func TestStatusOmitsUnchangedStimulusDiff(t *testing.T) {
+	repo := setupGitRepo(t)
+	base := []string{"--repo", repo}
+	mustRunOK(t, base, "init")
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
+	if out := mustRunOK(t, base, "status"); strings.Contains(out, "diff: git") {
+		t.Errorf("empty diff in status: %s", out)
+	}
+	if diff := mustStatusViewJSON(t, repo).Progress.Stimuli[0].InspectDiff; diff != "" {
+		t.Errorf("empty JSON diff: %s", diff)
+	}
+}
+
 func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	bin := buildTestBinary(t)
 	repo := seedDeliveredRepo(t, bin)
@@ -282,6 +295,11 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	runLF003CLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", revSHA, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 	runLF003CLI(t, bin, repo, "settle", "--id", "H-0001", "--actor", "claude")
+
+	diff := mustStatusViewJSON(t, repo).Progress.Stimuli[0].InspectDiff
+	if !strings.Contains(runReportedGitDiffCommand(t, diff), "+ok") {
+		t.Fatalf("missing integrated change in %s", diff)
+	}
 
 	// Advance main independently so land performs a sync merge (landing_commit != tested_commit), then detach HEAD.
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("independent main commit\n"), 0o644); err != nil {

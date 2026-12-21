@@ -476,7 +476,7 @@ func deriveStimulusProgress(
 		return populateEscalatedStimulus(stm, &sp)
 	case model.StimulusActive:
 		sp.IntegrationBranch = "kvasir/" + string(stm.ID) + "/integration"
-		if stm.TestedCommit != "" && env.snap.Bus.TargetBranch != "" {
+		if stm.TestedCommit != "" && stm.TestedCommit != env.targetCommit && env.snap.Bus.TargetBranch != "" {
 			sp.InspectDiff = fmt.Sprintf("git -C %s diff refs/heads/%s...%s",
 				shellQuotePath(env.repoDir), env.snap.Bus.TargetBranch, stm.TestedCommit)
 		}
