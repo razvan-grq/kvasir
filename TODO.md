@@ -28,6 +28,8 @@ No work on these steps has been authorized yet.
 
 ## Open items carried forward
 
+<a id="a-prove-the-workflow"></a>
+
 ### openEHR SDK #776 pilot (S4-002)
 
 - [ ] Finish [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork. A01 stopped and R2 landed with assistance. Close the independent SDK re-reviews on one recorded product SHA after the ordinal, proportion, multimedia, FLAT and invalid-input checks pass. Preserve the original autonomy result.
@@ -54,6 +56,8 @@ The planned CLI work was then finished in manually coordinated implement, review
 | Offline setup checks with `kvasir doctor --setup` | `e81d4bc` |
 | Offline demo with `kvasir demo` ([CS-20](docs/COLD-BACKLOG.md#cs-20)) | `3d518c3` |
 | README paths from clean clone to demo and to a first live claim | `ef00654` |
+
+<a id="exit-checks-and-stop-rule"></a>
 
 Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks for first use, repeatability, setup and diagnosis passed in a maintainer rehearsal recorded locally. The paid live step, provider permissions and quota, cold dependency downloads and native Windows were not verified.
 
