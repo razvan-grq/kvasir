@@ -58,6 +58,8 @@ Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-p
 
 Verify both a fresh turn and a resumed turn on each installed CLI before relying on it unattended.
 
+The [three-family example](examples/self-hosted/README.md) includes an opt-in launcher and an offline rehearsal with Codex as owner, Gemini implementing and Claude reviewing.
+
 ### Model and effort per tier
 
 Each family can name a model and a reasoning effort for each of its [tiers](GLOSSARY.md) in `kvasir.toml`. The repository can also say which tier a kind of work or a capability needs. These are launcher hints outside the frozen `KV-06` field list. They never change family identity, so `KV-11` and `KV-18` independence is unaffected.

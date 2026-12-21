@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Opt-in provider launcher. Install in RUN/bin alongside a frozen kvasir, with RUN/repo."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit("launch-scoped refused: " + reason)
+
+
+def field(name, pattern=r"[A-Za-z0-9][A-Za-z0-9_.-]*"):
+    value = os.environ.get("KVASIR_" + name, "")
+    require(re.fullmatch(pattern, value), name)
+    return value
+
+
+def git_path(option):
+    path = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", option], text=True
+    )
+    return Path(path.rstrip("\n"))
+
+
+def check_file(path):
+    require(path.resolve() == path and path.is_file(), "missing or linked " + path.name)
+
+
+def check_assignment(repo, family):
+    stm = field("STM")
+    require(os.environ.pop("KVASIR_ACTIVE_STM", None) == stm, "inactive stimulus")
+    require(os.environ.get("KVASIR_REPO") == str(repo), "project mismatch")
+    ctx = repo / ".kvasir/context" / stm
+    require(os.environ.get("KVASIR_CONTEXT_DIR") == str(ctx), "context mismatch")
+    check_file(ctx / "source.json")
+    wake = field("WAKE_TYPE")
+    expected = repo
+    if wake == "ready":
+        kind = field("HANDOFF_KIND", "implement|verify|tiebreak")
+        roles = {"implement": "gemini", "verify": "claude", "tiebreak": "codex"}
+        require(family == roles[kind], "wrong worker")
+        handoff = field("HANDOFF_ID")
+        epoch = field("EPOCH", "[1-9][0-9]*")
+        number = field("ROUND", "[1-9][0-9]*")
+        expected = repo / ".kvasir/worktrees" / f"kvasir__{stm}__{handoff}__e{epoch}"
+        check_file(ctx / "briefs" / f"{handoff}-r{number}.json")
+    else:
+        require(family == "codex", "wrong owner")
+        require(wake in {"delivered", "review_settled", "land_ready", "dlq",
+                         "failed_settle", "failed_land"}, "unexpected owner wake")
+    require(Path.cwd() == expected, "wrong worktree or symlink")
+    require(git_path("--show-toplevel") == expected, "not a checkout root")
+    require(git_path("--git-common-dir").resolve() == repo / ".git", "unrelated checkout")
+    require(git_path("--git-dir").resolve().is_relative_to(repo / ".git"), "external Git metadata")
+
+
+def check_options(args):
+    # Accept only Kvasir's optional tier flags, never additional permission flags.
+    while args and args[0] in ("--model", "--effort", "--config"):
+        require(len(args) >= 2, "missing tier value")
+        option, value = args[:2]
+        if option == "--config":
+            require(re.fullmatch(r'model_reasoning_effort="[a-z]+"', value), "unexpected config")
+        else:
+            require(re.fullmatch(r"(?!-)[a-zA-Z0-9._:/@\[\]-]+", value), "invalid tier value")
+        args = args[2:]
+    return args
+
+
+def provider_command(family, repo, args):
+    # Kvasir builds the rest of the argv, including the opaque prompt and session ID.
+    # Scope the CLI to the checkout, never its parent, home or a glob of sibling clones.
+    extra = ["--add-dir", str(repo)] if Path.cwd() != repo else []
+    if family == "codex":
+        resume = args[:2] == ["exec", "resume"]
+        start = ["exec", "resume", "--json"] if resume else ["exec", "--json"]
+        require(args[:len(start)] == start, "expected codex exec")
+        tail = check_options(args[len(start):])
+        require(tail[:1] == ["--"] and len(tail) == (3 if resume else 2), "Codex arguments")
+        if os.environ["KVASIR_WAKE_TYPE"] == "ready":
+            require(not resume, "expected fresh Codex tiebreak")
+        # Exec options precede the optional resume subcommand. Protected Git writes
+        # still need automatic review, e.g. staging into a linked worktree's index.
+        return ["codex", "exec", "--approve-for-me", *extra, *args[1:]]
+    if family == "gemini":
+        require(args[:2] == ["--output-format", "json"], "expected agy JSON mode")
+        tail = check_options(args[2:])
+        require(tail[:2] == ["--add-dir", str(Path.cwd())], "unexpected Gemini workspace")
+        tail = tail[2:]
+        if tail[:1] == ["--conversation"]:
+            require(len(tail) >= 2 and not tail[1].startswith("-"), "conversation ID")
+            tail = tail[2:]
+        require(len(tail) == 1 and tail[0].startswith("--print="), "Gemini arguments")
+        return ["agy", "--sandbox", "--mode", "auto", *extra, *args]
+    require(args[:3] == ["--print", "--output-format", "json"], "expected claude print mode")
+    tail = check_options(args[3:])
+    require(len(tail) == 4 and tail[0] == "--session-id" and not tail[1].startswith("-")
+            and tail[2] == "--", "expected fresh Claude review")
+    settings = {
+        "sandbox": {"enabled": True, "failIfUnavailable": True,
+                    "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False},
+        "permissions": {"blockReadsOutsideWorkingDirectories": True},
+    }
+    return ["claude", "--permission-mode", "acceptEdits", "--strict-mcp-config",
+            "--setting-sources", "user", "--settings", json.dumps(settings), *extra, *args]
+
+
+def retain_review():
+    # Delivery can trigger Git removal while the reviewer's sandbox is still
+    # protecting files. Let Git refuse before it starts deleting the tree.
+    reason = "Kvasir scoped review awaiting supervisor inspection"
+    lock = git_path("--git-dir") / "locked"
+    if lock.exists():
+        check_file(lock)
+        require(lock.read_text().strip() == reason, "unrelated worktree lock")
+        return
+    subprocess.run(["git", "worktree", "lock", "--reason", reason, str(Path.cwd())],
+                   check=True)
+
+
+def main():
+    bindir = Path(__file__).resolve().parent
+    repo = bindir.parent / "repo"
+    require(bindir.name == "bin" and repo.resolve() == repo, "expected RUN/bin and RUN/repo")
+    runner = bindir / "kvasir"
+    digest = os.environ.pop("KVASIR_RUNNER_SHA256", "")
+    require(runner.is_file() and not runner.is_symlink(), "missing or linked runner")
+    require(hashlib.sha256(runner.read_bytes()).hexdigest() == digest, "runner drift")
+    os.environ["PATH"] = str(bindir) + os.pathsep + os.environ["PATH"]
+    require(shutil.which("kvasir") == str(runner), "runner resolution")
+    family = field("FAMILY", "claude|codex|gemini")
+    check_assignment(repo, family)
+    cmd = provider_command(family, repo, sys.argv[1:])
+    # Headless reviews may have no access to the default caches under HOME.
+    for key, directory in (("GOCACHE", "go-build"), ("GOLANGCI_LINT_CACHE", "go-lint")):
+        cache = repo / ".kvasir" / directory / family
+        require(cache.resolve() == cache, "linked " + directory + " cache")
+        os.environ[key] = str(cache)
+    if family == "claude":
+        retain_review()
+    os.execvp(cmd[0], cmd)
+
+
+if __name__ == "__main__":
+    main()

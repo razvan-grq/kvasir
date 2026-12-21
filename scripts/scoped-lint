@@ -1,0 +1,13 @@
+#!/bin/sh
+# Install as RUN/bin/golangci-lint next to the pinned golangci-lint.real.
+# Only the linter and Go subprocesses need this temporary HOME.
+set -eu
+bin=$(cd "$(dirname "$0")" && pwd -P)
+repo=$(cd "$bin/../repo" && pwd -P)
+export GOROOT="$repo/.kvasir/go-env/go"
+export PATH="$GOROOT/bin:$PATH"
+export GOTOOLCHAIN=local GOENV=off GOWORK=off GOPROXY=off
+export GOMODCACHE="$repo/.kvasir/go-env/mod"
+home=$(mktemp -d "$repo/.kvasir/lint.XXXXXXXX")
+trap 'rm -rf -- "$home"' EXIT
+HOME="$home" GOPATH="$home/go" TMPDIR="$home" "$bin/golangci-lint.real" "$@"
