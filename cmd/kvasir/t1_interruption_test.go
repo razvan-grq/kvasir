@@ -110,12 +110,53 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 // independent cross-family review with a real passing test, settle, and safe landing
 // succeed end to end using the built kvasir binary and isolated environment.
 func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
+	fx, implDraft, revDraft := runT1Review(t, "implement-deliver")
+	if len(revDraft.TestsRun) == 0 || revDraft.TestsRun[0] != "go test -count=1 ./..." || !strings.Contains(revDraft.Results, "ok") {
+		t.Fatalf("expected recorded passing go test in review report, got %+v", revDraft)
+	}
+
+	settleOut := t1MustRunOK(t, fx, "--json", "settle", "--id", t1ImplID, "--actor", "claude")
+	if !strings.Contains(settleOut, `"status":"settled"`) {
+		t.Fatalf("expected settled handoff, got %s", settleOut)
+	}
+	t1Git(t, fx, fx.repo, "checkout", "--detach", "HEAD")
+	t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude")
+	assertJSONOK(t, t1MustRunOK(t, fx, "--json", "doctor"))
+
+	assertT1ControlRefsAndState(t, fx, implDraft.Commit, revDraft.Commit)
+}
+
+func TestT1ReviewRejectsBrokenImplementation(t *testing.T) {
+	fx, _, draft := runT1Review(t, "implement-broken")
+	if !strings.Contains(draft.Results, "--- FAIL: TestT1Control") {
+		t.Fatalf("expected the review assertion to fail, got %q", draft.Results)
+	}
+	assertT1TargetUnchanged(t, fx)
+	for _, h := range inspectT1BusReadOnly(t, fx.repo).Handoffs {
+		if h.ID != t1RevID {
+			continue
+		}
+		if h.Status != model.HandoffSettled || h.Verdict == nil || *h.Verdict != model.VerdictReject {
+			t.Fatalf("expected a settled rejection, got %+v", h)
+		}
+		if len(h.Findings) != 1 || h.Findings[0].ID != "T1_CONTROL_TEST_FAILED" {
+			t.Fatalf("missing review failure finding: %+v", h.Findings)
+		}
+		assertT1DeliveredEvidence(t, "rejected review", h, draft.Commit)
+		assertJSONOK(t, t1MustRunOK(t, fx, "--json", "doctor"))
+		return
+	}
+	t.Fatal("missing verification handoff")
+}
+
+func runT1Review(t *testing.T, implementation string) (t1Fixture, t1DraftReport, t1DraftReport) {
+	t.Helper()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	fx := setupT1Fixture(t, bin, stub)
 
 	implDraftPath := filepath.Join(t.TempDir(), "draft-impl.json")
-	implEnv := append(t1ControlStubEnv(fx, "implement-deliver", implDraftPath),
+	implEnv := append(t1ControlStubEnv(fx, implementation, implDraftPath),
 		"KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=gemini",
 		"KVASIR_STM="+t1StmID, "KVASIR_HANDOFF_ID="+t1ImplID,
 		"KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1",
@@ -133,7 +174,7 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 	writeT1Brief(t, fx, t1RevID, "verify", "review t1")
 
 	revDraftPath := filepath.Join(t.TempDir(), "draft-review.json")
-	revEnv := append(t1ControlStubEnv(fx, "verify-approve", revDraftPath),
+	revEnv := append(t1ControlStubEnv(fx, "verify", revDraftPath),
 		"KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=codex",
 		"KVASIR_STM="+t1StmID, "KVASIR_HANDOFF_ID="+t1RevID,
 		"KVASIR_HANDOFF_KIND=verify", "KVASIR_ROUND=1",
@@ -143,19 +184,7 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 		t.Fatalf("review wake-worker failed: %v\n%s", err, out)
 	}
 	revDraft := readT1Draft(t, revDraftPath)
-	if len(revDraft.TestsRun) == 0 || revDraft.TestsRun[0] != "go test -count=1 ./..." || !strings.Contains(revDraft.Results, "ok") {
-		t.Fatalf("expected recorded passing go test in review report, got %+v", revDraft)
-	}
-
-	settleOut := t1MustRunOK(t, fx, "--json", "settle", "--id", t1ImplID, "--actor", "claude")
-	if !strings.Contains(settleOut, `"status":"settled"`) {
-		t.Fatalf("expected settled handoff, got %s", settleOut)
-	}
-	t1Git(t, fx, fx.repo, "checkout", "--detach", "HEAD")
-	t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude")
-	assertJSONOK(t, t1MustRunOK(t, fx, "--json", "doctor"))
-
-	assertT1ControlRefsAndState(t, fx, implDraft.Commit, revDraft.Commit)
+	return fx, implDraft, revDraft
 }
 
 func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) t1ReadyMarker {
@@ -180,7 +209,9 @@ func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) t1ReadyMarker {
 	// Join the output copier even if decoding the marker fails.
 	defer func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Logf("watch stopped during test cleanup: %v", err)
+		}
 	}()
 
 	// Synchronize on the interruption point while watch is live to distinguish

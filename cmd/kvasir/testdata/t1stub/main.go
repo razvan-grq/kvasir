@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/razvan-grq/kvasir/internal/brief"
+	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 const (
@@ -23,19 +26,6 @@ type readyMarker struct {
 	Commit   string `json:"commit"`
 	Worktree string `json:"worktree"`
 	Draft    string `json:"draft"`
-}
-
-type draftReport struct {
-	Stm           string   `json:"stm"`
-	HandoffID     string   `json:"handoff_id"`
-	Round         int      `json:"round"`
-	Epoch         int      `json:"epoch"`
-	Commit        string   `json:"commit"`
-	Rationale     string   `json:"rationale"`
-	TestsRun      []string `json:"tests_run"`
-	Results       string   `json:"results"`
-	Uncertainties []string `json:"uncertainties"`
-	Findings      []string `json:"findings"`
 }
 
 func main() {
@@ -52,8 +42,10 @@ func run() error {
 	case "interrupt-exit":
 		return runInterrupt("foo.go", "package p\n\n// T1Ready is uncommitted-delivery work.\nfunc T1Ready() bool { return false }\n", false)
 	case "implement-deliver":
-		return runImplementDeliver()
-	case "verify-approve":
+		return runImplementDeliver(implReadySource)
+	case "implement-broken":
+		return runImplementDeliver(strings.Replace(implReadySource, "return true", "return false", 1))
+	case "verify":
 		return runVerifyDeliver()
 	default:
 		return fmt.Errorf("unknown KVASIR_T1_STUB_MODE %q", mode)
@@ -100,8 +92,8 @@ func waitForInterrupt() error {
 	return errors.New("timed out waiting to be interrupted")
 }
 
-func runImplementDeliver() error {
-	commit, err := commitChange("foo.go", implReadySource, "t1 implement commit")
+func runImplementDeliver(source string) error {
+	commit, err := commitChange("foo.go", source, "t1 implement commit")
 	if err != nil {
 		return err
 	}
@@ -119,15 +111,18 @@ func runVerifyDeliver() error {
 	}
 	testOut, testErr := runCmdOutput("go", "test", "-count=1", "./...")
 	verdict := "approve"
-	var findings []string
+	var findings []brief.FindingNote
 	if testErr != nil {
 		verdict = "reject"
-		findings = []string{"T1_CONTROL_TEST_FAILED: " + testOut}
+		findings = []brief.FindingNote{{
+			ID: "T1_CONTROL_TEST_FAILED", Expected: "T1Ready returns true",
+			Reproducer: "go test -count=1 ./...", Summary: testOut,
+		}}
 	}
 	return publishAndDeliver("verify", commit, verdict, []string{"go test -count=1 ./..."}, testOut, findings)
 }
 
-func publishAndDeliver(kind, commit, verdict string, testsRun []string, results string, findings []string) error {
+func publishAndDeliver(kind, commit, verdict string, testsRun []string, results string, findings []brief.FindingNote) error {
 	draftPath, err := resolveDraftPath()
 	if err != nil {
 		return err
@@ -161,6 +156,9 @@ func deliverHandoff(kvasirBin, commit, verdict string) error {
 	}
 	if verdict != "" {
 		args = append(args, "--verdict", verdict)
+	}
+	if verdict == "reject" {
+		args = append(args, "--findings", `[{"id":"T1_CONTROL_TEST_FAILED","path":"foo.go","severity":"medium","confirmed":true}]`)
 	}
 	return runKvasir(kvasirBin, args...)
 }
@@ -197,19 +195,16 @@ func commitChange(fileName, content, msg string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func writeDraft(path, commit, rationale string, testsRun []string, results string, findings []string) error {
+func writeDraft(path, commit, rationale string, testsRun []string, results string, findings []brief.FindingNote) error {
 	round, epoch := 1, 1
 	_, _ = fmt.Sscanf(os.Getenv("KVASIR_ROUND"), "%d", &round)
 	_, _ = fmt.Sscanf(os.Getenv("KVASIR_EPOCH"), "%d", &epoch)
-	if findings == nil {
-		findings = []string{}
-	}
-	r := draftReport{
-		Stm:           os.Getenv("KVASIR_STM"),
-		HandoffID:     os.Getenv("KVASIR_HANDOFF_ID"),
+	r := brief.Report{
+		Stm:           model.StimulusID(os.Getenv("KVASIR_STM")),
+		HandoffID:     model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
 		Round:         round,
-		Epoch:         epoch,
-		Commit:        commit,
+		Epoch:         model.ClaimEpoch(epoch),
+		Commit:        model.CommitHash(commit),
 		Rationale:     rationale,
 		TestsRun:      testsRun,
 		Results:       results,
