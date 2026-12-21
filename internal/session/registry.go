@@ -39,6 +39,7 @@ var (
 	ErrPostCheckFailed         = errors.New("POST_CHECK_FAILED: unable to confirm assignment state after worker exit")
 	ErrIncompleteOwnerDecision = errors.New("INCOMPLETE_OWNER_DECISION: owner exited 0 while decision remains actionable")
 	ErrOwnerPostCheckFailed    = errors.New("OWNER_POST_CHECK_FAILED: unable to confirm decision state after owner exit")
+	ErrInvalidLaunch           = errors.New("INVALID_LAUNCH: model or effort not accepted by the provider CLI")
 )
 
 // Role distinguishes owner sessions from worker handoff roles.

@@ -335,29 +335,41 @@ func wakeHint(err error, family model.FamilyID, bin string, override bool) strin
 	return ""
 }
 
+// sessionErrRule maps a session sentinel error to its CLI error kind, rule and fix hint.
+// With callerFix, a non-empty fix passed to failSessionErr replaces the hint.
+type sessionErrRule struct {
+	target    error
+	kind      bus.Kind
+	rule      string
+	fix       string
+	callerFix bool
+}
+
+var sessionErrRules = []sessionErrRule{
+	{session.ErrSessionBusy, bus.KindLockBusy, "SESSION_BUSY", "", true},
+	{session.ErrCapacityFull, bus.KindLockBusy, "CAPACITY_FULL", "Wait for an active worker slot to free.", false},
+	{session.ErrInvalidLaunch, bus.KindConfig, "INVALID_LAUNCH", "Fix the tier's model or effort in kvasir.toml, or the --model / --effort flags, then rerun kvasir doctor --setup.", false},
+	{session.ErrMissingCLI, bus.KindConfig, "MISSING_CLI", "Install provider CLI or pass --bin <path>.", true},
+	{session.ErrContextMissing, bus.KindConflict, "CONTEXT_MISSING", "Publish matching source.json and brief before delegating.", false},
+	{session.ErrAuthFailure, bus.KindForbidden, "AUTH_FAILURE", "Re-authenticate the provider CLI.", false},
+	{session.ErrIncompleteTurn, bus.KindConflict, "INCOMPLETE_TURN", "Inspect the worktree and session diagnostic before releasing or waiting for lease expiry.", false},
+	{session.ErrPostCheckFailed, bus.KindInternal, "POST_CHECK_FAILED", "Run `kvasir status` and inspect the session diagnostic; do not assume completion.", false},
+	{session.ErrIncompleteOwnerDecision, bus.KindConflict, "INCOMPLETE_OWNER_DECISION", incompleteOwnerDecisionErrorFixHint(), false},
+	{session.ErrOwnerPostCheckFailed, bus.KindInternal, "OWNER_POST_CHECK_FAILED", "Run `kvasir status` and inspect the session diagnostic before acting; owner completion could not be verified.", false},
+}
+
 func failSessionErr(p printer, err error, fix string) int {
-	switch {
-	case errors.Is(err, session.ErrSessionBusy):
-		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "SESSION_BUSY", Msg: err.Error()}, fix)
-	case errors.Is(err, session.ErrCapacityFull):
-		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "CAPACITY_FULL", Msg: err.Error()}, "Wait for an active worker slot to free.")
-	case errors.Is(err, session.ErrMissingCLI):
-		return p.fail(&bus.Error{Kind: bus.KindConfig, Rule: "MISSING_CLI", Msg: err.Error()}, cmp.Or(fix, "Install provider CLI or pass --bin <path>."))
-	case errors.Is(err, session.ErrContextMissing):
-		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "CONTEXT_MISSING", Msg: err.Error()}, "Publish matching source.json and brief before delegating.")
-	case errors.Is(err, session.ErrAuthFailure):
-		return p.fail(&bus.Error{Kind: bus.KindForbidden, Rule: "AUTH_FAILURE", Msg: err.Error()}, "Re-authenticate the provider CLI.")
-	case errors.Is(err, session.ErrIncompleteTurn):
-		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_TURN", Msg: err.Error()}, "Inspect the worktree and session diagnostic before releasing or waiting for lease expiry.")
-	case errors.Is(err, session.ErrPostCheckFailed):
-		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic; do not assume completion.")
-	case errors.Is(err, session.ErrIncompleteOwnerDecision):
-		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_OWNER_DECISION", Msg: err.Error()}, incompleteOwnerDecisionErrorFixHint())
-	case errors.Is(err, session.ErrOwnerPostCheckFailed):
-		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "OWNER_POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic before acting; owner completion could not be verified.")
-	default:
-		return p.fail(err, fix)
+	for _, r := range sessionErrRules {
+		if !errors.Is(err, r.target) {
+			continue
+		}
+		hint := r.fix
+		if r.callerFix {
+			hint = cmp.Or(fix, r.fix)
+		}
+		return p.fail(&bus.Error{Kind: r.kind, Rule: r.rule, Msg: err.Error()}, hint)
 	}
+	return p.fail(err, fix)
 }
 
 func wakeEventFromEnv() watch.WakeEvent {

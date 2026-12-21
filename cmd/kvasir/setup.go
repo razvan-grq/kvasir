@@ -133,7 +133,16 @@ func (c setupChecks) launchers(repo string, cfg model.Config) {
 			remedy = check.detail + ". Install the executable or correct " + name + " in committed kvasir.toml"
 		}
 		c.executable(name, remedy)
+		c.familyLaunch(family, fam)
 	}
+}
+
+// familyLaunch records families.<id>.tiers only for families whose launcher kvasir can read.
+func (c setupChecks) familyLaunch(family model.FamilyID, fam model.FamilyConfig) {
+	if _, _, _, ok := parseWakeWorkerCmd(family, fam.WakeCmd); !ok {
+		return
+	}
+	c.record("families."+string(family)+".tiers", familyLaunchRemedy(family, fam))
 }
 
 func (c setupChecks) executable(name, remedy string) {
