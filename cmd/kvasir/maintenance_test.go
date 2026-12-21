@@ -47,7 +47,7 @@ func TestMaintenancePrune(t *testing.T) {
 	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
 	runGitOut(t, dir, "worktree", "lock", wt)
 	code, out, _ := runCLI(t, append(base, "prune")...)
-	if code != bus.ExitInternal || !strings.Contains(out, "kvasir/STM-1/H-1/e1") {
+	if code != bus.ExitConflict || !strings.Contains(out, "kvasir/STM-1/H-1/e1") {
 		t.Errorf("locked worktree prune exit %d: %s", code, out)
 	}
 	runGitOut(t, dir, "worktree", "unlock", wt)
@@ -81,5 +81,67 @@ func TestMaintenanceReviewHints(t *testing.T) {
 	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "claude", "--epoch", "1", "--commit", sha, "--verdict", "approve")
 	if strings.Contains(got, "settle --id H-2") || !strings.Contains(got, "kvasir status") {
 		t.Errorf("review already settled: %s", got)
+	}
+}
+
+func TestPruneDirtyTerminal(t *testing.T) {
+	dir := setupGitRepo(t)
+	maintenanceClaim(t, dir)
+	base := []string{"--repo", dir, "--json"}
+	trees := filepath.Join(dir, ".kvasir", "worktrees")
+	first := filepath.Join(trees, "kvasir__STM-1__H-1__e1")
+	commit := commitInClaimWorktree(t, first)
+	marker := filepath.Join(first, "build.log")
+	if err := os.WriteFile(marker, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustRunOK(t, base, "prune", "--force")
+	requireFileContains(t, marker, "preserve")
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit)
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "verify", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "claude")
+	review := filepath.Join(trees, "kvasir__STM-1__V-1__e1")
+	if err := os.WriteFile(filepath.Join(review, "review.log"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", commit, "--verdict", "approve")
+	requireRetained(t, base, "V-1")
+	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	requireRetained(t, base, "H-1")
+	if err := os.Remove(filepath.Join(review, "review.log")); err != nil {
+		t.Fatal(err)
+	}
+	checkPartialPrune(t, base, review)
+	mustRunOK(t, base, "prune", "--dry-run", "--force")
+	requireFileContains(t, marker, "preserve")
+	mustRunOK(t, base, "prune", "--force")
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatal("terminal tree remains")
+	}
+}
+
+func requireRetained(t *testing.T, base []string, id string) {
+	t.Helper()
+	got := mustRunOK(t, base, "status")
+	if !strings.Contains(got, "retained_worktrees") || !strings.Contains(got, "kvasir/STM-1/"+id+"/e1") {
+		t.Errorf("no cleanup notice for %s", id)
+	}
+}
+
+func checkPartialPrune(t *testing.T, base []string, review string) {
+	t.Helper()
+	for _, dry := range []bool{true, false} {
+		args := append([]string{}, base...)
+		args = append(args, "prune")
+		if dry {
+			args = append(args, "--dry-run")
+		}
+		code, out, _ := runCLI(t, args...)
+		if code != bus.ExitConflict || !strings.Contains(out, "untracked") || !strings.Contains(out, "H-1/e1") || !strings.Contains(out, "V-1/e1") {
+			t.Errorf("prune %d %s", code, out)
+		}
+		if _, err := os.Stat(review); os.IsNotExist(err) == dry {
+			t.Fatalf("unexpected clean tree after dry-run=%v: %v", dry, err)
+		}
 	}
 }

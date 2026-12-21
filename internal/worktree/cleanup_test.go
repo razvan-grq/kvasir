@@ -31,8 +31,26 @@ func TestRemoveChecksBranchIdentity(t *testing.T) {
 	}
 	marker := filepath.Join(dir, ".kvasir/worktrees/kvasir__A__B__C__e1/uncommitted")
 	writeFile(t, marker, "preserve")
-	if err := g.RemoveWorktree(ctx, "kvasir/A/B__C/e1"); err == nil {
+	if err := g.PruneWorktree(ctx, "kvasir/A/B__C/e1", true, false); err == nil {
 		t.Error("allowed removal through ambiguous worktree name")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPruneKeepsIgnoredFiles(t *testing.T) {
+	dir, g, base := initTestRepo(t)
+	ctx := t.Context()
+	branch := "kvasir/S/H/e1"
+	if err := g.CreateWorktree(ctx, branch, base); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, ".git", "info", "exclude"), "build.log\n")
+	marker := filepath.Join(dir, ".kvasir/worktrees/kvasir__S__H__e1/build.log")
+	writeFile(t, marker, "preserve")
+	if err := g.RemoveWorktree(ctx, branch); err == nil {
+		t.Fatal("removed ignored file")
 	}
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal(err)

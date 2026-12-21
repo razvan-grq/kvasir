@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"iter"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -185,50 +187,91 @@ func cmdDoctor(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdPrune(ctx context.Context, opts globalOpts, args []string) int {
-	var dryRun bool
+	var dryRun, force bool
 	if !parseSubFlags(opts, "prune", args, func(fs *flag.FlagSet) {
+		fs.BoolVar(&force, "force", false, "discard local changes and untracked files in verified terminal worktrees")
 		fs.BoolVar(&dryRun, "dry-run", false, "list terminal worktrees without removing them")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	b, ga, err := openBus(opts)
+	snap, _, err := bus.Inspect(ctx, filepath.Join(opts.repo, ".kvasir"))
 	if err != nil {
-		return p.fail(err, "")
+		return inspectionFailure(p, opts.repo, snap, err, false)
 	}
-	defer func() { _ = b.Close() }()
-	snap, err := b.Status(ctx)
-	if err != nil {
-		return p.fail(err, "")
-	}
-	pruned := make([]string, 0)
-	for i := range snap.Handoffs {
-		h := &snap.Handoffs[i]
-		if h.Status.IsActive() {
-			continue
-		}
-		for ep := range h.ClaimEpoch {
-			branch := fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, ep+1)
-			present, err := pruneWorktree(ctx, ga, branch, dryRun)
-			if err != nil {
-				return p.fail(err, "Inspect git worktree list --verbose and retry kvasir prune.")
-			}
-			if present {
-				pruned = append(pruned, branch)
-			}
+	ga := worktree.NewGitAdapter(opts.repo, snap.Bus.TargetBranch)
+	result := pruneResult{Pruned: []string{}, DryRun: dryRun, Skipped: []pruneSkip{}}
+	for branch := range terminalBranches(snap.Handoffs) {
+		present, err := pruneWorktree(ctx, ga, branch, dryRun, force)
+		if err != nil {
+			result.Skipped = append(result.Skipped, pruneSkip{Branch: branch, Reason: err.Error()})
+		} else if present {
+			result.Pruned = append(result.Pruned, branch)
 		}
 	}
-	return p.ok(map[string]any{"pruned": pruned, "dry_run": dryRun},
-		fmt.Sprintf("prune: %d terminal handoff worktrees (dry_run=%v)", len(pruned), dryRun), "")
+	return result.print(p)
 }
 
-func pruneWorktree(ctx context.Context, ga *worktree.GitAdapter, branch string, dryRun bool) (bool, error) {
+type pruneSkip struct {
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
+}
+
+type pruneResult struct {
+	Pruned  []string    `json:"pruned"`
+	DryRun  bool        `json:"dry_run"`
+	Skipped []pruneSkip `json:"skipped"`
+}
+
+func (r pruneResult) print(p printer) int {
+	summary := fmt.Sprintf("prune: %d terminal handoff worktrees (dry_run=%v)", len(r.Pruned), r.DryRun)
+	if len(r.Skipped) == 0 {
+		return p.ok(r, summary, "")
+	}
+	var msg strings.Builder
+	msg.WriteString(summary)
+	for _, skip := range r.Skipped {
+		fmt.Fprintf(&msg, "\nskipped %s: %s", skip.Branch, skip.Reason)
+	}
+	return p.failWithData(&bus.Error{Kind: bus.KindConflict, Rule: "KV-05", Msg: msg.String()}, "Inspect skipped worktrees and save useful files. Use kvasir prune --force only to discard local changes in all terminal worktrees.", r)
+}
+
+func terminalBranches(all []model.Handoff) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for i := range all {
+			h := &all[i]
+			if !h.Status.IsTerminal() {
+				continue
+			}
+			for ep := range h.ClaimEpoch {
+				if !yield(fmt.Sprintf("kvasir/%s/%s/e%d", h.Stm, h.ID, ep+1)) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func retainedWorktrees(ga *worktree.GitAdapter, all []model.Handoff) []string {
+	var retained []string
+	for branch := range terminalBranches(all) {
+		if present, err := ga.WorktreeExists(branch); present || err != nil {
+			retained = append(retained, branch)
+		}
+	}
+	return retained
+}
+
+func pruneWorktree(ctx context.Context, ga *worktree.GitAdapter, branch string, dryRun, force bool) (bool, error) {
 	present, err := ga.WorktreeExists(branch)
-	if err != nil || !present || dryRun {
+	if err != nil || !present {
 		return present, err
 	}
-	if err := ga.RemoveWorktree(ctx, branch); err != nil {
+	if err := ga.PruneWorktree(ctx, branch, force, dryRun); err != nil {
 		return false, err
+	}
+	if dryRun {
+		return true, nil
 	}
 	if remains, err := ga.WorktreeExists(branch); err != nil {
 		return false, err

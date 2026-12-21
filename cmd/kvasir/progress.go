@@ -32,7 +32,8 @@ const (
 // keep their exact names and values while adding "progress" as an additive field.
 type statusView struct {
 	bus.Snapshot
-	Progress statusProgress `json:"progress"`
+	Progress          statusProgress `json:"progress"`
+	RetainedWorktrees []string       `json:"retained_worktrees,omitzero"`
 }
 
 type statusProgress struct {
@@ -287,8 +288,9 @@ func buildStatusView(ctx context.Context, repoDir string, trace []byte, ga *work
 		stmByID:       mapStimuliByID(snap.Stimuli),
 	}
 	return statusView{
-		Snapshot: snap,
-		Progress: deriveStatusProgress(ctx, ga, env),
+		Snapshot:          snap,
+		Progress:          deriveStatusProgress(ctx, ga, env),
+		RetainedWorktrees: retainedWorktrees(ga, snap.Handoffs),
 	}
 }
 

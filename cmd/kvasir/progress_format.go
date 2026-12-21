@@ -20,6 +20,9 @@ func formatStatusHuman(view statusView) string {
 	writeLastActionLine(&b, p.LastAction)
 	writeBlockersSection(&b, p.Blockers)
 	writeStimuliSection(&b, p.Stimuli, p.Handoffs)
+	for _, branch := range view.RetainedWorktrees {
+		fmt.Fprintf(&b, "\nRetained worktree %s. Inspect local files before running kvasir prune.", branch)
+	}
 	return b.String()
 }
 

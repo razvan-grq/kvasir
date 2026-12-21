@@ -444,11 +444,40 @@ func (g *GitAdapter) WorktreeExists(branch string) (bool, error) {
 
 // RemoveWorktree removes the dedicated git worktree for branch if present.
 func (g *GitAdapter) RemoveWorktree(ctx context.Context, branch string) error {
+	return g.PruneWorktree(ctx, branch, false, false)
+}
+
+// PruneWorktree never bypasses identity checks, even with explicit permission
+// to discard uncommitted changes. A single --force respects Git worktree locks.
+func (g *GitAdapter) PruneWorktree(ctx context.Context, branch string, force, dryRun bool) error {
+	if !strings.HasPrefix(branch, "kvasir/") {
+		return fmt.Errorf("refusing to prune unmanaged branch %q", branch)
+	}
+	if err := g.checkWorktree(ctx, branch); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	dir := g.worktreePath(branch)
-	info, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	} else if err := g.requireClean(ctx, dir); err != nil {
+		return err
+	}
+	if dryRun {
 		return nil
 	}
+	if _, err := g.runGit(ctx, g.repoDir, append(args, dir)...); err != nil {
+		return fmt.Errorf("git worktree remove %s: %w", branch, err)
+	}
+	return nil
+}
+
+func (g *GitAdapter) checkWorktree(ctx context.Context, branch string) error {
+	dir := g.worktreePath(branch)
+	info, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}
@@ -463,9 +492,6 @@ func (g *GitAdapter) RemoveWorktree(ctx context.Context, branch string) error {
 	holder, err := os.Stat(holders[0])
 	if err != nil || !os.SameFile(info, holder) {
 		return fmt.Errorf("refusing to remove unrelated checkout for %s", branch)
-	}
-	if _, err := g.runGit(ctx, g.repoDir, "worktree", "remove", dir); err != nil {
-		return fmt.Errorf("git worktree remove %s: %w", branch, err)
 	}
 	return nil
 }
@@ -523,12 +549,16 @@ func (g *GitAdapter) validateInterruptedSetup(ctx context.Context, branch string
 	if err != nil || head != base {
 		return fmt.Errorf("unexpected claim head for %s", branch)
 	}
-	status, err := g.runGit(ctx, holders[0], "status", "--porcelain", "--ignored", "--untracked-files=all")
+	return g.requireClean(ctx, holders[0])
+}
+
+func (g *GitAdapter) requireClean(ctx context.Context, dir string) error {
+	status, err := g.runGit(ctx, dir, "--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=normal")
 	if err != nil {
 		return err
 	}
 	if len(status) != 0 {
-		return fmt.Errorf("refusing to reuse dirty claim worktree %s", branch)
+		return fmt.Errorf("worktree %s contains modified, untracked or ignored files", dir)
 	}
 	return nil
 }
