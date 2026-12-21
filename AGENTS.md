@@ -29,9 +29,7 @@ Shared, vendor-neutral operating rules for every AI model family working in this
 
 ## 6. Working in an existing codebase
 
-All model families use [repository-familiarization](.agents/skills/repository-familiarization/SKILL.md) before assigning files, implementing, reworking or independently reviewing changes. Open the linked file directly if the client does not discover skills. Owners inspect the target module before prescribing filenames or scopes.
-
-When a worker cannot access this skill in its checkout, include the following in the assignment. Give reviewers the same criteria without the implementer's rationale.
+All model families follow the guidance below before assigning files, implementing, reworking or independently reviewing changes. Owners inspect the target module before prescribing filenames or scopes. When a worker lacks this guidance, include the following paragraph in the assignment and give reviewers the same criteria without the implementer's rationale.
 
 > Before editing, trace the behavior and compare nearby implementations and tests. Follow local guidance, names, boundaries, error handling and fixture conventions. Reuse helpers and parameterize shared cases where clear. Verify any delegated research yourself. Cite the examples behind your choices, explain material departures and check portability in a clean checkout. For independent review, examine the baseline, diff and tests before reading implementation rationale.
 
