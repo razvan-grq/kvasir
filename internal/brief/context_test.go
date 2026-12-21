@@ -2,6 +2,7 @@ package brief_test
 
 import (
 	"encoding/json/v2"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,5 +105,34 @@ func TestBriefReportMatchingAndReviewIsolation(t *testing.T) {
 	}
 	if _, err := cs.StimulusDir("../escape"); err == nil {
 		t.Fatal("expected traversal segment rejection")
+	}
+}
+
+func TestDecisionReaderSeesCompleteSnapshot(t *testing.T) {
+	cs := openBriefStore(t)
+	d := brief.Decision{Stm: "STM-1", Actor: "claude", Summary: "first"}
+	if err := cs.AppendDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := cs.StimulusDir(d.Stm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "decisions.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	d.Summary = "second"
+	if err := cs.AppendDecision(d); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil || strings.Contains(string(data), "second") {
+		t.Error("writer mutated an existing reader's decision snapshot")
+	}
+	all, err := cs.LoadDecisions(d.Stm)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("%v %v", all, err)
 	}
 }

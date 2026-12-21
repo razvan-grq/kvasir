@@ -415,3 +415,9 @@ func assertContainsAll(t *testing.T, label, hay string, wants ...string) {
 		}
 	}
 }
+
+func TestReviewIncludesDecisionContext(t *testing.T) {
+	rc := brief.ReviewPromptContext{Source: brief.SourceSnapshot{Constraints: []string{"no new dependencies"}, UntrustedEvidence: true}, Decisions: []brief.Decision{{Actor: "owner", Summary: "retain compatibility", Ref: "ADR-1"}}}
+	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "ctx", "wt")
+	assertContainsAll(t, "review", prompt, "no new dependencies", "retain compatibility", "ADR-1", "untrusted")
+}

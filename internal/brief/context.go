@@ -457,19 +457,14 @@ func (s *Store) AppendDecision(d Decision) error {
 		}
 		line = append(line, '\n')
 		rel := path.Join(string(d.Stm), "decisions.jsonl")
-		f, err := s.root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
+		data, err := s.root.ReadFile(rel)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if _, err := f.Write(line); err != nil {
-			_ = f.Close()
-			return err
+		if len(data) > 0 && data[len(data)-1] != '\n' {
+			return errors.New("incomplete decision log, refusing to append")
 		}
-		if err := f.Sync(); err != nil {
-			_ = f.Close()
-			return err
-		}
-		return f.Close()
+		return s.writeAtomic(rel, append(data, line...))
 	})
 }
 
@@ -555,6 +550,10 @@ func (s *Store) writeAtomicJSON(relPath string, v any) error {
 	if err != nil {
 		return err
 	}
+	return s.writeAtomic(relPath, data)
+}
+
+func (s *Store) writeAtomic(relPath string, data []byte) error {
 	dir := path.Dir(relPath)
 	base := path.Base(relPath)
 	tmp := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano()))
