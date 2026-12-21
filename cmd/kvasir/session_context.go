@@ -250,17 +250,24 @@ func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.S
 	return p.ok(r, fmt.Sprintf("matched report %s r%d e%d %s", r.HandoffID, r.Round, r.Epoch, r.Commit), "")
 }
 
-func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
+func parseWakeFlags(opts globalOpts, args []string) (string, string, session.LaunchOptions, bool) {
 	var provName, binOverride string
 	var launchFlags session.LaunchOptions
 	var tierFlag int
-	if !parseSubFlags(opts, "wake-worker", args, func(fs *flag.FlagSet) {
+	ok := parseSubFlags(opts, "wake-worker", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&provName, "provider", "", "provider override (defaults to KVASIR_FAMILY)")
 		fs.StringVar(&binOverride, "bin", "", "optional provider binary path override")
 		fs.IntVar(&tierFlag, "tier", 0, "tier 1, 2 or 3 for every turn (defaults to capability, [roles.tiers], wake_tier, else 2)")
 		fs.StringVar(&launchFlags.Model, "model", "", "model override for this wake (defaults to the tier's model)")
 		fs.StringVar(&launchFlags.Effort, "effort", "", "reasoning effort override for this wake (defaults to the tier's effort)")
-	}) {
+	})
+	launchFlags.Tier = tierFlag
+	return provName, binOverride, launchFlags, ok
+}
+
+func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
+	provName, binOverride, launchFlags, ok := parseWakeFlags(opts, args)
+	if !ok {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
@@ -268,7 +275,7 @@ func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	if ev.Family == "" || ev.Type == "" {
 		return p.usageErr("KVASIR_FAMILY and KVASIR_WAKE_TYPE env vars are required", "Invoke via `kvasir watch`.")
 	}
-	launchFlags.Tier = tierFlag
+
 	if err := validateLaunchFlags(launchFlags); err != nil {
 		return p.usageErr(err.Error(), "Omit --tier, --model or --effort to use kvasir.toml.")
 	}
@@ -294,7 +301,7 @@ func cmdWakeWorker(ctx context.Context, opts globalOpts, args []string) int {
 	adapter := session.NewWorkerAdapter(opts.repo, b, reg, cs, prov, session.OSRunner{})
 	adapter.SetLaunchOverride(launchFlags)
 	if err := adapter.HandleWake(ctx, ev); err != nil {
-		return failSessionErr(p, err, "")
+		return failSessionErr(p, err, wakeHint(err, ev.Family, prov.Binary(), binOverride != ""))
 	}
 	return p.ok(map[string]any{"handled": ev.Type, "family": ev.Family}, fmt.Sprintf("handled wake %s for %s", ev.Type, ev.Family), "")
 }
@@ -307,6 +314,13 @@ func validateLaunchFlags(o session.LaunchOptions) error {
 	return model.TierConfig{Model: o.Model, Effort: o.Effort}.Validate("wake-worker")
 }
 
+func wakeHint(err error, family model.FamilyID, bin string, override bool) string {
+	if errors.Is(err, session.ErrMissingCLI) {
+		return missingCLIFixHint(family, bin, override)
+	}
+	return ""
+}
+
 func failSessionErr(p printer, err error, fix string) int {
 	switch {
 	case errors.Is(err, session.ErrSessionBusy):
@@ -314,7 +328,7 @@ func failSessionErr(p printer, err error, fix string) int {
 	case errors.Is(err, session.ErrCapacityFull):
 		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "CAPACITY_FULL", Msg: err.Error()}, "Wait for an active worker slot to free.")
 	case errors.Is(err, session.ErrMissingCLI):
-		return p.fail(&bus.Error{Kind: bus.KindConfig, Rule: "MISSING_CLI", Msg: err.Error()}, "Install provider CLI or pass --bin <path>.")
+		return p.fail(&bus.Error{Kind: bus.KindConfig, Rule: "MISSING_CLI", Msg: err.Error()}, cmp.Or(fix, "Install provider CLI or pass --bin <path>."))
 	case errors.Is(err, session.ErrContextMissing):
 		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "CONTEXT_MISSING", Msg: err.Error()}, "Publish matching source.json and brief before delegating.")
 	case errors.Is(err, session.ErrAuthFailure):
@@ -324,7 +338,7 @@ func failSessionErr(p printer, err error, fix string) int {
 	case errors.Is(err, session.ErrPostCheckFailed):
 		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic; do not assume completion.")
 	case errors.Is(err, session.ErrIncompleteOwnerDecision):
-		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_OWNER_DECISION", Msg: err.Error()}, "Inspect `kvasir status`, decisions, briefs, and the session diagnostic before acting; do not rely on exit 0 alone.")
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "INCOMPLETE_OWNER_DECISION", Msg: err.Error()}, incompleteOwnerDecisionErrorFixHint())
 	case errors.Is(err, session.ErrOwnerPostCheckFailed):
 		return p.fail(&bus.Error{Kind: bus.KindInternal, Rule: "OWNER_POST_CHECK_FAILED", Msg: err.Error()}, "Run `kvasir status` and inspect the session diagnostic before acting; owner completion could not be verified.")
 	default:

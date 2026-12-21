@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -47,22 +48,17 @@ func cmdInit(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
-	if !parseSubFlags(opts, "status", args, func(*flag.FlagSet) {}) {
-		return bus.ExitUsage
-	}
 	p := newPrinter(opts)
-	b, _, err := openBus(opts)
-	if err != nil {
-		return p.fail(err, "Run: kvasir init --branch main")
+	if len(args) != 0 {
+		return p.usageErr("status takes no arguments", statusHelpText())
 	}
-	defer func() { _ = b.Close() }()
-	snap, err := b.Status(ctx)
+	snap, trace, err := bus.Inspect(ctx, filepath.Join(opts.repo, ".kvasir"))
 	if err != nil {
-		return p.fail(err, "")
+		return p.fail(err, "Check initialization and inspect any pending recovery before running kvasir doctor.")
 	}
-	human := fmt.Sprintf("bus: mode=%s seq=%d target=%s stimuli=%d handoffs=%d",
-		snap.Bus.Mode, snap.Bus.Seq, snap.Bus.TargetBranch, len(snap.Stimuli), len(snap.Handoffs))
-	return p.ok(snap, human, "Check conformance with: kvasir doctor")
+	ga := worktree.NewGitAdapter(opts.repo, snap.Bus.TargetBranch)
+	view := buildStatusView(ctx, opts.repo, trace, ga, snap)
+	return p.ok(view, formatStatusHuman(view), view.Progress.NextAction)
 }
 
 func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {

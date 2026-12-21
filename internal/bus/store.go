@@ -137,6 +137,10 @@ func (s *store) acquireLock(ctx context.Context, name string, wait time.Duration
 	if err != nil {
 		return nil, fmt.Errorf("open lock %s: %w", name, err)
 	}
+	return s.lockFile(ctx, f, name, wait, notify)
+}
+
+func (s *store) lockFile(ctx context.Context, f *os.File, name string, wait time.Duration, notify LockWaitNotifier) (*os.File, error) {
 	ok, err := tryFlock(f)
 	if err != nil {
 		_ = f.Close()

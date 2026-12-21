@@ -77,6 +77,16 @@ func isMatchingRoundReview(impl Handoff, r *Handoff) bool {
 	return *r.ParentID == impl.ID && r.Round == impl.Round
 }
 
+// GoverningReview returns the settled tiebreak or, failing that, the
+// settled verify for this delivery. Optional reviews are informational.
+func GoverningReview(impl Handoff, candidates []Handoff) *Handoff {
+	verify, tiebreak := findSettledReviews(impl, candidates)
+	if tiebreak != nil {
+		return tiebreak
+	}
+	return verify
+}
+
 func findSettledReviews(impl Handoff, candidates []Handoff) (verify, tiebreak *Handoff) {
 	for i := range candidates {
 		r := &candidates[i]

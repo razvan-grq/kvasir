@@ -123,6 +123,19 @@ func Open(primaryRepo string) (*Store, error) {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return nil, fmt.Errorf("create context dir %s: %w", abs, err)
 	}
+	return openDir(abs)
+}
+
+// OpenExisting opens a context directory without initializing it.
+func OpenExisting(primaryRepo string) (*Store, error) {
+	abs, err := filepath.Abs(filepath.Join(primaryRepo, ".kvasir", "context"))
+	if err != nil {
+		return nil, err
+	}
+	return openDir(abs)
+}
+
+func openDir(abs string) (*Store, error) {
 	root, err := os.OpenRoot(abs)
 	if err != nil {
 		return nil, fmt.Errorf("open context root %s: %w", abs, err)

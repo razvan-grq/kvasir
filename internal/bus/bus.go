@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -120,22 +121,66 @@ type Snapshot struct {
 func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 	var snap Snapshot
 	err := b.withBusLock(ctx, func() error {
-		busState, err := b.store.loadBus()
-		if err != nil {
-			return err
-		}
-		stimuli, err := b.store.listStimuli()
-		if err != nil {
-			return err
-		}
-		handoffs, err := b.store.listHandoffs(true)
-		if err != nil {
-			return err
-		}
-		snap = Snapshot{Bus: busState, Stimuli: stimuli, Handoffs: handoffs}
-		return nil
+		var err error
+		snap, err = b.store.snapshot()
+		return err
 	})
 	return snap, err
+}
+
+func (s *store) snapshot() (Snapshot, error) {
+	busState, err := s.loadBus()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	stimuli, err := s.listStimuli()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	handoffs, err := s.listHandoffs(true)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Bus: busState, Stimuli: stimuli, Handoffs: handoffs}, nil
+}
+
+// Inspect reads a consistent snapshot and trace without creating files or
+// performing the repair, replay or ref updates of a normal bus operation.
+func Inspect(ctx context.Context, dir string) (Snapshot, []byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	s := &store{root: root}
+	f, err := root.Open(busLockName)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	lock, err := s.lockFile(ctx, f, busLockName, DefaultBusLockWait, nil)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	defer releaseLock(lock)
+	if _, err = root.Stat(txnFileName); err == nil {
+		return Snapshot{}, nil, errConflict("KV-03", "unfinished bus transaction requires recovery")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Snapshot{}, nil, err
+	}
+	snap, err := s.snapshot()
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	for _, stm := range snap.Stimuli {
+		if stm.PendingHead != nil {
+			return Snapshot{}, nil, errConflict("KV-03", "%s has a pending ref update requiring recovery", stm.ID)
+		}
+	}
+	trace, err := root.ReadFile(eventsFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return snap, trace, err
 }
 
 // SweepExpired runs KV-12 lease expiry under bus.lock so watch keeps expire live (KV-24).
