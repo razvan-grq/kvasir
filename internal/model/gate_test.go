@@ -61,6 +61,7 @@ func verifyHardFireDisjuncts(t *testing.T, cfg model.GateConfig, base model.Gate
 		{"risk_paths", func(in *model.GateInput) { in.OverlapsRiskPaths = true }},
 		{"strict_mode", func(in *model.GateInput) { in.Mode = model.ModeStrict }},
 		{"round_gt_1", func(in *model.GateInput) { in.Round = 2 }},
+		{"binary", func(in *model.GateInput) { in.HasBinary = true }},
 		{"loc_cap", func(in *model.GateInput) { in.SliceLOC = 401 }},
 		{"files_cap", func(in *model.GateInput) { in.SliceFiles = 9 }},
 	}
@@ -96,16 +97,18 @@ func TestVerifyRejectGateAndOpenHighFindings(t *testing.T) {
 
 // FuzzEvaluateImplementGate proves KV-07 invariants across randomized integer gate configs and inputs.
 func FuzzEvaluateImplementGate(f *testing.F) {
-	f.Add(math.MaxInt, 2, 3, 40, 0, 0, 0, false, false, false, 0, 0, 0)
-	f.Add(math.MaxInt, math.MaxInt-1, math.MaxInt, math.MaxInt, 1, 0, 0, false, false, false, 0, 0, 0)
-	f.Add(25, 1, 2, 40, 2, 1, 0, false, false, false, 1, 100, 2)
-	f.Add(0, 0, 3, 10, 0, 0, 1, true, false, false, 2, 500, 9)
+	f.Add(math.MaxInt, 2, 3, 40, 0, 0, 0, false, false, false, 0, 0, 0, false)
+	f.Add(math.MaxInt, math.MaxInt-1, math.MaxInt, math.MaxInt, 1, 0, 0, false, false, false, 0, 0, 0, false)
+	f.Add(25, 1, 2, 40, 2, 1, 0, false, false, false, 1, 100, 2, false)
+	f.Add(0, 0, 3, 10, 0, 0, 1, true, false, false, 2, 500, 9, false)
+	f.Add(0, 0, 1, 40, 0, 0, 0, false, false, false, 0, 0, 1, true)
 	f.Fuzz(func(
 		t *testing.T,
 		curV, leakNum, leakDen, thresh int,
 		nLow, nMed, nHigh int,
 		touchesToml, risk, strict bool,
 		round, loc, files int,
+		binary bool,
 	) {
 		curV, thresh = max(curV, 0), max(thresh, 0)
 		leakDen = max(1, leakDen)
@@ -117,6 +120,7 @@ func FuzzEvaluateImplementGate(f *testing.F) {
 		cfg := sampleGateConfig()
 		cfg.LeakNum, cfg.LeakDen, cfg.Threshold = leakNum, leakDen, thresh
 		in := buildFuzzGateInput(nLow, nMed, nHigh, touchesToml, risk, strict, round, loc, files)
+		in.HasBinary = binary
 
 		fire, nextV, err := model.EvaluateImplementGate(curV, cfg, in)
 		if err != nil {
@@ -197,14 +201,18 @@ func checkGateOracle(t *testing.T, curV int, cfg model.GateConfig, in model.Gate
 	v.Quo(v, big.NewInt(int64(cfg.LeakDen)))
 	v.Add(v, big.NewInt(int64(added)))
 	vPrime := v.Uint64()
-	wantFire := in.TouchesKvasirTOML || in.OverlapsRiskPaths ||
-		in.Mode != model.ModeCruise || in.Round > 1 ||
-		in.SliceLOC > cfg.MaxUnverifiedLOC || in.SliceFiles > cfg.MaxUnverifiedFiles ||
-		vPrime >= uint64(cfg.Threshold)
+	wantFire := gateRequiresReview(cfg, in, vPrime)
 	if fire != wantFire {
 		t.Fatalf("gate oracle mismatch: got fire=%v, want %v (v'=%d)", fire, wantFire, vPrime)
 	}
 	if !fire && uint64(nextV) != vPrime {
 		t.Fatalf("unfired nextV=%d, want v'=%d", nextV, vPrime)
 	}
+}
+
+func gateRequiresReview(cfg model.GateConfig, in model.GateInput, vPrime uint64) bool {
+	return in.HasBinary || in.TouchesKvasirTOML || in.OverlapsRiskPaths ||
+		in.Mode != model.ModeCruise || in.Round > 1 ||
+		in.SliceLOC > cfg.MaxUnverifiedLOC || in.SliceFiles > cfg.MaxUnverifiedFiles ||
+		vPrime >= uint64(cfg.Threshold)
 }

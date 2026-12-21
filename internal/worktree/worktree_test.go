@@ -260,13 +260,10 @@ func TestClaimSetupRejectsExistingWorktree(t *testing.T) {
 }
 
 func TestDiffSpecialEntries(t *testing.T) {
-	for _, mode := range []string{"120000", "160000", "binary"} {
+	for _, mode := range []string{"120000", "160000"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, g, base := initTestRepo(t)
 			switch mode {
-			case "binary":
-				writeFile(t, filepath.Join(dir, "blob"), "\x00data")
-				runGitCmd(t, dir, "add", "blob")
 			case "120000":
 				blob, err := g.Head(t.Context(), "HEAD:a.txt")
 				if err != nil {
@@ -277,12 +274,8 @@ func TestDiffSpecialEntries(t *testing.T) {
 				runGitCmd(t, dir, "update-index", "--add", "--cacheinfo", mode, string(base), "module")
 			}
 			runGitCmd(t, dir, "commit", "-m", "special entry")
-			diff, err := g.Diff(t.Context(), base, "HEAD")
-			if mode == "binary" {
-				if err != nil || diff.SliceLOC == 0 {
-					t.Errorf("unscored binary: %+v %v", diff, err)
-				}
-			} else if !bus.IsKind(err, bus.KindConflict) {
+			_, err := g.Diff(t.Context(), base, "HEAD")
+			if !bus.IsKind(err, bus.KindConflict) {
 				t.Errorf("wrong refusal for %s: %v", mode, err)
 			}
 		})
@@ -315,5 +308,17 @@ func TestRetryCleanInterruptedSetup(t *testing.T) {
 	}
 	if err := g.CreateWorktree(ctx, branch, base); err != nil {
 		t.Errorf("retry after removal: %v", err)
+	}
+}
+
+func TestMixedBinaryDiff(t *testing.T) {
+	dir, g, base := initTestRepo(t)
+	writeFile(t, filepath.Join(dir, "blob"), "\x00data")
+	writeFile(t, filepath.Join(dir, "text"), "a\nb\n")
+	runGitCmd(t, dir, "add", "blob", "text")
+	runGitCmd(t, dir, "commit", "-m", "mixed changes")
+	diff, err := g.Diff(t.Context(), base, "HEAD")
+	if err != nil || diff.SliceLOC != 2 || !diff.HasBinary {
+		t.Errorf("wrong binary or line count: %+v %v", diff, err)
 	}
 }

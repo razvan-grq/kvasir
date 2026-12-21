@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,7 +132,7 @@ func (g *GitAdapter) Diff(ctx context.Context, base, tip model.CommitHash) (bus.
 	if err != nil {
 		return bus.DiffSummary{}, fmt.Errorf("git diff --numstat: %w", err)
 	}
-	summary.SliceLOC = parseNumstatLOCZ(numOut)
+	summary.SliceLOC, summary.HasBinary = parseNumstatLOCZ(numOut)
 	return summary, nil
 }
 
@@ -202,36 +201,35 @@ func regularChange(header []byte) (string, error) {
 	return string(fields[4]), nil
 }
 
-func parseNumstatLOCZ(raw []byte) int {
-	if len(raw) == 0 {
-		return 0
-	}
-	total := 0
-	for _, entry := range bytes.Split(raw, []byte{0}) {
-		if len(entry) == 0 {
+func parseNumstatLOCZ(raw []byte) (int, bool) {
+	total, skip := 0, 0
+	binary := false
+	for entry := range bytes.SplitSeq(raw, []byte{0}) {
+		if skip > 0 {
+			skip--
 			continue
 		}
-		addStr, rest, ok := bytes.Cut(entry, []byte{'\t'})
+		add, rest, ok := bytes.Cut(entry, []byte{'\t'})
 		if !ok {
 			continue
 		}
-		delStr, _, ok := bytes.Cut(rest, []byte{'\t'})
+		del, path, ok := bytes.Cut(rest, []byte{'\t'})
 		if !ok {
 			continue
 		}
-		// Git cannot measure binary lines. Saturate the gate metric so the
-		// file cannot slip through a size-based review threshold.
-		if string(addStr) == "-" {
-			return math.MaxInt
+		// A rename has two following NUL-terminated paths.
+		if len(path) == 0 {
+			skip = 2
 		}
-		if a, err := strconv.Atoi(string(addStr)); err == nil {
-			total += a
+		if string(add) == "-" || string(del) == "-" {
+			binary = true
+			continue
 		}
-		if d, err := strconv.Atoi(string(delStr)); err == nil {
-			total += d
-		}
+		a, _ := strconv.Atoi(string(add))
+		d, _ := strconv.Atoi(string(del))
+		total += a + d
 	}
-	return total
+	return total, binary
 }
 
 // MergeInWorktree checks out base in the dedicated detached integration worktree

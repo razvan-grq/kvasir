@@ -742,6 +742,7 @@ func (b *Bus) commitDeliver(
 	h.TouchedRead = slices.Clone(diff.TouchedRead)
 	h.SliceFiles = diff.SliceFiles
 	h.SliceLOC = diff.SliceLOC
+	h.HasBinary = diff.HasBinary
 	h.Evidence = req.Evidence
 	h.Verdict = req.Verdict
 	h.Findings = slices.Clone(req.Findings)
@@ -784,6 +785,7 @@ func (b *Bus) updateGateOnDeliver(state *model.Bus, cfg model.Config, h *model.H
 			Mode:              state.Mode,
 			Round:             h.Round,
 			SliceLOC:          h.SliceLOC,
+			HasBinary:         h.HasBinary,
 			SliceFiles:        h.SliceFiles,
 			TouchesKvasirTOML: model.TouchesKvasirConfig(h.WriteScope, h.TouchedWrite),
 			OverlapsRiskPaths: overlapsRisk,
@@ -817,6 +819,7 @@ func populateDeliveryEvent(ev *model.Event, h *model.Handoff) {
 	ev.Verdict = h.Verdict
 	ev.SliceFiles = intPtr(h.SliceFiles)
 	ev.SliceLOC = intPtr(h.SliceLOC)
+	ev.HasBinary = h.HasBinary
 	ev.Findings = slices.Clone(h.Findings)
 	ev.OpenHighFindings = intPtr(model.CountOpenHighFindings(h.Findings))
 	ageS := (ev.TsNs - h.ReadySinceNs) / 1e9

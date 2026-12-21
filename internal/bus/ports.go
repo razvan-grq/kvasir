@@ -39,6 +39,7 @@ type DiffSummary struct {
 	AddedOnly       bool
 	SliceFiles      int
 	SliceLOC        int
+	HasBinary       bool
 	AllChangedFiles []string
 }
 

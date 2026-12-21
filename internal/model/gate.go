@@ -121,6 +121,7 @@ type GateInput struct {
 	Mode              Mode
 	Round             int
 	SliceLOC          int
+	HasBinary         bool
 	SliceFiles        int
 	TouchesKvasirTOML bool
 	OverlapsRiskPaths bool
@@ -160,7 +161,7 @@ func EvaluateImplementGate(currentV int, cfg GateConfig, in GateInput) (requires
 }
 
 func shouldFireGate(cfg GateConfig, in GateInput, vPrime int) bool {
-	if in.TouchesKvasirTOML || in.OverlapsRiskPaths {
+	if in.HasBinary || in.TouchesKvasirTOML || in.OverlapsRiskPaths {
 		return true
 	}
 	if in.Mode != ModeCruise || in.Round > 1 {

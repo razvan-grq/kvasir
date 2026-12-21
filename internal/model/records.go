@@ -84,6 +84,7 @@ type Handoff struct {
 	TouchedRead      []string      `json:"touched_read"`
 	SliceFiles       int           `json:"slice_files"`
 	SliceLOC         int           `json:"slice_loc"`
+	HasBinary        bool          `json:"has_binary,omitzero"`
 	Evidence         Evidence      `json:"evidence"`
 	CreatedSeq       Seq           `json:"created_seq"`
 }
@@ -188,6 +189,7 @@ type Event struct {
 	TokensOut          *int64       `json:"tokens_out,omitzero"`
 	SliceFiles         *int         `json:"slice_files,omitzero"`
 	SliceLOC           *int         `json:"slice_loc,omitzero"`
+	HasBinary          bool         `json:"has_binary,omitzero"`
 	FirstPass          *bool        `json:"first_pass,omitzero"`
 	BranchAgeS         *int64       `json:"branch_age_s,omitzero"`
 	HoldoutPassed      *bool        `json:"holdout_passed,omitzero"`
@@ -255,6 +257,7 @@ type deliveryFields struct {
 	TokensOut          int64        `json:"tokens_out"`
 	SliceFiles         int          `json:"slice_files"`
 	SliceLOC           int          `json:"slice_loc"`
+	HasBinary          bool         `json:"has_binary,omitzero"`
 	FirstPass          bool         `json:"first_pass"`
 	BranchAgeS         int64        `json:"branch_age_s"`
 	HoldoutPassed      *bool        `json:"holdout_passed"`
@@ -295,6 +298,7 @@ func (e Event) deliveryWire() deliveryFields {
 		TokensOut:          derefInt64(e.TokensOut),
 		SliceFiles:         derefInt(e.SliceFiles),
 		SliceLOC:           derefInt(e.SliceLOC),
+		HasBinary:          e.HasBinary,
 		FirstPass:          derefBool(e.FirstPass),
 		BranchAgeS:         derefInt64(e.BranchAgeS),
 		HoldoutPassed:      e.HoldoutPassed,

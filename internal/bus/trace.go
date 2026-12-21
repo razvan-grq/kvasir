@@ -97,7 +97,7 @@ func checkRequiredKeys(raw []byte, verb model.Verb) error {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	if err := checkExtensionKeys(m); err != nil {
+	if err := checkExtensionKeys(m, verb); err != nil {
 		return err
 	}
 	if err := requireKeys(m, baseEventKeys, verb); err != nil {
@@ -378,12 +378,24 @@ func (ts *traceState) checkResetShift(ev model.Event) error {
 	return nil
 }
 
-func checkExtensionKeys(m map[string]jsontext.Value) error {
+func checkExtensionKeys(m map[string]jsontext.Value, verb model.Verb) error {
 	if v, ok := m["clock_shift_ns"]; ok && v.Kind() != '0' {
 		return errors.New("clock_shift_ns must be a number")
 	}
 	if v, ok := m["rework_base"]; ok && (v.Kind() != '"' || len(v) <= 2) {
 		return errors.New("rework_base must be a non-empty string")
+	}
+	return checkBinaryField(m, verb)
+}
+
+func checkBinaryField(m map[string]jsontext.Value, verb model.Verb) error {
+	if v, ok := m["has_binary"]; ok {
+		if verb != model.VerbDeliver && verb != model.VerbSettle {
+			return errors.New("has_binary outside delivery or settle")
+		}
+		if v.Kind() != 't' && v.Kind() != 'f' {
+			return errors.New("has_binary must be a boolean")
+		}
 	}
 	return nil
 }
