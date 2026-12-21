@@ -49,7 +49,6 @@ type t1Fixture struct {
 	bin       string
 	stub      string
 	repo      string
-	home      string
 	baseSHA   string
 	baseEnv   []string
 	ready     string
@@ -67,7 +66,7 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 			t.Skip("watch process-group timeout termination is Unix-only; Windows kills only the direct wrapper (GR-56)")
 		}
 		fx := setupT1Fixture(t, bin, stub)
-		marker, _ := runT1WatchUntilTimeout(t, fx)
+		marker := runT1WatchUntilTimeout(t, fx)
 		assertT1UnixPIDDead(t, marker.PID)
 		before := assertT1CommonInterruptionState(t, fx, marker)
 
@@ -159,7 +158,7 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 	assertT1ControlRefsAndState(t, fx, implDraft.Commit, revDraft.Commit)
 }
 
-func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) (t1ReadyMarker, string) {
+func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) t1ReadyMarker {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -167,13 +166,22 @@ func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) (t1ReadyMarker, string) 
 		"--repo", fx.repo, "watch", "--once",
 		"--wake-timeout", "5s", "--max-retries", "1", "--retry-backoff", "10ms")
 	cmd.Env = t1StubEnv(fx, "interrupt-timeout")
+	cmd.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start watch --once: %v", err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		defer close(done)
+		done <- cmd.Wait()
+	}()
+	// Join the output copier even if decoding the marker fails.
+	defer func() {
+		cancel()
+		<-done
+	}()
 
 	// Synchronize on the interruption point while watch is live to distinguish
 	// failure to reach commit+draft from failure to interrupt.
@@ -183,12 +191,12 @@ func runT1WatchUntilTimeout(t *testing.T, fx t1Fixture) (t1ReadyMarker, string) 
 		if err != nil {
 			t.Fatalf("watch --once exited with error after reaching draft: %v\n%s", err, out.String())
 		}
-		return marker, out.String()
+		return marker
 	case <-time.After(15 * time.Second):
 		cancel()
 		waitErr := <-done
 		t.Fatalf("watch --once failed to interrupt stub after draft readiness (cancel err=%v)\n%s", waitErr, out.String())
-		return t1ReadyMarker{}, ""
+		return t1ReadyMarker{}
 	}
 }
 
@@ -205,7 +213,7 @@ func waitForT1ReadyWhileWatchRuns(t *testing.T, fx t1Fixture, done <-chan error,
 		case err := <-done:
 			t.Fatalf("watch exited before stub reached commit+draft interruption point (err=%v)\n%s", err, out.String())
 		case <-deadline:
-			t.Fatalf("timed out waiting for stub to reach commit+draft interruption point\n%s", out.String())
+			t.Fatal("timed out waiting for stub to reach commit+draft interruption point")
 		case <-ticker.C:
 		}
 	}
@@ -345,7 +353,6 @@ func setupT1Fixture(t *testing.T, bin, stub string) t1Fixture {
 		bin:       bin,
 		stub:      stub,
 		repo:      repo,
-		home:      home,
 		baseEnv:   baseEnv,
 		ready:     filepath.Join(t.TempDir(), "ready.json"),
 		abortFile: abortFile,
