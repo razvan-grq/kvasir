@@ -566,6 +566,9 @@ func (b *Bus) commitRenew(
 		return errConflict("KV-14", "handoff %s missing claimed_at_ns", h.ID)
 	}
 	now := max(b.clock.NowNs(), state.LastNowNs)
+	if h.LeaseExpiresAtNs == nil || now >= *h.LeaseExpiresAtNs {
+		return errConflict("KV-14", "lease expired for %s", h.ID)
+	}
 	hardDeadline := *h.ClaimedAtNs + h.LeaseCapS*1e9
 	if now >= hardDeadline || h.RenewCount >= cfg.Limits.MaxRenewals {
 		return errConflict("KV-14", "lease renewal cap reached for %s (renew_count=%d)", h.ID, h.RenewCount)

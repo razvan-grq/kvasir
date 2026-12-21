@@ -536,7 +536,10 @@ const (
 func (b *Bus) runLandMergeAndTests(ctx context.Context, snap landSnapshot) (model.CommitHash, landOutcome, *bool, runTimings, error) {
 	t0 := b.clock.NowNs()
 	anc, err := b.git.IsAncestor(ctx, snap.targetHead, snap.intHead)
-	if err == nil && anc {
+	if err != nil {
+		return "", landConflict, nil, runTimings{}, err
+	}
+	if anc {
 		// Fast-path: T is an ancestor of I; no sync merge or re-test needed (KV-19.2).
 		return snap.intHead, landGreen, nil, runTimings{}, nil
 	}
