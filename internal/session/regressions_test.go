@@ -1047,3 +1047,26 @@ func TestStartupSlotFencesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProviderDrift(t *testing.T) {
+	raw := []byte("banner\n{\n  \"session_id\": \"Mixed_42.x\",\n  \"status\":\"ok\"\n}\n")
+	for _, name := range []string{"codex", "claude", "gemini"} {
+		p, _ := BuiltinProvider(name, "")
+		if id := p.ExtractSessionID(raw); id != "Mixed_42.x" {
+			t.Errorf("%s lost session id: %q", name, id)
+		}
+		_, args, _, err := p.BuildInvocation(InvocationRequest{Prompt: "--help"})
+		if err != nil || name != "gemini" && args[len(args)-2] != "--" {
+			t.Errorf("%s option-shaped prompt: %q", name, args)
+		}
+	}
+	var diag AttemptDiagnostic
+	extractStdoutSignals(&diag, raw)
+	if diag.ProviderStatus != "ok" {
+		t.Errorf("status missing: %+v", diag)
+	}
+	res := ExecResult{Err: errors.New("failed"), Stderr: []byte("\033[31mthread not found: Mixed_42.x\033[0m\n")}
+	if !(codexProvider{}).IsSessionLostFor("Mixed_42.x", res) {
+		t.Error("missed colored loss diagnostic")
+	}
+}

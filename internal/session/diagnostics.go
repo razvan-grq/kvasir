@@ -416,15 +416,7 @@ func extractStdoutSignals(d *AttemptDiagnostic, stdout []byte) {
 		return
 	}
 	parsed := 0
-	for line := range strings.Lines(string(stdout)) {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || trimmed[0] != '{' {
-			continue
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
-			continue
-		}
+	for m := range providerObjects(stdout) {
 		parsed++
 		ingestJSONSignal(d, m)
 	}

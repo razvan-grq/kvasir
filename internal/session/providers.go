@@ -1,8 +1,11 @@
 package session
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -74,10 +77,10 @@ func matchSessionLostFor(expectedID string, res ExecResult, patterns []*regexp.R
 		return false
 	}
 	for line := range strings.Lines(string(res.Stderr)) {
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(ansiColor.ReplaceAllString(line, ""))
 		for _, pattern := range patterns {
 			m := pattern.FindStringSubmatch(line)
-			if m != nil && (expectedID == "" || strings.Trim(m[1], `"`) == expectedID) {
+			if m != nil && lossMatches(expectedID, strings.Trim(m[1], `"`)) {
 				return true
 			}
 		}
@@ -87,7 +90,7 @@ func matchSessionLostFor(expectedID string, res ExecResult, patterns []*regexp.R
 
 // Each pattern captures one bare or fully quoted ID. Reject unpaired quotes.
 const (
-	lossID      = `("[a-z0-9-]+"|[a-z0-9-]+)`
+	lossID      = `("[a-zA-Z0-9._-]+"|[a-zA-Z0-9._-]+?)`
 	lossPrefix  = `(?i)^(?:error:\s*)?`
 	lossEnd     = `\.?$`
 	codexPrefix = lossPrefix + `(?:thread/resume:\s*thread/resume failed:\s*)?`
@@ -95,6 +98,7 @@ const (
 )
 
 var (
+	ansiColor         = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 	codexLossPatterns = []*regexp.Regexp{
 		regexp.MustCompile(codexPrefix + `no rollout found for thread id(?:\s*:\s*|\s+)` + lossID + codexEnd),
 		regexp.MustCompile(codexPrefix + `thread not found\s*:\s*` + lossID + codexEnd),
@@ -136,9 +140,9 @@ func (p codexProvider) BuildInvocation(req InvocationRequest) (string, []string,
 	}
 	if req.ProviderSessionID != "" {
 		// Explicit session ID only — NEVER pass --last.
-		return p.bin, append(args, req.ProviderSessionID, req.Prompt), req.ProviderSessionID, nil
+		return p.bin, append(args, "--", req.ProviderSessionID, req.Prompt), req.ProviderSessionID, nil
 	}
-	return p.bin, append(args, req.Prompt), "", nil
+	return p.bin, append(args, "--", req.Prompt), "", nil
 }
 
 func (p codexProvider) ExtractSessionID(stdout []byte) string {
@@ -161,13 +165,13 @@ func (p claudeProvider) BuildInvocation(req InvocationRequest) (string, []string
 	args := req.Launch.appendFlags([]string{"--print", "--output-format", "json"})
 	if req.ProviderSessionID != "" {
 		// Explicit session ID only — NEVER pass --continue.
-		return p.bin, append(args, "--resume", req.ProviderSessionID, req.Prompt), req.ProviderSessionID, nil
+		return p.bin, append(args, "--resume", req.ProviderSessionID, "--", req.Prompt), req.ProviderSessionID, nil
 	}
 	id, err := newUUIDv4()
 	if err != nil {
 		return "", nil, "", err
 	}
-	return p.bin, append(args, "--session-id", id, req.Prompt), id, nil
+	return p.bin, append(args, "--session-id", id, "--", req.Prompt), id, nil
 }
 
 func (p claudeProvider) ExtractSessionID(stdout []byte) string {
@@ -216,15 +220,7 @@ func (o LaunchOptions) appendFlags(args []string) []string {
 }
 
 func extractJSONField(raw []byte, keys ...string) string {
-	for line := range strings.Lines(string(raw)) {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || trimmed[0] != '{' {
-			continue
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
-			continue
-		}
+	for m := range providerObjects(raw) {
 		for _, k := range keys {
 			if v, ok := m[k].(string); ok && v != "" {
 				return v
@@ -313,4 +309,38 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 	fmt.Fprintf(&b, "If blocked while ownership is valid: kvasir fail --id %s --actor %s --epoch %d or kvasir escalate --stm %s --id %s --actor %s --epoch %d\n", h.ID, family, h.ClaimEpoch, h.Stm, h.ID, family, h.ClaimEpoch)
 	b.WriteString("Do NOT call kvasir claim or perform owner actions (delegate, rework, settle, land).\n")
 	return b.String()
+}
+
+// providerObjects accepts JSONL and multiline objects. Ignore banner lines,
+// and consume each whole object so nested session IDs cannot become events.
+func providerObjects(raw []byte) iter.Seq[map[string]any] {
+	return func(yield func(map[string]any) bool) {
+		raw = ansiColor.ReplaceAll(raw, nil)
+		for len(raw) > 0 {
+			line, rest, _ := bytes.Cut(raw, []byte{'\n'})
+			if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) {
+				raw = rest
+				continue
+			}
+			dec := jsontext.NewDecoder(bytes.NewReader(raw))
+			value, err := dec.ReadValue()
+			if err != nil {
+				raw = rest
+				continue
+			}
+			raw = raw[dec.InputOffset():]
+			var event map[string]any
+			if json.Unmarshal(value, &event) == nil && !yield(event) {
+				return
+			}
+		}
+	}
+}
+
+// Without an expected session, dotted filenames in diagnostics are ambiguous.
+func lossMatches(expected, id string) bool {
+	if expected == "" {
+		return !strings.Contains(id, ".")
+	}
+	return id == expected
 }
