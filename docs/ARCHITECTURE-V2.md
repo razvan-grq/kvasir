@@ -1,6 +1,8 @@
 # Kvasir v2 Architecture Notes
 
-> Synthesized from `jkscli` Milestones 1–2 empirical lessons (`notes/jkscli-seed/`) and 2026-12-18 design discussions.
+> **Design background.** Written before or during the first implementation and not kept in step with the code. The [worker playbook](WORKER-PLAYBOOK.md) and the [protocol](../spec/PROTOCOL-V2.md) describe current behavior. See the [documentation index](README.md).
+
+> Synthesized from the lessons of milestones 1–2 of the earlier `jkscli` two-family prototype and design discussions on 2026-12-18.
 
 ## What Worked in v1 (`jkscli/cross-agent/`)
 - Zero-dependency atomic handoff files (`temp -> os.replace`) + `flock` locking + claim TTL & renewal (`renew`).

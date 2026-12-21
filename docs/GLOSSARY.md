@@ -25,7 +25,7 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 - **Capability & Ranked Failover (`prefer_family`, `KV-12`):** Routing tasks by *skill tag* (e.g., `wide-refactor`, `adversarial-audit`, `spec-design`) rather than hardcoding one vendor. `kvasir.toml` maps each capability to an ordered backup roster (`["claude", "codex", "gemini"]`): if #1 is busy or offline, #2 can take it automatically. `prefer_family` is an optional soft hint saying "give this family first crack if it has capacity."
 - **Git Worktree (`KV-05`):** A standard Git feature that checks out a branch into a separate folder on disk while sharing the same `.git` history. It lets three AI families edit code and run compilers simultaneously on one laptop without overwriting each other's uncommitted files.
 - **Operating Modes (`cruise`, `strict`, `incident` — `KV-07`):** Global caution levels for the bus:
-  - **`cruise`:** Everyday mode—autonomous merge once tests pass, requiring cross-family review only on `risk_paths` or significant findings.
+  - **`cruise`:** Everyday mode—autonomous merge once tests pass, unless the `KV-07` gate requires cross-family review. It fires when a slice touches `kvasir.toml` or `risk_paths`, contains a binary file, is a rework round, exceeds the gate's file or line limit, or when accumulated findings reach the gate threshold.
   - **`strict`:** High-scrutiny mode (e.g., release week)—*every* implementation slice requires another family's `verify` sign-off.
   - **`incident`:** Emergency freeze—blocks new task dispatch and merges until you inspect the problem and run `resume`.
 - **Check Graduation / Distillation (`KV-20`):** Turning the lesson from an escalation or bug into an executable test, linter check, or spec rule so the system permanently blocks that mistake in the future (rather than writing another "please don't do X" note).
@@ -90,7 +90,7 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
   - **Shrinking:** When a 40-step random test fails, the PBT tool automatically strips away irrelevant steps until it hands you a tiny 3-step reproduction.
   - **DST (Deterministic Simulation Testing / TigerStyle):** Running the real bus logic against a simulated clock and seeded fault-injector so nasty timing bugs reproduce 100% deterministically from one seed integer.
 - **Trace Conformance (`KV-25`):** Feeding a real `events.jsonl` file from an actual coding session into a validator that checks every line against §4's state-transition table, catching spec/code drift immediately.
-- **Alloy, Z3 (SMT), and Lean 4:** Neighboring verification tools mentioned in `notes/`:
+- **Alloy, Z3 (SMT), and Lean 4:** Neighboring verification tools considered during design:
   - **Alloy:** Lightweight relational model finder—great for checking static structure graphs (like scope overlaps).
   - **Z3 (SMT solver):** Automated constraint solver for checking logical equations.
   - **Lean 4:** Full mathematical proof assistant for proving theorems over unbounded $N$ by hand/tactics (heavier than TLC's push-button checking).
@@ -190,7 +190,7 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 - **Legacy v1 Biology / Neuroscience Nicknames (`docs/VOCABULARY.md` $\to$ Plain v2 Terms):**
   *(Kept only in `docs/VOCABULARY.md` as design provenance; translated to plain systems English everywhere in `spec/` and the Go CLI.)*
 
-| Older `notes/` Bio Term | Plain v2 Kvasir Meaning |
+| Older bio term | Plain v2 Kvasir Meaning |
 |---|---|
 | **Lobe** / **Corpus callosum** | **Model Family** (`claude`, `gemini`, `codex`) / the `.kvasir/` shared bus |
 | **Synapse** / **Stigmergy** | Shared `.kvasir/` state directory & blackboard coordination |
@@ -209,7 +209,9 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 
 ---
 
-## 7. Extra Frameworks & Acronyms Spotted in `notes/useful-skills.md`
+<a id="7-extra-frameworks--acronyms-spotted-in-notesuseful-skillsmd"></a>
+
+## 7. Extra Frameworks & Acronyms from Design Research
 
 - **SDD (Spec-Driven Development), ADR / MADR & NLSpec:**
   - **SDD:** Writing and agreeing on the authoritative spec (`spec/PROTOCOL-V2.md`) *before* any agent writes daemon code.

@@ -1,5 +1,7 @@
 # Kvasir — Formal Set-Theoretic & Algebraic Model (`docs/FORMAL-MODEL.md`)
 
+> **Design background.** Written before or during the first implementation and not kept in step with the code. The [worker playbook](WORKER-PLAYBOOK.md) and the [protocol](../spec/PROTOCOL-V2.md) describe current behavior. See the [documentation index](README.md).
+
 > A minimal mathematical foundation for N-family async agent coordination. Every symbol maps to an executable primitive or verifiable invariant; extrapolations at the bottom show new system behaviors that fall straight out of the formalism.
 >
 > **Note on document evolution:** Sections 1–3 below preserve the initial v1→v2 algebraic sketch and are **superseded** where they differ from **Section 4** (patches for product-lattice evidence, integer leaky gate, bounded leases, Dershowitz–Manna termination), **Section 5** (Lean/flow math objects), and the authoritative normative specification in [`spec/PROTOCOL-V2.md`](../spec/PROTOCOL-V2.md).

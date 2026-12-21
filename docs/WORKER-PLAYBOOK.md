@@ -23,12 +23,22 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
 - `decisions.jsonl` — explicit owner/operator decisions.
 
 ## 4. Roles & Workflows
+
+Each role runs in a named provider session. The adapter stores the provider's own session ID under an exact key built from the repository, family, stimulus, role and handoff. The logical name is a display label. Two handoffs whose IDs differ only in punctuation, such as `H-1` and `H_1`, get the same name but separate sessions. `kvasir session clear` and `reset-id` refuse an ambiguous name; take the exact `key` from `kvasir --json session list` and pass it to `--name`.
+
+| Role | Example logical name | Reuse boundary |
+|---|---|---|
+| Owner | `codex-kvasir-sdk-776-owner` | One per stimulus and family |
+| Implementer | `gemini-kvasir-sdk-776-implement-h01` | Same family and implementation handoff through rework |
+| Verifier | `claude-kvasir-sdk-776-verify-h02` | Fresh for every review handoff |
+| Tiebreaker | `codex-kvasir-sdk-776-tiebreak-h04` | Fresh for every tiebreak handoff |
+
 1. **Owner (`<family>-<repo>-<stm>-owner`):**
    - Publish `source.json` and `briefs/<id>-r<round>.json` *before* calling `kvasir delegate`.
    - On `delivered`, `review_settled`, `dlq`, `land_ready`, `failed_settle`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `settle`, `land`, or `escalate`.
    - After a failed `settle` or `land`, inspect `failed_settle_head` / `failed_land_commit` before taking corrective action—never retry the same blocked merge unchanged.
 2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it):**
-   - **Claude Code note (`GR-77`):** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
+   - **Claude Code note:** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
    - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed settle the bus pins the integration head as `base_commit`. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver` with explicit `--fidelity` and `--permanence` stating the evidence you actually have. Both flags are required and have no default.
@@ -37,14 +47,16 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
    - Any test file you add MUST be status `A` (added) under `verify.test_paths` (`KV-17`).
    - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject` with explicit `--fidelity` and `--permanence`.
 
-## 5. Least-Privilege Headless Setup & Preflight (`GR-58`)
-Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-permissions`) in unattended runs. Before running the live 3-CLI fixture, grant each provider only the minimum permissions needed for:
+<a id="5-least-privilege-headless-setup--preflight-gr-58"></a>
+
+## 5. Least-Privilege Headless Setup & Preflight
+Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-permissions`) in unattended runs. Before an unattended run, grant each provider only the minimum permissions needed for:
 1. Reading/editing files inside its assigned worktree (`.kvasir/worktrees/...`).
 2. Reading/writing Git metadata required for commits on its worktree branch.
 3. Accessing the primary bus (`KVASIR_REPO`, exported automatically by `kvasir wake-worker`) and shared context (`KVASIR_CONTEXT_DIR`).
 4. Running `kvasir` commands (`status`, `renew`, `deliver`, `context publish-report`, `escalate`) and the repo's test commands.
 
-Verify both a fresh turn and a resumed turn on each installed CLI before starting Step 4.
+Verify both a fresh turn and a resumed turn on each installed CLI before relying on it unattended.
 
 ### Model and effort per tier
 
@@ -80,13 +92,17 @@ Values are passed verbatim. Kvasir rejects only values that start with `-` or co
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
 
-## 7. Attempt Diagnostics (`GR-79`)
+<a id="7-attempt-diagnostics-gr-79"></a>
+
+## 7. Attempt Diagnostics
 Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kvasir/sessions/diagnostics/<invocation_id>-a<attempt>.json` (directory `0700`, files `0600`), outside shared context and `events.jsonl`.
 - **Bounds:** max `4 KiB` per record (`truncated: true` when trimmed) and max `64` retained records (oldest pruned).
 - **Contents:** correlation metadata (role, family, tier, model, effort, assignment, invocation, attempt, `rebuilt`, timestamps, `bus_outcome`), exit code, concise stderr signal, allowlisted provider status/API error/tool denial names/failed command exit codes, and numeric usage counters. Raw transcripts, reasoning, prompts, credentials, env dumps, and raw session IDs are excluded and redacted.
 - **Inspection:** After an `INCOMPLETE_TURN` or `POST_CHECK_FAILED` wake failure, inspect the referenced diagnostic file together with `kvasir status` and the handoff worktree before releasing or waiting for lease expiry. Do not share diagnostics with reviewers.
 
-## 8. Safe Local Landing & Working Branch Setup (`GR-81`)
+<a id="8-safe-local-landing--working-branch-setup-gr-81"></a>
+
+## 8. Safe Local Landing & Working Branch Setup
 `kvasir land` refuses to advance `refs/heads/<target_branch>` whenever that exact branch is checked out in **any** worktree (primary or linked, clean or dirty), or if `git worktree list` fails. It never runs `checkout`, `detach`, `stash`, `clean`, `reset`, or index updates on your behalf.
 
 - **Recommended setup before delegating:** Keep `kvasir.toml` committed on `target_branch` (`KV-06`), then leave `target_branch` free in all checkouts:
@@ -103,7 +119,9 @@ Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kv
   No re-delivery or bus edits are required.
 - **Concurrency caveat:** `git update-ref` CAS checks the target commit SHA only—it does not lock worktree checkout membership against an independent concurrent `git checkout <target_branch>` started between the worktree check and ref update. Avoid attaching `target_branch` in external shells while `kvasir land` is running.
 
-## 9. Unfinished Owner Decisions After Settled Reviews (`GR-83`)
+<a id="9-unfinished-owner-decisions-after-settled-reviews-gr-83"></a>
+
+## 9. Unfinished Owner Decisions After Settled Reviews
 - After a `review_settled` owner turn exits `0`, `kvasir wake-worker` re-checks the live bus for the exact review/parent decision. If the same decision remains actionable, it exits `5` with `INCOMPLETE_OWNER_DECISION`; if post-turn verification fails, it exits `1` with `OWNER_POST_CHECK_FAILED`. Both preserve the provider's real exit code (`0`) in the per-attempt diagnostic.
 - `kvasir watch` suppresses automatic replay of that unchanged `rev:<handoff>:r<round>:e<epoch>` key for the life of the current watcher (distinct later rounds/epochs still wake). Suppression is in-memory only and resets on watcher restart.
 - Before acting or restarting, inspect `kvasir status`, `kvasir doctor`, `.kvasir/context/<stm>/decisions.jsonl`, published briefs, and the diagnostic file named in the watcher log. Never assume an owner exit `0` completed `rework`, `settle`, `delegate`, or `escalate`.
