@@ -68,7 +68,7 @@ func prepareRedIntegration(t *testing.T, repo, verb string) {
 	maintenanceClaim(t, repo)
 	base := []string{"--repo", repo}
 	commit := commitInClaimWorktree(t, filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	if verb != "settle" {
 		mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 		// Diverge the target so land must merge and re-run integration.

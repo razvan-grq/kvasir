@@ -27,10 +27,10 @@ func TestReworkOnPinnedIntegration(t *testing.T) {
 	mustRunOK(t, base, "claim", "--actor", "gemini")
 	wt := filepath.Join(repo, ".kvasir", "worktrees")
 	first := commitInClaimWorktree(t, filepath.Join(wt, "kvasir__STM-1__H-1__e1"))
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", first)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", first, "--fidelity", "reproduced", "--permanence", "automated")
 	second := filepath.Join(wt, "kvasir__STM-1__H-2__e1")
 	prior := commitPeerCopy(t, second)
-	mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "gemini", "--epoch", "1", "--commit", prior)
+	mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "gemini", "--epoch", "1", "--commit", prior, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	mustRunOK(t, base, "settle", "--id", "H-2", "--actor", "claude")
 	pinned := gitOut(t, repo, "rev-parse", "kvasir/STM-1/integration")
@@ -45,7 +45,7 @@ func TestReworkOnPinnedIntegration(t *testing.T) {
 	}
 	gitOut(t, fix, "merge", "--no-edit", pinned)
 	sha := commitPeerCopy(t, fix)
-	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "gemini", "--epoch", "2", "--commit", sha)
+	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "gemini", "--epoch", "2", "--commit", sha, "--fidelity", "reproduced", "--permanence", "automated")
 	if !strings.Contains(got, `"touched_write":["peer.txt"]`) {
 		t.Fatal(got)
 	}

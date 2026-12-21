@@ -31,11 +31,11 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
    - **Claude Code note (`GR-77`):** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
    - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed settle the bus pins the integration head as `base_commit`. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
-   - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver --verdict ""` with honest `evidence`.
+   - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver` with explicit `--fidelity` and `--permanence` stating the evidence you actually have. Both flags are required and have no default.
 3. **Verifier / Tiebreaker (`<family>-<repo>-<stm>-verify-<id>` / `...-tiebreak-<id>`, fresh per review handoff):**
    - **Source-first rule:** Read `source.json`, acceptance cases, review brief, and the delivered git diff **before** reading the implementer's rationale. Initial review prompts intentionally omit implementation rationale.
    - Any test file you add MUST be status `A` (added) under `verify.test_paths` (`KV-17`).
-   - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject`.
+   - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject` with explicit `--fidelity` and `--permanence`.
 
 ## 5. Least-Privilege Headless Setup & Preflight (`GR-58`)
 Do **not** enable blanket permission bypass flags (such as `--dangerously-skip-permissions`) in unattended runs. Before running the live 3-CLI fixture, grant each provider only the minimum permissions needed for:

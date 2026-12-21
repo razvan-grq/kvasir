@@ -66,7 +66,7 @@ func TestMaintenanceReviewHints(t *testing.T) {
 	base := []string{"--repo", dir}
 	trees := filepath.Join(dir, ".kvasir", "worktrees")
 	commit := commitInClaimWorktree(t, filepath.Join(trees, "kvasir__STM-1__H-1__e1"))
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-2", "--dedupe", "v1",
 		"--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--write", "hello_test.go", "--actor", "claude")
 	if got := mustRunOK(t, base, "claim", "--actor", "claude"); !strings.Contains(got, "--verdict") {
@@ -78,7 +78,7 @@ func TestMaintenanceReviewHints(t *testing.T) {
 	}
 	commitFixtureFile(t, wt, "hello_test.go", "review")
 	sha := strings.TrimSpace(runGitOut(t, wt, "rev-parse", "HEAD"))
-	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "claude", "--epoch", "1", "--commit", sha, "--verdict", "approve")
+	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "claude", "--epoch", "1", "--commit", sha, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 	if strings.Contains(got, "settle --id H-2") || !strings.Contains(got, "kvasir status") {
 		t.Errorf("review already settled: %s", got)
 	}
@@ -97,14 +97,14 @@ func TestPruneDirtyTerminal(t *testing.T) {
 	}
 	mustRunOK(t, base, "prune", "--force")
 	requireFileContains(t, marker, "preserve")
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "verify", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "claude")
 	review := filepath.Join(trees, "kvasir__STM-1__V-1__e1")
 	if err := os.WriteFile(filepath.Join(review, "review.log"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", commit, "--verdict", "approve")
+	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", commit, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 	requireRetained(t, base, "V-1")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	requireRetained(t, base, "H-1")

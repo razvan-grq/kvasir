@@ -14,7 +14,7 @@ func TestPruneLaunchEvidence(t *testing.T) {
 	maintenanceClaim(t, dir)
 	base := []string{"--repo", dir}
 	commit := commitInClaimWorktree(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit)
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	gitOut(t, dir, "switch", "-c", "operator")
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")

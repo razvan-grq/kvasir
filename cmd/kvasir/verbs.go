@@ -178,8 +178,8 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 		fs.StringVar(&actor, "actor", "", "holder family ID")
 		fs.Uint64Var(&epoch, "epoch", 0, "claim_epoch")
 		fs.StringVar(&commit, "commit", "", "delivered git commit hash")
-		fs.StringVar(&fidelity, "fidelity", "reproduced", "none | read | reproduced | live")
-		fs.StringVar(&permanence, "permanence", "automated", "none | manual | automated | runtime")
+		fs.StringVar(&fidelity, "fidelity", "", "required: none | read | reproduced | live")
+		fs.StringVar(&permanence, "permanence", "", "required: none | manual | automated | runtime")
 		fs.StringVar(&verdict, "verdict", "", "approve | reject (verify/tiebreak only)")
 		fs.StringVar(&findingsJSON, "findings", "[]", "JSON array of findings")
 	}) {
@@ -212,6 +212,17 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 func buildDeliverRequest(id, actor, commit, fidelity, permanence, verdict, findingsJSON string, epoch uint64) (bus.DeliverRequest, error) {
 	if id == "" || actor == "" || commit == "" {
 		return bus.DeliverRequest{}, errors.New("--id, --actor, and --commit are required")
+	}
+	// Evidence must be stated explicitly: a silent default would record a strength
+	// of evidence that nobody claimed.
+	if fidelity == "" || permanence == "" {
+		return bus.DeliverRequest{}, errors.New("--fidelity and --permanence are required; state the evidence you actually have")
+	}
+	if !model.Fidelity(fidelity).Valid() {
+		return bus.DeliverRequest{}, fmt.Errorf("invalid --fidelity %q (want none | read | reproduced | live)", fidelity)
+	}
+	if !model.Permanence(permanence).Valid() {
+		return bus.DeliverRequest{}, fmt.Errorf("invalid --permanence %q (want none | manual | automated | runtime)", permanence)
 	}
 	var findings []model.Finding
 	if err := json.Unmarshal([]byte(findingsJSON), &findings); err != nil {

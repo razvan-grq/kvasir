@@ -19,14 +19,14 @@ func TestBinaryDelivery(t *testing.T) {
 	}
 	commitFixtureFile(t, wt, "hello.txt", "add binary")
 	base := []string{"--repo", dir, "--json"}
-	got := mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"))
+	got := mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"), "--fidelity", "reproduced", "--permanence", "automated")
 	if !strings.Contains(got, `"requires_verify":true`) || !strings.Contains(got, `"slice_loc":0`) || !strings.Contains(got, `"has_binary":true`) {
 		t.Errorf("binary delivery: %s", got)
 	}
 	requireFileContains(t, filepath.Join(dir, ".kvasir", "events.jsonl"), `"has_binary":true`, `"slice_loc":0`)
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "verify", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "claude")
-	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"), "--verdict", "approve")
+	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"), "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	mustRunOK(t, base, "doctor")
 	checkBinaryTrace(t, filepath.Join(dir, ".kvasir", "events.jsonl"))
