@@ -30,14 +30,14 @@ No work on these steps has been authorized yet.
 
 <a id="a-prove-the-workflow"></a>
 
-### openEHR SDK #776 pilot (S4-002)
+### Step 4A · Prove the workflow: gate still open
 
-- [ ] Finish [openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) on the owner's fork. A01 stopped and R2 landed with assistance. Close the independent SDK re-reviews on one recorded product SHA after the ordinal, proportion, multimedia, FLAT and invalid-input checks pass. Preserve the original autonomy result.
-
-#### S4-002-SV1 · Final EHRbase verification for #776
-
-- [x] **Verification harness run on 20 December 2026.** One fresh stimulus with Claude owning, Codex implementing the harness and Gemini reviewing, in a disposable copy of the owner's EHRbase fork. Server reproduction 3/3, patched behavior 3/3 and the FLAT control passed on both SDK builds. Gemini approved, and the harness landed locally in one round with no corrections. SV1 autonomy passed. The SDK was accepted for SV1 with limits, the reported EHRbase 2.38.0 / SDK 2.36.0 pair stays unverified, and A01 autonomy remains a fail. Evidence is in the local trial journal.
-- [ ] **Decide the 4A workflow gate.** The owner kept Step 4A open after SV1. Record any unmet condition for an explicit owner decision. An HTTP pass or a test-only landing alone cannot establish that gate.
+- [ ] **Workflow gate not met.** On 20 December 2026 the owner decided to keep Step 4A open. The unmet condition is a real fix landed locally, passing the agreed checks, without human message relay. An HTTP pass or a test-only landing alone cannot establish the gate.
+- [x] S4-001 recorded as a manually coordinated baseline ([example record](spec/measurements/examples/s4-001.jsonl)).
+- [x] Safe local landing (GR-81, GR-81.1) closed on `abb100a`. The Step 3.5 integration gate closed at `1b97f2c`.
+- [x] `kvasir init` on the owner's openEHR SDK fork, the second unrelated brownfield repository, reached a healthy `doctor` and a listening watcher in about 28 seconds (target under two minutes).
+- [x] **[openEHR SDK #776](https://github.com/ehrbase/openEHR_SDK/issues/776) (S4-002): investigation ended on 20 December 2026.** A01 autonomy failed and R2 landed with assistance. The corrected SDK fix at `f5bbd952` passed a retest by one independent re-reviewer. Codex, which raised two of the findings, did not re-review it, and there is no separate written acceptance beyond the owner's SV1 dispatch.
+- [x] **S4-002-SV1 · EHRbase verification on 20 December 2026.** One fresh stimulus with Claude owning, Codex implementing a verification harness and Gemini reviewing, in a disposable copy of the owner's EHRbase fork. Server reproduction 3/3, patched behavior 3/3 and the FLAT control passed on both SDK builds. Gemini approved with partial independence, and the test-only harness landed locally in one round with no corrections. SV1 autonomy passed. The SDK was accepted for SV1 with limits, and the reported EHRbase 2.38.0 / SDK 2.36.0 pair stays unverified. Harness defect H-01 (should fix) is parked. Evidence is in the local trial journal.
 
 <a id="step-4a-5"></a>
 
@@ -142,4 +142,3 @@ Each summary keeps the decision, the evidence and who did the work.
 - **Step 2 · TLA+ model check.** Gemini (Antigravity) model-checked the lease and epoch kernel: 6 safety and 5 liveness configurations, with 20 single-guard mutation controls that fail as expected. Cross-family findings were folded into `0.1.1` and `0.1.2`. See the [TLA+ report](docs/TLA-REPORT.md) and [`spec/tla/`](spec/tla/).
 - **Step 3 · Go CLI.** A static binary implements all 14 protocol verbs plus `init`, `watch`, `status`, `doctor` and `prune`. It has race, fuzz, property and lint checks and validates traces against the state machine. The reference oracle (GR-24) was deferred.
 - **Step 3.5 · Named headless sessions and shared briefs.** Gemini implemented watcher dispatch, named provider sessions, adapter claims, shared context and the worker playbook. Codex and Claude reviewed independently across three rounds. On 20 December 2026, live fixture LF-004 passed on macOS with Codex, Claude Code and `agy`: rejection with a failing test, rework, fresh approval and local landing, with no reported relay or rescue. See the [verification report](docs/STEP-3.5-VERIFICATION.md).
-- **Step 4A · Prove the workflow.** S4-001 was recorded as a manually coordinated baseline ([example record](spec/measurements/examples/s4-001.jsonl)). Safe local landing (GR-81, GR-81.1) closed on `abb100a`. The Step 3.5 integration gate closed at `1b97f2c`. `kvasir init` on the openEHR SDK fork reached a healthy `doctor` and a listening watcher in about 28 seconds. The #776 pilot is still open (see above).
