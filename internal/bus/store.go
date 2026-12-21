@@ -225,10 +225,8 @@ func (s *store) applyTxn(txn *txnRecord) error {
 	if err := s.applyDeletes(txn); err != nil {
 		return err
 	}
-	for i := range txn.Events {
-		if err := s.appendEventIdempotent(txn.Events[i]); err != nil {
-			return err
-		}
+	if err := s.appendMissing(txn.Events); err != nil {
+		return err
 	}
 	if err := s.root.Remove(txnFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("clear %s: %w", txnFileName, err)
@@ -511,15 +509,67 @@ func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
 	return 0, f.Sync()
 }
 
-func (s *store) appendEventIdempotent(ev model.Event) error {
+func (s *store) appendMissing(events []model.Event) error {
+	if len(events) == 0 {
+		return nil
+	}
 	last, err := s.eventTail(false)
 	if err != nil {
 		return err
 	}
-	if last >= ev.Seq {
-		return nil
+	for i := range events {
+		if last >= events[i].Seq {
+			continue
+		}
+		if err := s.appendEvent(events[i]); err != nil {
+			return err
+		}
+		last = events[i].Seq
 	}
-	return s.appendEvent(ev)
+	return nil
+}
+
+// recentReoffers scans backwards only until the threshold, the end of the
+// time window, or a human clock rebase. Older timestamps use the old clock.
+func (s *store) recentReoffers(cutoff int64, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	f, err := s.root.Open(eventsFileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return countReoffers(f, info.Size(), cutoff, limit)
+}
+
+func countReoffers(f *os.File, end, cutoff int64, limit int) (int, error) {
+	count := 0
+	for end > 0 && count < limit {
+		line, start, err := lastLine(f, end)
+		if err != nil {
+			return 0, err
+		}
+		var ev model.Event
+		if err := json.Unmarshal(line, &ev); err != nil {
+			return 0, err
+		}
+		if ev.TsNs < cutoff || ev.Verb == model.VerbReset && ev.Actor == model.ActorHuman {
+			break
+		}
+		if ev.Verb == model.VerbExpire || ev.Verb == model.VerbFail {
+			count++
+		}
+		end = start
+	}
+	return count, nil
 }
 
 func (s *store) appendEvent(ev model.Event) error {

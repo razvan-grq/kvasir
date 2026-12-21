@@ -533,18 +533,19 @@ func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config,
 	if state.LastNowNs < state.DrainUntilNs {
 		return nil
 	}
-	events, err := b.store.readEvents()
-	if err != nil {
-		return err
-	}
 	cutoff := state.LastNowNs - cfg.Limits.DefaultClaimTTLS*1e9
 	count := 0
-	events = append(events, txn.Events...)
-	for i := range events {
-		if events[i].TsNs >= cutoff && (events[i].Verb == model.VerbExpire || events[i].Verb == model.VerbFail) {
+	for i := range txn.Events {
+		ev := &txn.Events[i]
+		if ev.TsNs >= cutoff && (ev.Verb == model.VerbExpire || ev.Verb == model.VerbFail) {
 			count++
 		}
 	}
+	recent, err := b.store.recentReoffers(cutoff, cfg.Limits.DrainTriggerReoffers-count)
+	if err != nil {
+		return err
+	}
+	count += recent
 	if count < cfg.Limits.DrainTriggerReoffers {
 		return nil
 	}

@@ -63,7 +63,13 @@ func (ts *traceState) checkLine(raw []byte) error {
 	if err := ts.checkEvent(ev); err != nil {
 		return err
 	}
-	return ts.checkAndAdvanceTransition(ev)
+	if err := ts.checkAndAdvanceTransition(ev); err != nil {
+		return err
+	}
+	if ts.mode != ev.Mode {
+		return fmt.Errorf("seq %d: mode %s mismatches replayed mode %s", ev.Seq, ev.Mode, ts.mode)
+	}
+	return nil
 }
 
 var baseEventKeys = []string{

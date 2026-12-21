@@ -3,6 +3,8 @@ package bus
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -42,5 +44,41 @@ func rejectTrace(t *testing.T, events []model.Event) {
 	}
 	if err := ValidateTrace(bytes.NewReader(data)); err == nil {
 		t.Errorf("accepted illegal event at %d", len(events))
+	}
+}
+
+func TestEventModeMatchesReplay(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
+	_ = claimFixture(t, b, "H-1")
+	events, err := b.store.readEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events[2].Mode = model.ModeIncident
+	rejectTrace(t, events)
+}
+
+func TestDrainReadsOnlyRecentSuffix(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	cfg := b.configs.(probeCfgLoader).cfg
+	cfg.Limits.DrainTriggerReoffers = 2
+	now := cfg.Limits.DefaultClaimTTLS*1e9 + 20
+	old := []byte("{\"seq\":1,\"ts_ns\":1,\"verb\":\"fail\"}\n")
+	data := bytes.Repeat(old, 1000)
+	for seq := 1001; seq <= 1002; seq++ {
+		data = fmt.Appendf(data, "{\"seq\":%d,\"ts_ns\":%d,\"verb\":\"fail\",\"padding\":\"%s\"}\n", seq, now, strings.Repeat("x", 9100))
+	}
+	if err := b.store.root.WriteFile(eventsFileName, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	allocs := testing.AllocsPerRun(2, func() {
+		state := model.Bus{LastNowNs: now}
+		if err := b.maybeAutoDrain(newTxn(), &state, cfg, nil); err != nil || state.DrainUntilNs <= now {
+			t.Fatalf("missed spanning records: %v", err)
+		}
+	})
+	if allocs > 500 {
+		t.Errorf("scanned historical records: %.0f allocations", allocs)
 	}
 }
