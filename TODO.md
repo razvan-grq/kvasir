@@ -2,7 +2,7 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering (Steps 1–4 below). Names such as "Step 3.5" or "Step 4B" always refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the two current sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
 **Status at `2a40408` (21 December 2026).** The Go CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. `kvasir demo`, `kvasir doctor --setup` and the progress view in `kvasir status` are available; see the [README](README.md). There is no continuous integration yet, and Windows runtime behavior is unverified.
 
@@ -87,7 +87,7 @@ These items were planned for after a successful Step 4. They wait for that or fo
 
 <a id="b-measure-repeated-runs-across-projects"></a>
 
-## Measurement program · Steps 4B–4D, not started
+## Measurement program · Steps 4B–4D, not started beyond the baseline records
 
 This research plan was to follow Step 4A.5. It starts only after an owner decision. Keep routing manual until then ([CS-11](docs/COLD-BACKLOG.md#cs-11) and [CS-12](docs/COLD-BACKLOG.md#cs-12)). The [trial schema and methodology](spec/measurements/README.md) define the records.
 

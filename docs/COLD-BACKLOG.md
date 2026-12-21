@@ -1,6 +1,6 @@
 # Kvasir cold backlog
 
-The offline demo (CS-20), the README walkthroughs and offline setup checks (parts of CS-14, CS-21 and CS-22) shipped during [Step 4A.5](../TODO.md#step-4a-5). Reproducible CI (CS-23) and part of CS-22 are in [Step 1](../TODO.md#step-1) of the roadmap. The remaining work below stays parked. Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable.
+The offline demo (CS-20), the README walkthroughs and offline setup checks (parts of CS-14, CS-21 and CS-22) shipped as the planned [Step 4A.5](../TODO.md#step-4a-5) CLI work. Reproducible CI (CS-23) and part of CS-22 are in [Step 1](../TODO.md#step-1) of the roadmap. The remaining work below stays parked. "Step 4", "Step 4+" and "Phase 2+" in the triggers refer to the earlier milestone numbering in the roadmap, not to its current Steps 1–5. Priority reflects what we can learn from the next runs, how much a failure would cost the operator and how much evidence a decision needs. IDs stay stable.
 
 | Priority | When to revisit | Ideas in suggested order |
 |---|---|---|
