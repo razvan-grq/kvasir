@@ -16,7 +16,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Git 2.39.5 and Ubuntu's 2.43.0 reject checkout --end-of-options.
     # Pin the tested Go, C compiler and Git 2.47.3 environment together.
-    container: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+    container:
+      # Reap orphaned children after the T1 process-group timeout.
+      options: --init
+      image: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

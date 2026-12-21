@@ -30,5 +30,5 @@ skip+='|StatusAndWakeMissingLauncherBlocker|StatusAndWakeIncompleteOwnerDecision
 skip+='|DemoIsolation|StatusIsStrictlyReadOnlyAndPreservesJSONContract'
 # Go on Windows checks TMP before TEMP. The demo directory test overrides TEMP.
 unset TMP
-# GR-56: Windows kills only the wrapper. Keep the clean-exit and success cases.
-go test -count=1 ./cmd/... -skip "^Test(${skip})$|^TestT1InterruptionBeforeDelivery$/^watch_timeout_sigkill$"
+# The T1 process-group case skips itself on Windows (GR-56).
+go test -count=1 ./cmd/... -skip "^Test(${skip})$"
