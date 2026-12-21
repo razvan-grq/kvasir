@@ -188,10 +188,17 @@ func TestR2StartTypeIsExactlyTheDocumentedFields(t *testing.T) {
 		name string
 		kind reflect.Kind
 	}{
-		{"InvocationID", reflect.String}, {"Attempt", reflect.Int}, {"StartedAtNS", reflect.Int64},
-		{"Family", reflect.String}, {"Role", reflect.String}, {"Stm", reflect.String},
-		{"HandoffID", reflect.String}, {"Round", reflect.Int}, {"Epoch", reflect.Uint64},
-		{"RequestedModel", reflect.String}, {"Effort", reflect.String},
+		{"InvocationID", reflect.String},
+		{"Attempt", reflect.Int},
+		{"StartedAtNS", reflect.Int64},
+		{"Family", reflect.String},
+		{"Role", reflect.String},
+		{"Stm", reflect.String},
+		{"HandoffID", reflect.String},
+		{"Round", reflect.Int},
+		{"Epoch", reflect.Uint64},
+		{"RequestedModel", reflect.String},
+		{"Effort", reflect.String},
 	}
 	rt := reflect.TypeFor[execution.Start]()
 	if rt.NumField() != len(want) {
@@ -538,7 +545,7 @@ func TestR2MissingOrBrokenRepoFailsWithoutCreating(t *testing.T) {
 // root itself, and an outside regular file) and requires an error with no
 // writes anywhere.
 func TestR2SymlinkedExecutionsNeverEscapes(t *testing.T) {
-	name := fmt.Sprintf("%s-a1.start.json", r2ID)
+	name := r2ID + "-a1.start.json"
 	cases := map[string]func(t *testing.T, repo, outside string) string{
 		"outside dir with decoy": func(t *testing.T, _, outside string) string {
 			if err := os.WriteFile(filepath.Join(outside, name), []byte("decoy"), 0o600); err != nil {
