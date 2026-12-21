@@ -76,13 +76,14 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 - [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
 - [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
 
-### Release
+### Later: release and adaptive math
 
-The release items were planned for after a successful Step 4. They wait for that or for an owner decision.
+These items were planned for after a successful Step 4. They wait for that or for an owner decision.
 
 - [x] Push the repository to GitHub. `origin/main` is at `2a40408`.
 - [ ] Add a release workflow for the five build targets, with provenance.
 - [ ] Finalize the logo in light and dark variants.
+- [ ] Wave C math once real outcome data exists: adaptive routing, reviewer diversity, `kvasir dream` compaction and nociception path hooks ([CS-05](docs/COLD-BACKLOG.md#cs-05), [vocabulary B-02](docs/VOCABULARY.md#b-candidates-from-biology)).
 
 <a id="b-measure-repeated-runs-across-projects"></a>
 
@@ -138,7 +139,7 @@ Run this comparison on selected fixes across projects. Use isolated experimental
 Each summary keeps the decision, the evidence and who did the work.
 
 - **Stack.** Go with `CGO_ENABLED=0`: one static binary for macOS, Linux and Windows, goroutines and `context` for the watcher, build-tagged file locks (`flock`, `LockFileEx`), race tests and native fuzzing. Dependencies are the standard library plus at most one pure-Go TOML or YAML parser.
-- **Where the math fits.** The design math was introduced in three waves. Wave A shaped the specification and the TLA+ model: scopes, epochs, lease caps, drain and reset, the evidence lattice and event fields. Wave B became pure Go packages with property and fuzz tests: lattice operations, the leaky gate, backpressure and scope coloring. Wave C waits for real outcome data: adaptive routing, reviewer diversity, `kvasir dream` compaction and nociception path hooks ([CS-05](docs/COLD-BACKLOG.md#cs-05), [vocabulary B-02](docs/VOCABULARY.md#b-candidates-from-biology)). See the [formal model](docs/FORMAL-MODEL.md).
+- **Where the math fits.** The design math was introduced in three waves. Wave A shaped the specification and the TLA+ model: scopes, epochs, lease caps, drain and reset, the evidence lattice and event fields. Wave B became pure Go packages with property and fuzz tests: lattice operations, the leaky gate, backpressure and scope coloring. Wave C is still open (see [Later](#later-release-and-adaptive-math)). See the [formal model](docs/FORMAL-MODEL.md).
 - **Step 1 · Protocol specification.** [`spec/PROTOCOL-V2.md`](spec/PROTOCOL-V2.md) froze the handoff tuple, state machine, settlement guards, event schema and `kvasir.toml` format as `0.1.2` on 19 December 2026. Revision `0.1.3` (21 December 2026) pins rework bases, rebases deadlines and separates binary review triggers from line counts. It is in review.
 - **Step 2 · TLA+ model check.** Gemini (Antigravity) model-checked the lease and epoch kernel: 6 safety and 5 liveness configurations, with 20 single-guard mutation controls that fail as expected. Cross-family findings were folded into `0.1.1` and `0.1.2`. See the [TLA+ report](docs/TLA-REPORT.md) and [`spec/tla/`](spec/tla/).
 - **Step 3 · Go CLI.** A static binary implements all 14 protocol verbs plus `init`, `watch`, `status`, `doctor` and `prune`. It has race, fuzz, property and lint checks and validates traces against the state machine. The reference oracle (GR-24) was deferred.
