@@ -384,8 +384,52 @@ func checkWriteDisjointness(stmID model.StimulusID, req DelegateRequest, all []m
 // Claim sweeps expired leases (committed regardless of claim outcome, KV-12/L4)
 // and claims the highest-WSJF eligible ready handoff for actor (KV-12..KV-14).
 func (b *Bus) Claim(ctx context.Context, actor model.FamilyID) (model.Handoff, error) {
-	var claimed model.Handoff
-	err := b.withBusLock(ctx, func() error {
+	// Serialize setup of the same epoch across processes without blocking renewals.
+	lock, err := b.store.acquireLock(ctx, "claim.lock", b.busLockWait, nil)
+	if err != nil {
+		return model.Handoff{}, err
+	}
+	defer releaseLock(lock)
+	var candidate, claimed model.Handoff
+	err = b.selectClaim(ctx, actor, func(_ *model.Bus, _ model.Config, _ []model.Handoff, h *model.Handoff) error {
+		candidate = *h
+		return nil
+	})
+	if err != nil {
+		return claimed, err
+	}
+	branch := worktreeBranch(candidate.Stm, candidate.ID, candidate.ClaimEpoch+1)
+	start := worktreeStart(candidate)
+	if err := b.git.CreateWorktree(ctx, branch, start); err != nil {
+		return claimed, err
+	}
+	committing := false
+	err = b.selectClaim(ctx, actor, func(state *model.Bus, cfg model.Config, all []model.Handoff, h *model.Handoff) error {
+		if h.ID != candidate.ID || h.ClaimEpoch != candidate.ClaimEpoch || worktreeStart(*h) != start {
+			return errConflict("KV-12", "claim selection changed during worktree creation")
+		}
+		committing = true // From here a failed commit may still be replayed.
+		return b.commitClaim(state, cfg, actor, all, h, &claimed)
+	})
+	if !committing {
+		if removeErr := b.git.RemoveWorktree(ctx, branch); removeErr == nil {
+			_ = b.git.DeleteRef(ctx, targetRef(branch))
+		}
+	}
+	return claimed, err
+}
+
+func worktreeStart(h model.Handoff) model.CommitHash {
+	if h.DeliveredCommit != nil {
+		return *h.DeliveredCommit
+	}
+	return h.BaseCommit
+}
+
+type claimSelection func(*model.Bus, model.Config, []model.Handoff, *model.Handoff) error
+
+func (b *Bus) selectClaim(ctx context.Context, actor model.FamilyID, selectFn claimSelection) error {
+	return b.withBusLock(ctx, func() error {
 		state, err := b.store.loadBus()
 		if err != nil {
 			return err
@@ -410,19 +454,11 @@ func (b *Bus) Claim(ctx context.Context, actor model.FamilyID) (model.Handoff, e
 		if state.LastNowNs < state.DrainUntilNs {
 			return errConflict("KV-16", "cannot claim during metastable drain window")
 		}
-		return b.claimBestReady(ctx, &state, cfg, actor, all, &claimed)
+		return b.claimBestReady(&state, cfg, actor, all, selectFn)
 	})
-	return claimed, err
 }
 
-func (b *Bus) claimBestReady(
-	ctx context.Context,
-	state *model.Bus,
-	cfg model.Config,
-	actor model.FamilyID,
-	all []model.Handoff,
-	out *model.Handoff,
-) error {
+func (b *Bus) claimBestReady(state *model.Bus, cfg model.Config, actor model.FamilyID, all []model.Handoff, selectFn claimSelection) error {
 	stimuli, err := b.store.listStimuli()
 	if err != nil {
 		return err
@@ -437,7 +473,10 @@ func (b *Bus) claimBestReady(
 	if idx < 0 {
 		return errNotFound("KV-12", "no eligible ready handoff for family %q", actor)
 	}
-	h := &all[idx]
+	return selectFn(state, cfg, all, &all[idx])
+}
+
+func (b *Bus) commitClaim(state *model.Bus, cfg model.Config, actor model.FamilyID, all []model.Handoff, h, out *model.Handoff) error {
 	now := state.LastNowNs
 	h.Status = model.HandoffClaimed
 	h.ClaimedBy = famPtr(actor)
@@ -447,14 +486,6 @@ func (b *Bus) claimBestReady(
 	h.LeaseExpiresAtNs = int64Ptr(exp)
 	h.RenewCount = 0
 
-	startCommit := h.BaseCommit
-	if h.DeliveredCommit != nil {
-		startCommit = *h.DeliveredCommit
-	}
-	branch := worktreeBranch(h.Stm, h.ID, h.ClaimEpoch)
-	if err := b.git.CreateWorktree(ctx, branch, startCommit); err != nil {
-		return err
-	}
 	wip, famWIP := computeWIP(h.Stm, all)
 	rank := slices.Index(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
 	ev := b.baseEvent(state, model.VerbClaim, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffReady)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
@@ -612,7 +643,11 @@ type DeliverRequest struct {
 func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, error) {
 	var out model.Handoff
 	var pruneBranch string
-	err := b.withBusLock(ctx, func() error {
+	diff, prior, err := b.prepareDelivery(ctx, req)
+	if err != nil {
+		return out, err
+	}
+	err = b.withBusLock(ctx, func() error {
 		state, err := b.store.loadBus()
 		if err != nil {
 			return err
@@ -628,11 +663,7 @@ func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, e
 		if err := requireHolderFence(h, req.Actor, req.Epoch); err != nil {
 			return err
 		}
-		if err := validateDeliverVerdict(h.Kind, req.Verdict); err != nil {
-			return err
-		}
-		diff, err := b.checkDeliverGitGuards(ctx, cfg, h, req.DeliveredCommit)
-		if err != nil {
+		if err := checkDeliverScope(cfg, h, prior, diff); err != nil {
 			return err
 		}
 		return b.commitDeliver(&state, cfg, &h, req, diff, &out, &pruneBranch)
@@ -644,11 +675,8 @@ func (b *Bus) Deliver(ctx context.Context, req DeliverRequest) (model.Handoff, e
 	return out, err
 }
 
-func (b *Bus) checkDeliverGitGuards(ctx context.Context, cfg model.Config, h model.Handoff, delivered model.CommitHash) (DiffSummary, error) {
-	prev := h.BaseCommit
-	if h.DeliveredCommit != nil {
-		prev = *h.DeliveredCommit
-	}
+func (b *Bus) deliveryDiff(ctx context.Context, h model.Handoff, delivered model.CommitHash) (DiffSummary, error) {
+	prev := worktreeStart(h)
 	ok, err := b.git.IsAncestor(ctx, prev, delivered)
 	if err != nil {
 		return DiffSummary{}, err
@@ -656,17 +684,20 @@ func (b *Bus) checkDeliverGitGuards(ctx context.Context, cfg model.Config, h mod
 	if !ok {
 		return DiffSummary{}, errConflict("KV-17", "delivered_commit %s does not descend from %s", delivered, prev)
 	}
-	diff, err := b.git.Diff(ctx, h.BaseCommit, delivered)
-	if err != nil {
-		return DiffSummary{}, err
+	return b.git.Diff(ctx, h.BaseCommit, delivered)
+}
+
+func checkDeliverScope(cfg model.Config, h, prior model.Handoff, diff DiffSummary) error {
+	if h.BaseCommit != prior.BaseCommit || worktreeStart(h) != worktreeStart(prior) {
+		return errConflict("KV-17", "delivery base changed during diff")
 	}
 	if !model.ScopeContainsAllFiles(h.WriteScope, diff.TouchedWrite) {
-		return DiffSummary{}, errConflict("KV-17", "touched_write escapes write_scope (reworkers must not merge integration)")
+		return errConflict("KV-17", "touched_write escapes write_scope (reworkers must not merge integration)")
 	}
 	if h.Kind.IsReview() && (!diff.AddedOnly || !model.TestPathsMatchAllFiles(cfg.Verify.TestPaths, diff.AllChangedFiles)) {
-		return DiffSummary{}, errConflict("KV-17", "review commit may only add files (status A) under verify.test_paths")
+		return errConflict("KV-17", "review commit may only add files (status A) under verify.test_paths")
 	}
-	return diff, nil
+	return nil
 }
 
 func (b *Bus) commitDeliver(
@@ -864,4 +895,24 @@ func findSettledVerifyForParent(all []model.Handoff, parent *model.Handoff) *mod
 		}
 	}
 	return nil
+}
+
+func (b *Bus) prepareDelivery(ctx context.Context, req DeliverRequest) (DiffSummary, model.Handoff, error) {
+	var prior model.Handoff
+	err := b.withBusLock(ctx, func() error {
+		h, err := b.store.loadHandoff(req.ID)
+		if err != nil {
+			return err
+		}
+		if err := requireHolderFence(h, req.Actor, req.Epoch); err != nil {
+			return err
+		}
+		prior = h
+		return validateDeliverVerdict(h.Kind, req.Verdict)
+	})
+	if err != nil {
+		return DiffSummary{}, prior, err
+	}
+	diff, err := b.deliveryDiff(ctx, prior, req.DeliveredCommit)
+	return diff, prior, err
 }

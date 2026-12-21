@@ -55,7 +55,7 @@ type GitRepo interface {
 	Diff(ctx context.Context, base, tip model.CommitHash) (DiffSummary, error)
 	MergeInWorktree(ctx context.Context, base model.CommitHash, others []model.CommitHash) (MergeResult, error)
 	UpdateRef(ctx context.Context, ref string, commit model.CommitHash) error
-	CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error
+	PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error)
 	WorktreesWithRef(ctx context.Context, ref string) ([]string, error)
 	CreateWorktree(ctx context.Context, branch string, base model.CommitHash) error
 	RemoveWorktree(ctx context.Context, branch string) error

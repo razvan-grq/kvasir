@@ -276,19 +276,30 @@ func (g *GitAdapter) UpdateRef(ctx context.Context, ref string, commit model.Com
 // CASUpdateRef atomically advances a KV-05-allowed ref from expected to next.
 // For the configured target branch, it refuses if any worktree currently has that exact ref checked out (GR-81).
 func (g *GitAdapter) CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error {
-	if err := g.validateAllowedRef(ref); err != nil {
+	update, err := g.PrepareCASUpdateRef(ctx, ref, expected, next)
+	if err != nil {
 		return err
+	}
+	return update()
+}
+
+// PrepareCASUpdateRef inspects checkouts before the short locked ref update.
+func (g *GitAdapter) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
+	if err := g.validateAllowedRef(ref); err != nil {
+		return nil, err
 	}
 	if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
 		if err := g.requireRefFree(ctx, ref); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected))
-	if err != nil {
-		return fmt.Errorf("git cas update-ref %s: %w", ref, err)
-	}
-	return nil
+	return func() error {
+		_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected))
+		if err != nil {
+			return fmt.Errorf("git cas update-ref %s: %w", ref, err)
+		}
+		return nil
+	}, nil
 }
 
 // WorktreesWithRef returns paths of all git worktrees whose HEAD is attached to the exact full ref
@@ -374,10 +385,12 @@ func (g *GitAdapter) CreateWorktree(ctx context.Context, branch string, base mod
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	if _, err := os.Stat(dir); err == nil {
-		return nil
+	if _, err := os.Lstat(dir); err == nil {
+		return fmt.Errorf("refusing to reuse existing worktree %s", dir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	_, err := g.runGit(ctx, g.repoDir, "worktree", "add", "-B", branch, dir, string(base))
+	_, err := g.runGit(ctx, g.repoDir, "worktree", "add", "-b", branch, dir, string(base))
 	if err != nil {
 		return fmt.Errorf("git worktree add %s: %w", branch, err)
 	}

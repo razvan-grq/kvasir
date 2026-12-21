@@ -256,3 +256,7 @@ func defaultTestConfig() model.Config {
 		},
 	}
 }
+
+func (g *fakeGit) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
+	return func() error { return g.CASUpdateRef(ctx, ref, expected, next) }, nil
+}

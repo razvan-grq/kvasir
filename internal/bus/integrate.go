@@ -57,6 +57,7 @@ type runTimings struct {
 
 func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.FamilyID) (settleSnapshot, error) {
 	var snap settleSnapshot
+	var all []model.Handoff
 	err := b.withBusLock(ctx, func() error {
 		state, err := b.store.loadBus()
 		if err != nil {
@@ -74,7 +75,7 @@ func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.
 		if err != nil {
 			return err
 		}
-		all, err := b.store.listHandoffs(false)
+		all, err = b.store.listHandoffs(false)
 		if err != nil {
 			return err
 		}
@@ -85,9 +86,12 @@ func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.
 		if err := checkSettleGuards(state, stm, h, h0, actor, all); err != nil {
 			return err
 		}
-		snap, err = b.buildSettleSnapshot(ctx, state, cfg, stm, h, h0, all)
-		return err
+		snap = buildSettleSnapshot(state, cfg, stm, h, h0, all)
+		return nil
 	})
+	if err == nil {
+		snap.evidenceStale, err = b.computeEvidenceStale(ctx, snap.h, all)
+	}
 	return snap, err
 }
 
@@ -123,21 +127,16 @@ func checkSettleGuards(
 	return nil
 }
 
-func (b *Bus) buildSettleSnapshot(
-	ctx context.Context,
+func buildSettleSnapshot(
 	state model.Bus,
 	cfg model.Config,
 	stm model.Stimulus,
 	h model.Handoff,
 	h0 model.CommitHash,
 	all []model.Handoff,
-) (settleSnapshot, error) {
+) settleSnapshot {
 	overlapsRisk := model.ScopesOverlap(h.WriteScope, cfg.RiskPaths) ||
 		model.ScopeOverlapsAnyPath(cfg.RiskPaths, h.TouchedWrite)
-	stale, err := b.computeEvidenceStale(ctx, h, all)
-	if err != nil {
-		return settleSnapshot{}, err
-	}
 	return settleSnapshot{
 		state:         state,
 		cfg:           cfg,
@@ -148,8 +147,7 @@ func (b *Bus) buildSettleSnapshot(
 		h0:            h0,
 		reviewCommits: model.ApprovingReviewCommits(h, all),
 		overlapsRisk:  overlapsRisk,
-		evidenceStale: stale,
-	}, nil
+	}
 }
 
 func (b *Bus) isPeerStale(ctx context.Context, h, peer model.Handoff) (bool, error) {
@@ -391,6 +389,7 @@ func (b *Bus) commitGreenSettle(
 }
 
 type landSnapshot struct {
+	updateTarget func() error
 	state        model.Bus
 	cfg          model.Config
 	stm          model.Stimulus
@@ -415,6 +414,12 @@ func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.Fami
 		if err != nil {
 			// GR-20: transient git error releases both locks without escalating stimulus.
 			return err
+		}
+		if outcome == landGreen {
+			snap.updateTarget, err = b.prepareTarget(ctx, targetRef(snap.state.TargetBranch), snap.targetHead, merged)
+			if err != nil {
+				return err
+			}
 		}
 		return b.landPhase2(ctx, snap, actor, merged, outcome, holdoutPassed, timings, &out)
 	})
@@ -640,7 +645,7 @@ func (b *Bus) applyLandOutcome(
 		return nil
 	}
 	if outcome == landGreen {
-		return b.commitGreenLand(ctx, state, stm, snap, actor, merged, holdoutPassed, timings, all, out)
+		return b.commitGreenLand(state, stm, snap, actor, merged, holdoutPassed, timings, all, out)
 	}
 	// Red sync land: escalate if slice_count >= max_slices_per_stimulus, else advance integration & set failed_land_commit.
 	if stm.SliceCount >= snap.cfg.Limits.MaxSlicesPerStimulus {
@@ -654,7 +659,6 @@ func (b *Bus) applyLandOutcome(
 }
 
 func (b *Bus) commitGreenLand(
-	ctx context.Context,
 	state *model.Bus,
 	stm *model.Stimulus,
 	snap landSnapshot,
@@ -666,15 +670,15 @@ func (b *Bus) commitGreenLand(
 	out *model.Stimulus,
 ) error {
 	ref := targetRef(state.TargetBranch)
-	if err := b.requireRefNotCheckedOut(ctx, ref); err != nil {
-		return err
+	if ref != targetRef(snap.state.TargetBranch) {
+		return errConflict("KV-19", "target branch changed")
 	}
 	stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: nil}
 	if err := b.store.saveStimulus(*stm); err != nil {
 		return err
 	}
 	// B-4: single ref update (target_branch only); integration & tested_commit stay at I.
-	if err := b.git.CASUpdateRef(ctx, ref, snap.targetHead, merged); err != nil {
+	if err := snap.updateTarget(); err != nil {
 		var refused *RefUpdateRefusedError
 		if errors.As(err, &refused) {
 			return b.clearPendingRefusal(stm, refused)
@@ -782,4 +786,16 @@ func (b *Bus) commitRedLand(
 func ValidateFamilyRegistered(cfg model.Config, actor model.FamilyID) bool {
 	_, ok := cfg.Families[actor]
 	return ok
+}
+
+func (b *Bus) prepareTarget(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
+	if err := b.requireRefNotCheckedOut(ctx, ref); err != nil {
+		return nil, err
+	}
+	update, err := b.git.PrepareCASUpdateRef(ctx, ref, expected, next)
+	var refused *RefUpdateRefusedError
+	if errors.As(err, &refused) {
+		return nil, refCheckoutConflict(refused.Ref, refused.Holders, refused.Err)
+	}
+	return update, err
 }

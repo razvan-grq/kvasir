@@ -244,3 +244,14 @@ func TestGitAdapterMergeConflictDetection(t *testing.T) {
 		t.Fatal("expected option-like revision to be rejected")
 	}
 }
+
+func TestClaimSetupRejectsExistingWorktree(t *testing.T) {
+	_, ga, base := initTestRepo(t)
+	const branch = "kvasir/STM-1/H-1/e1"
+	if err := ga.CreateWorktree(t.Context(), branch, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := ga.CreateWorktree(t.Context(), branch, base); err == nil {
+		t.Fatal("accepted stale claim directory")
+	}
+}

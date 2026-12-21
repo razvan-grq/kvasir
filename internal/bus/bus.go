@@ -275,6 +275,27 @@ func (b *Bus) loadConfig(ctx context.Context, targetBranch string) (model.Config
 // withBusLock acquires bus.lock, runs pending_head recovery (KV-03), and executes fn.
 // Never call withBusLock from inside another withBusLock.
 func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
+	var checked ancestryCheck
+	for {
+		err := b.lockedAttempt(ctx, &checked, fn)
+		if !errors.Is(err, errCheckAncestry) {
+			return err
+		}
+		checked.applied, err = b.git.IsAncestor(ctx, checked.commit, checked.head)
+		if err != nil {
+			return fmt.Errorf("recover pending land: %w", err)
+		}
+	}
+}
+
+type ancestryCheck struct {
+	commit, head model.CommitHash
+	applied      bool
+}
+
+var errCheckAncestry = errors.New("pending land requires ancestry check")
+
+func (b *Bus) lockedAttempt(ctx context.Context, checked *ancestryCheck, fn func() error) error {
 	f, err := b.store.acquireLock(ctx, busLockName, b.busLockWait, nil)
 	if err != nil {
 		return err
@@ -283,7 +304,7 @@ func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
 	if err := b.store.replayTxnIfPresent(); err != nil {
 		return err
 	}
-	if err := b.recoverPendingHeads(ctx); err != nil {
+	if err := b.recoverPendingHeads(ctx, checked); err != nil {
 		return err
 	}
 	return fn()
@@ -301,7 +322,7 @@ func (b *Bus) withMergeLock(ctx context.Context, fn func() error) error {
 }
 
 // recoverPendingHeads completes or clears any non-null stm.pending_head on entering bus.lock (KV-03).
-func (b *Bus) recoverPendingHeads(ctx context.Context) error {
+func (b *Bus) recoverPendingHeads(ctx context.Context, checked *ancestryCheck) error {
 	if b.git == nil {
 		return nil
 	}
@@ -313,14 +334,14 @@ func (b *Bus) recoverPendingHeads(ctx context.Context) error {
 		if stimuli[i].PendingHead == nil {
 			continue
 		}
-		if err := b.recoverOneStimulus(ctx, &stimuli[i]); err != nil {
+		if err := b.recoverOneStimulus(ctx, &stimuli[i], checked); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus) error {
+func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus, checked *ancestryCheck) error {
 	ph := stm.PendingHead
 	head, err := b.git.Head(ctx, ph.Ref)
 	if err != nil {
@@ -329,10 +350,11 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus) error
 	txn := newTxn()
 	applied := head == ph.Commit
 	if !applied && ph.Ref != integrationRef(stm.ID) && ph.HandoffID == nil {
-		applied, err = b.git.IsAncestor(ctx, ph.Commit, head)
-		if err != nil {
-			return fmt.Errorf("recover pending land for %s: %w", stm.ID, err)
+		if checked.commit != ph.Commit || checked.head != head {
+			checked.commit, checked.head = ph.Commit, head
+			return errCheckAncestry
 		}
+		applied = checked.applied
 	}
 	if applied {
 		if err := b.completePendingCommit(txn, stm, ph); err != nil {

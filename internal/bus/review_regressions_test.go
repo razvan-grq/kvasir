@@ -268,7 +268,11 @@ func TestGR21TxnCrashRecoveryAndGR22EvidenceStale(t *testing.T) {
 	}
 
 	// GR-22: H-2 delegated AFTER H-1 settled (H-1 commit is ancestor of H-2 base) -> evidence_stale=false.
+	b.git = lockProbe{probeGit: git, b: b, t: t}
 	assertEvidenceStaleFalseAfterSettledBase(t, b, git)
+	if _, err := b.Land(ctx, "STM-1", "claude"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertEvidenceStaleFalseAfterSettledBase(t *testing.T, b *Bus, git *probeGit) {
@@ -353,4 +357,8 @@ func TestGR36TornEventTailRecovery(t *testing.T) {
 	if _, err := b.ValidateTraceFile(ctx); err != nil {
 		t.Fatalf("GR-36: ValidateTraceFile failed after repair: %v", err)
 	}
+}
+
+func (g *probeGit) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
+	return func() error { return g.CASUpdateRef(ctx, ref, expected, next) }, nil
 }

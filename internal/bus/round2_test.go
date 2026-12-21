@@ -127,11 +127,73 @@ func TestPendingLandAdvancedTarget(t *testing.T) {
 	}
 	stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: "landed"}
 	g.heads[stm.PendingHead.Ref] = "descendant"
+	b.git = lockProbe{probeGit: g, b: b, t: t}
 	if err := b.store.saveStimulus(stm); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := b.Status(t.Context())
 	if err != nil || snap.Stimuli[0].Status != model.StimulusSettled {
 		t.Fatalf("lost landed target: %v", err)
+	}
+}
+
+type lockProbe struct {
+	*probeGit
+	b      *Bus
+	t      *testing.T
+	onDiff func()
+}
+
+func (g lockProbe) unlocked(op string) {
+	f, err := g.b.store.root.Open(busLockName)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer releaseLock(f)
+	if ok, err := tryFlock(f); !ok || err != nil {
+		g.t.Fatalf("%s holds bus.lock: %v", op, err)
+	}
+}
+
+func (g lockProbe) CreateWorktree(context.Context, string, model.CommitHash) error {
+	g.unlocked("worktree add")
+	return nil
+}
+
+func (g lockProbe) IsAncestor(ctx context.Context, a, d model.CommitHash) (bool, error) {
+	g.unlocked("merge-base")
+	return g.probeGit.IsAncestor(ctx, a, d)
+}
+
+func (g lockProbe) WorktreesWithRef(ctx context.Context, ref string) ([]string, error) {
+	g.unlocked("worktree list")
+	return g.probeGit.WorktreesWithRef(ctx, ref)
+}
+
+func (g lockProbe) Diff(ctx context.Context, a, d model.CommitHash) (DiffSummary, error) {
+	g.unlocked("diff")
+	if g.onDiff != nil {
+		g.onDiff()
+	}
+	return g.probeGit.Diff(ctx, a, d)
+}
+
+func TestUnlockedGitAndStaleDelivery(t *testing.T) {
+	b, _, g := openProbeBus(t)
+	ctx := t.Context()
+	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
+	probe := lockProbe{probeGit: g, b: b, t: t}
+	b.git = probe
+	h := claimFixture(t, b, "H-1")
+	g.diffWrite = []string{"H-1.go"}
+	probe.onDiff = func() {
+		if _, err := b.Release(ctx, h.ID, "gemini", h.ClaimEpoch, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.git = probe
+	_, err := b.Deliver(ctx, DeliverRequest{ID: h.ID, Actor: "gemini", Epoch: h.ClaimEpoch, DeliveredCommit: "d1", Evidence: model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}})
+	if err == nil {
+		t.Fatal("stale delivery committed")
 	}
 }
