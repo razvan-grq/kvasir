@@ -996,8 +996,10 @@ func TestLaunchForTierPrecedence(t *testing.T) {
 }
 
 func TestAttemptDiagnosticRecordsLaunch(t *testing.T) {
-	e := Entry{InvocationID: "inv", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1",
-		Launch: LaunchOptions{Tier: 3, Model: "big", Effort: "high"}}
+	e := Entry{
+		InvocationID: "inv", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1",
+		Launch: LaunchOptions{Tier: 3, Model: "big", Effort: "high"},
+	}
 	now := time.Now()
 	d := buildAttemptDiagnostic(e, 1, false, now, now, ExecResult{Started: true}, false, "owner_exit_ok")
 	if d.Tier != 3 || d.Model != "big" || d.Effort != "high" {

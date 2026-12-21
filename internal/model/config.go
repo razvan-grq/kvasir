@@ -437,11 +437,11 @@ func (c Config) validateRolesAndCapabilities() error {
 	return nil
 }
 
-func (capCfg CapabilityConfig) validateHints(tag Capability) error {
-	if capCfg.Tier != TierUnset && !capCfg.Tier.Valid() {
-		return fmt.Errorf("capabilities.%s.tier must be 1, 2 or 3 (got %d)", tag, capCfg.Tier)
+func (c CapabilityConfig) validateHints(tag Capability) error {
+	if c.Tier != TierUnset && !c.Tier.Valid() {
+		return fmt.Errorf("capabilities.%s.tier must be 1, 2 or 3 (got %d)", tag, c.Tier)
 	}
-	if capCfg.MinEvidence != nil && !capCfg.MinEvidence.Valid() {
+	if c.MinEvidence != nil && !c.MinEvidence.Valid() {
 		return fmt.Errorf("capabilities.%s.min_evidence is invalid", tag)
 	}
 	return nil

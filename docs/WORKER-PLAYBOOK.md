@@ -73,7 +73,7 @@ After its claim, `kvasir wake-worker` picks the tier in this order: `--tier`, th
 
 The chosen tier's values go to the CLI: `--model`/`--effort` for `claude` and `agy`, and `--model` plus `--config model_reasoning_effort="…"` for `codex`. A missing tier or field keeps the CLI's default. `--model` and `--effort` on `wake-worker` override one value for every turn of that wake. The worker sees its tier in `KVASIR_TIER`, and the attempt diagnostic records `tier`, `model` and `effort`.
 
-Values are passed verbatim. Kvasir rejects only values that start with `-` or contain characters outside letters, digits and `._:/@[]-`. Each CLI accepts its own effort names and rejects unknown ones when it runs. A worker uses the other tiers of its family for its subagents (see [self-orchestration](../.agents/skills/self-orchestration/SKILL.md)).
+Values are passed verbatim. Kvasir rejects only values that start with `-` or contain characters outside letters, digits and `._:/@[]-`. Each CLI accepts its own effort names and rejects unknown ones when it runs. When delegating within its family, a worker can use a tier at or below its own.
 
 ## 6. Manual Takeover, Escalation & Exit
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
