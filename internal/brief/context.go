@@ -400,33 +400,18 @@ func VerifyReportAgainstBus(
 	if !ok || h.Stm != stm {
 		return fmt.Errorf("report tuple rejected: handoff %s is not delegated under %s", hid, stm)
 	}
-	if matchesAcceptedDelivery(h, round, epoch, commit) {
-		return nil
-	}
-	if allowPriorRejection && matchesReworkRejection(h, round, epoch, commit) {
+	if matchesDelivery(h, round, epoch, commit) && (allowPriorRejection || !isSettledRejection(h)) {
 		return nil
 	}
 	return fmt.Errorf("report tuple rejected: (%s, r%d, e%d, %s) does not match accepted bus delivery", hid, round, epoch, commit)
 }
 
-func matchesAcceptedDelivery(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
-	if h.Status != model.HandoffDelivered && h.Status != model.HandoffSettled {
-		return false
-	}
-	if h.DeliveredCommit == nil || *h.DeliveredCommit != commit {
-		return false
-	}
-	return h.Round == round && h.ClaimEpoch == epoch
+func matchesDelivery(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
+	return (h.Status == model.HandoffDelivered || h.Status == model.HandoffSettled) && h.DeliveredCommit != nil && *h.DeliveredCommit == commit && h.Round == round && h.ClaimEpoch == epoch
 }
 
-func matchesReworkRejection(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
-	if !h.Kind.IsReview() || h.Status != model.HandoffSettled || h.Verdict == nil || *h.Verdict != model.VerdictReject {
-		return false
-	}
-	if h.DeliveredCommit == nil || *h.DeliveredCommit != commit {
-		return false
-	}
-	return h.Round == round && h.ClaimEpoch == epoch
+func isSettledRejection(h model.Handoff) bool {
+	return h.Status == model.HandoffSettled && h.Kind.IsReview() && h.Verdict != nil && *h.Verdict == model.VerdictReject
 }
 
 func findHandoff(list []model.Handoff, id model.HandoffID) (model.Handoff, bool) {

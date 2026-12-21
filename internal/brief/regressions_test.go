@@ -95,6 +95,9 @@ func TestVerifyReportAgainstBus(t *testing.T) {
 	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-DELIV", 1, 2, c1, false); err == nil {
 		t.Fatal("GR-48: superseded epoch must be rejected")
 	}
+	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-REJ", 1, 2, c2, false); err == nil {
+		t.Fatal("settled rejection matched without permission")
+	}
 	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-REJ", 1, 2, c2, true); err != nil {
 		t.Fatalf("GR-48: prior rejecting review should pass when allowPriorRejection=true: %v", err)
 	}
