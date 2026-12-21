@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -150,6 +151,9 @@ func (s *store) snapshot() (Snapshot, error) {
 func Inspect(ctx context.Context, dir string) (Snapshot, []byte, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
+		if _, parentErr := os.Stat(filepath.Dir(dir)); parentErr != nil {
+			return Snapshot{}, nil, parentErr
+		}
 		return Snapshot{}, nil, errConfig("NOT_INITIALIZED", "repository is not initialized")
 	}
 	if err != nil {

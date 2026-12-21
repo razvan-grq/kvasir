@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +16,7 @@ import (
 
 func TestInspectionBeforeInit(t *testing.T) {
 	repo := setupGitRepo(t)
-	requireInspectionFailure(t, repo, bus.ExitConfig, "not initialized", "kvasir init --branch main")
+	requireInspectionFailure(t, repo, bus.ExitConfig, "not initialized", "kvasir init --branch main", strconv.Quote(repo))
 	if _, err := os.Stat(filepath.Join(repo, ".kvasir")); !os.IsNotExist(err) {
 		t.Fatal("inspection initialized repo")
 	}
@@ -29,7 +31,7 @@ func TestInspectionPendingRecovery(t *testing.T) {
 			mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
 			file := seedPendingRecovery(t, repo, kind)
 			before := captureBusAndSessionFiles(t, repo)
-			requireInspectionFailure(t, repo, bus.ExitConflict, "Run kvasir doctor", "unconfirmed", "STM-1")
+			requireInspectionFailure(t, repo, bus.ExitConflict, "Run kvasir doctor", "unconfirmed", "STM-1", strconv.Quote(repo))
 			if !maps.Equal(before, captureBusAndSessionFiles(t, repo)) {
 				t.Fatal("inspection changed stored state")
 			}
@@ -74,6 +76,7 @@ func requireInspectionFailure(t *testing.T, repo string, want int, parts ...stri
 			if err := json.Unmarshal([]byte(out), &env); err != nil || diag != "" || env.Status != "error" {
 				t.Errorf("bad envelope %s %s", out, diag)
 			}
+			out = env.Error.Message + " " + env.Error.Fix + " " + fmt.Sprint(env.Data)
 		} else if out != "" {
 			t.Errorf("unexpected stdout %q", out)
 		}
@@ -83,4 +86,9 @@ func requireInspectionFailure(t *testing.T, repo string, want int, parts ...stri
 			}
 		}
 	}
+}
+
+func TestInspectionMissingRepo(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "absent")
+	requireInspectionFailure(t, repo, bus.ExitInternal, "--repo", repo)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"time"
 
@@ -54,22 +55,29 @@ func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
 	}
 	snap, trace, err := bus.Inspect(ctx, filepath.Join(opts.repo, ".kvasir"))
 	if err != nil {
-		return inspectionFailure(p, snap, err, false)
+		return inspectionFailure(p, opts.repo, snap, err, false)
 	}
 	ga := worktree.NewGitAdapter(opts.repo, snap.Bus.TargetBranch)
 	view := buildStatusView(ctx, opts.repo, trace, ga, snap)
 	return p.ok(view, formatStatusHuman(view), view.Progress.NextAction)
 }
 
-func inspectionFailure(p printer, snap bus.Snapshot, err error, setup bool) int {
-	fix := defaultFixHint(bus.ExitCodeOf(err))
-	var data map[string]any
+func inspectionHint(repo string, err error) string {
 	switch {
 	case bus.IsKind(err, bus.KindConfig):
-		fix = "Run kvasir init --branch main to initialize this repository."
+		return fmt.Sprintf("Run kvasir init --branch main from %q with KVASIR_REPO unset.", cleanRepoPath(repo))
 	case bus.IsKind(err, bus.KindConflict):
-		fix = "Run kvasir doctor (without --setup) to complete recovery, then repeat this check."
+		return fmt.Sprintf("Run kvasir doctor (without --setup) from %q with KVASIR_REPO unset to complete recovery, then repeat this check.", cleanRepoPath(repo))
+	case errors.Is(err, fs.ErrNotExist):
+		return "Check the --repo path and the repository's .kvasir directory."
+	default:
+		return defaultFixHint(bus.ExitCodeOf(err))
 	}
+}
+
+func inspectionFailure(p printer, repo string, snap bus.Snapshot, err error, setup bool) int {
+	fix := inspectionHint(repo, err)
+	var data map[string]any
 	if setup {
 		checks := newSetupChecks()
 		checks.record("inspection", fix)
@@ -87,6 +95,9 @@ func inspectionFailure(p printer, snap bus.Snapshot, err error, setup bool) int 
 				_, _ = fmt.Fprintf(p.stderr, "  stimulus %s status=%s\n", stm.ID, stm.Status)
 			}
 		}
+	}
+	if e, ok := errors.AsType[*bus.Error](err); ok {
+		return p.reportError(e.ExitCode(), jsonErrorBody{Code: e.Rule, Message: e.Msg, Fix: fix, Transient: e.Kind == bus.KindLockBusy}, data)
 	}
 	return p.failWithData(err, fix, data)
 }

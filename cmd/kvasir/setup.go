@@ -57,7 +57,7 @@ func checkSetup(ctx context.Context, opts globalOpts) int {
 	dir := filepath.Join(opts.repo, ".kvasir")
 	snap, _, err := bus.Inspect(ctx, dir)
 	if err != nil {
-		return inspectionFailure(p, snap, err, true)
+		return inspectionFailure(p, opts.repo, snap, err, true)
 	}
 	target := snap.Bus.TargetBranch
 	ga := worktree.NewGitAdapter(opts.repo, target)
