@@ -23,7 +23,7 @@ That run showed that agents can handle rejection and rework on their own under t
 - **Share context.** Agents exchange [source snapshots, briefs and reports](docs/examples/context/) without reading each other’s private session files. Reviewers start fresh and examine the task and diff before the implementer’s rationale.
 - **Review and land.** The owner can request rework or a tiebreaker. When the required reviews and checks pass, `settle` integrates the change and `land` advances the local target branch. Publishing remains a separate decision.
 
-The [frozen protocol](spec/PROTOCOL-V2.md) defines the coordination rules. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
+The [protocol specification](spec/PROTOCOL-V2.md) defines the coordination rules. Version 0.1.3 is in review. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
 
 ## Run the offline demo
 
@@ -60,7 +60,7 @@ git switch -c operator
 kvasir doctor --setup
 ```
 
-Stop on any error. Keep `main` free in every worktree through landing. Setup checks committed configuration, executable paths, worktree access and branch availability offline. It leaves permissions and quota unknown. Follow the [worker playbook](docs/WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight-gr-58) to scope access to this trial’s worktree, Git metadata, shared context, Kvasir commands and test. Avoid blanket permission grants.
+Stop on any error. Keep `main` free in every worktree through landing. Setup checks committed configuration, executable paths, worktree access and branch availability offline. It leaves permissions and quota unknown. Follow the [worker playbook](docs/WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight) to scope access to this trial’s worktree, Git metadata, shared context, Kvasir commands and test. Avoid blanket permission grants.
 
 The worker and the integration check both run `printf 'hello\n' | cmp - hello.txt` in a POSIX shell. This requires `cmp` on PATH and accepts exactly `hello` followed by one LF.
 
@@ -85,15 +85,21 @@ kvasir session list
 
 Check for `H-0001`, its epoch and worktree. Run the diff command printed by `status` and check for untracked files with `git -C <worktree> status --short`. A completed sweep alone does not confirm delivery. Stop here before another sweep wakes the owner. Ctrl-C cancels a running sweep. Wait for the watcher and workers to exit, inspect any outstanding claim and save useful changes before cleanup. Return with `cd "$src"`, verify `printf '%s\n' "$trial"` and remove only that disposable directory when finished.
 
-### Current limits
+## Current limits
 
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
 - The live run used macOS on Apple silicon. Windows cross-compilation passed. Windows runtime behavior remains unverified, and cleanup of descendant processes is unsupported there.
 - The watcher has automated recovery tests. A full multi-process crash during integration or landing still needs a live test.
+- There is no continuous integration yet. Checks run locally.
+
+## Current priorities
+
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 is in progress. It covers CI with native Windows tests, a deterministic end-to-end test of an interrupted delivery, documentation cleanup and a recheck of an external review's findings. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 
 - [CLI](cmd/kvasir/) and [Go packages](internal/) implement the protocol, Git integration, watcher and provider adapters.
+- The [documentation index](docs/README.md) says which documents describe current behavior and which are historical records or design background.
 - [Protocol notes](docs/PROTOCOL-NOTES.md) describe assumptions and trade-offs. The [formal model](spec/tla/) includes the verification scripts.
 - The [measurement format and validator](spec/measurements/README.md) support local trial records.
 - [Workspace rules](AGENTS.md) describe how agents contribute to Kvasir.
