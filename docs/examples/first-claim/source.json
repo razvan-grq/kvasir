@@ -1,0 +1,6 @@
+{
+  "stm": "STM-0001",
+  "provenance": "Local first-claim exercise",
+  "owner_objective": "Add a one-line greeting in hello.txt.",
+  "acceptance_cases": ["The only changed file is hello.txt containing hello followed by a newline."]
+}

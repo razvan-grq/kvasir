@@ -25,18 +25,63 @@ That run showed that agents can handle rejection and rework on their own under t
 
 The [frozen protocol](spec/PROTOCOL-V2.md) defines the coordination rules. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
 
-## Explore the prototype
+## Run the offline demo
 
-With Git and Go 1.27.5 or later, run these commands from the repository root to inspect the CLI without starting any agents.
+From a clean clone, use Git and Go 1.27.5 to build the CLI. The first build may download Go modules. With Git and Kvasir already on your PATH, just run `kvasir demo`. The demo needs no network, accounts or provider tools and spends no tokens.
 
 ```sh
-go run ./cmd/kvasir help
-go run ./cmd/kvasir version
+# From the clone root, in a POSIX shell
+export GOTOOLCHAIN=go1.27.5 GOWORK=off
+CGO_ENABLED=0 go build -o bin/kvasir ./cmd/kvasir
+export PATH="$PWD/bin:$PATH"
+kvasir demo
 ```
 
-For a live trial, start in a disposable repository and read the [worker playbook](docs/WORKER-PLAYBOOK.md). You’ll need to configure `kvasir.toml`, authorize the provider CLIs, check their permissions, and test fresh and resumed sessions.
+The watcher sends simulated providers into real Git worktrees. Look for a failed greeting test, rejection, rework, fresh approval, the local `main` diff and `doctor: OK`. The trace is in the printed directory under `repo/.kvasir/events.jsonl`. Ctrl-C stops the run. After inspecting the result or a failure, remove only the printed `kvasir-demo-…` directory.
 
-**Before landing**, switch off the target branch in every worktree, including the primary checkout. Keep it free until `land` finishes.
+## Start one live claim
+
+Use the same shell and clone. Install the `codex` and `claude` CLIs on PATH. The [example configuration](docs/examples/first-claim/kvasir.toml) assigns implementation to Codex and ownership to Claude. Only Codex runs in this first sweep. **Live calls can incur charges and send repository content to the provider.** Use a disposable repo with no secrets, check your budget and authenticate Codex before the live step.
+
+```sh
+unset KVASIR_REPO
+src=$PWD
+example="$src/docs/examples/first-claim"
+trial=$(mktemp -d) && cd "$trial" || exit 1
+git init -b main
+git config user.name "Kvasir Trial"
+git config user.email "trial@local.invalid"
+cp "$example/kvasir.toml" .
+cp "$src/docs/WORKER-PLAYBOOK.md" GUIDE.md
+git add kvasir.toml GUIDE.md
+git commit -m "Seed trial"
+kvasir init --branch main
+git switch -c operator
+kvasir doctor --setup
+```
+
+Stop on any error. Keep `main` free in every worktree through landing. Setup checks committed configuration, executable paths, worktree access and branch availability offline. It leaves permissions and quota unknown. Follow the [worker playbook](docs/WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight-gr-58) to scope access to this trial’s worktree, Git metadata, shared context, Kvasir commands and test. Avoid blanket permission grants.
+
+Publish the [objective](docs/examples/first-claim/source.json) and [brief](docs/examples/first-claim/brief.json) before delegation. These commands are still offline.
+
+```sh
+kvasir open --stm STM-0001 --actor claude
+kvasir context publish-source --file "$example/source.json"
+kvasir context publish-brief --file "$example/brief.json"
+kvasir context check --stm STM-0001 --id H-0001 --kind implement
+kvasir delegate --stm STM-0001 --id H-0001 --dedupe first --actor claude --kind implement --cap core --write hello.txt
+kvasir status
+```
+
+When ready to spend tokens, run one sweep. The adapter claims the assignment. Do not claim it manually.
+
+```sh
+kvasir watch --once
+kvasir status
+kvasir session list
+```
+
+Check for `H-0001`, its epoch and worktree. Run the diff command printed by `status` and check for untracked files with `git -C <worktree> status --short`. A completed sweep alone does not confirm delivery. Stop here before another sweep wakes the owner. Ctrl-C cancels a running sweep. Wait for the watcher and workers to exit, inspect any outstanding claim and save useful changes before cleanup. Return with `cd "$src"`, verify `printf '%s\n' "$trial"` and remove only that disposable directory when finished.
 
 ### Current limits
 
