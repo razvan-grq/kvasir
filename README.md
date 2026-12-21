@@ -41,7 +41,7 @@ The watcher sends simulated providers into real Git worktrees. Look for a failed
 
 ## Start one live claim
 
-Use the same shell and clone. Install the `codex` and `claude` CLIs on PATH. The [example configuration](docs/examples/first-claim/kvasir.toml) assigns implementation to Codex and ownership to Claude. Only Codex runs in this first sweep. **Live calls can incur charges and send repository content to the provider.** Use a disposable repo with no secrets, check your budget and authenticate Codex before the live step.
+Use the same shell and clone. Install the `codex` and `claude` CLIs on PATH. The [example configuration](docs/examples/first-claim/kvasir.toml) assigns implementation to Codex and ownership to Claude. Claude plans and reviews on `claude-opus-5-6` at high effort, and implements on `claude-sonnet-5-6` at high effort when a role routes implementation to it. Codex uses its CLI defaults. Only Codex runs in this first sweep. **Live calls can incur charges and send repository content to the provider.** Use a disposable repo with no secrets, check your budget and authenticate Codex before the live step.
 
 ```sh
 unset KVASIR_REPO

@@ -26,7 +26,7 @@ func inspectFamilyWakeCmd(repoDir string, fam model.FamilyID, wakeCmd []string) 
 			detail:     fmt.Sprintf("executable %q configured in families.%s.wake_cmd was not found", wakeCmd[0], fam),
 		}
 	}
-	if provName, binOverride, ok := parseWakeWorkerCmd(fam, wakeCmd); ok {
+	if provName, binOverride, _, ok := parseWakeWorkerCmd(fam, wakeCmd); ok {
 		return inspectWakeWorkerTarget(repoDir, fam, provName, binOverride)
 	}
 	if script, ok := parseShellScriptArg(wakeCmd); ok && !fileExistsInRepo(repoDir, script) {
@@ -67,13 +67,34 @@ func inspectWakeWorkerTarget(repoDir string, fam model.FamilyID, provName, binOv
 	return launcherCheck{usesWakeWorker: true, hasBinOverride: binOverride != ""}
 }
 
-func parseWakeWorkerCmd(fam model.FamilyID, wakeCmd []string) (string, string, bool) {
+func parseWakeWorkerCmd(fam model.FamilyID, wakeCmd []string) (string, string, session.LaunchOptions, bool) {
+	if len(wakeCmd) == 0 {
+		return "", "", session.LaunchOptions{}, false
+	}
 	opts, rest, code := parseGlobalArgs(wakeCmd[1:], io.Discard, io.Discard)
 	if code >= 0 || len(rest) == 0 || rest[0] != "wake-worker" {
-		return "", "", false
+		return "", "", session.LaunchOptions{}, false
 	}
-	provider, bin, _, ok := parseWakeFlags(opts, rest[1:])
-	return cmp.Or(provider, string(fam)), bin, ok
+	provider, bin, launch, ok := parseWakeFlags(opts, rest[1:])
+	return cmp.Or(provider, string(fam)), bin, launch, ok
+}
+
+// familyLaunchRemedy checks a wake-worker family's tiers, with any --model / --effort in
+// its wake_cmd applied, against the provider CLI's known model and effort names.
+// Families with other launchers are not checked.
+func familyLaunchRemedy(fam model.FamilyID, cfg model.FamilyConfig) string {
+	provName, bin, launch, ok := parseWakeWorkerCmd(fam, cfg.WakeCmd)
+	if !ok {
+		return ""
+	}
+	prov, err := session.BuiltinProvider(provName, bin)
+	if err != nil {
+		return ""
+	}
+	if err := session.ValidateFamilyLaunch(prov, fam, cfg, launch); err != nil {
+		return err.Error() + ". Correct families." + string(fam) + ".tiers in committed kvasir.toml or the flags in its wake_cmd"
+	}
+	return ""
 }
 
 func parseShellScriptArg(wakeCmd []string) (string, bool) {

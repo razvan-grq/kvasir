@@ -198,7 +198,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	if _, ok := resolveOwnerDecision(snap, ev, ctxDir); !ok {
 		return nil // stale wake hint — discard
 	}
-	if err := a.preflightBinary(); err != nil {
+	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
 	}
 	slotID, err := a.reserveFamilySlot(cfg, ev.Family, "owner:"+string(ev.Stm))
@@ -243,7 +243,7 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		return err
 	}
 	// GR-59: preflight known setup failures BEFORE claiming so reoffer budget is not burned.
-	if err := a.preflightBinary(); err != nil {
+	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
 	}
 	if err := a.preflightHintedBrief(ctx, ev); err != nil {
@@ -268,6 +268,15 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 		return err
 	}
 	return a.runAssigned(ctx, ev.Family, slotID, assigned, a.launchFor(cfg, ev.Family, &assigned))
+}
+
+// preflightLauncher checks the provider binary and the family's tier models and efforts
+// before any slot or claim is taken (GR-59).
+func (a *WorkerAdapter) preflightLauncher(cfg model.Config, family model.FamilyID) error {
+	if err := a.preflightBinary(); err != nil {
+		return err
+	}
+	return ValidateFamilyLaunch(a.provider, family, cfg.Families[family], a.override)
 }
 
 func (a *WorkerAdapter) preflightBinary() error {
