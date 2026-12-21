@@ -1,3 +1,4 @@
+// Command t1stub is a deterministic scripted provider executable for Step 1B end-to-end tests.
 package main
 
 import (
@@ -12,10 +13,16 @@ import (
 	"time"
 )
 
+const (
+	implReadySource = "package p\n\n// T1Ready reports whether the implementation is ready.\nfunc T1Ready() bool { return true }\n"
+	reviewTestSrc   = "package p\n\nimport \"testing\"\n\nfunc TestT1Control(t *testing.T) {\n\tif !T1Ready() {\n\t\tt.Fatal(\"expected T1Ready() to return true\")\n\t}\n}\n"
+)
+
 type readyMarker struct {
 	PID      int    `json:"pid"`
 	Commit   string `json:"commit"`
 	Worktree string `json:"worktree"`
+	Draft    string `json:"draft"`
 }
 
 type draftReport struct {
@@ -39,16 +46,15 @@ func main() {
 }
 
 func run() error {
-	mode := os.Getenv("KVASIR_T1_STUB_MODE")
-	switch mode {
+	switch mode := os.Getenv("KVASIR_T1_STUB_MODE"); mode {
 	case "interrupt-timeout":
-		return runInterrupt("foo.go", "package p\n\n// t1 partial implementation\n", true)
+		return runInterrupt("foo.go", "package p\n\n// T1Ready is partially implemented.\nfunc T1Ready() bool { return false }\n", true)
 	case "interrupt-exit":
-		return runInterrupt("foo.go", "package p\n\n// t1 exit-before-delivery\n", false)
+		return runInterrupt("foo.go", "package p\n\n// T1Ready is uncommitted-delivery work.\nfunc T1Ready() bool { return false }\n", false)
 	case "implement-deliver":
-		return runDeliver("foo.go", "package p\n\n// t1 completed implementation\n", "implement", "")
+		return runImplementDeliver()
 	case "verify-approve":
-		return runDeliver("foo_test.go", "package p\n\nimport \"testing\"\n\nfunc TestT1Control(t *testing.T) {}\n", "verify", "approve")
+		return runVerifyDeliver()
 	default:
 		return fmt.Errorf("unknown KVASIR_T1_STUB_MODE %q", mode)
 	}
@@ -59,12 +65,16 @@ func runInterrupt(fileName, content string, block bool) error {
 	if err != nil {
 		return err
 	}
-	draftPath := os.Getenv("KVASIR_T1_DRAFT_FILE")
-	if err := writeDraft(draftPath, commit, "prepared draft before publish/deliver"); err != nil {
+	draftPath, err := resolveDraftPath()
+	if err != nil {
+		return err
+	}
+	err = writeDraft(draftPath, commit, "prepared draft before publish/deliver", []string{"none"}, "draft", nil)
+	if err != nil {
 		return err
 	}
 	if readyPath := os.Getenv("KVASIR_T1_READY_FILE"); readyPath != "" {
-		if err := writeReadyMarker(readyPath, commit); err != nil {
+		if err := writeReadyMarker(readyPath, commit, draftPath); err != nil {
 			return err
 		}
 	}
@@ -72,20 +82,57 @@ func runInterrupt(fileName, content string, block bool) error {
 		_, _ = fmt.Fprintln(os.Stdout, `{"conversation_id":"t1-exit-conv","status":"SUCCESS"}`)
 		return nil
 	}
-	// Hold until watch --wake-timeout terminates the process; cap wait for safety.
-	timer := time.NewTimer(60 * time.Second)
-	defer timer.Stop()
-	<-timer.C
+	return waitForInterrupt()
+}
+
+func waitForInterrupt() error {
+	// Hold until watch --wake-timeout terminates the process group; cap wait for safety.
+	abortFile := os.Getenv("KVASIR_T1_ABORT_FILE")
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if abortFile != "" {
+			if _, err := os.Stat(abortFile); os.IsNotExist(err) {
+				return errors.New("abort file removed before timeout")
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	return errors.New("timed out waiting to be interrupted")
 }
 
-func runDeliver(fileName, content, kind, verdict string) error {
-	commit, err := commitChange(fileName, content, "t1 "+kind+" commit")
+func runImplementDeliver() error {
+	commit, err := commitChange("foo.go", implReadySource, "t1 implement commit")
 	if err != nil {
 		return err
 	}
-	draftPath := os.Getenv("KVASIR_T1_DRAFT_FILE")
-	if err := writeDraft(draftPath, commit, "t1 "+kind+" report"); err != nil {
+	testOut, testErr := runCmdOutput("go", "test", "-count=1", "./...")
+	if testErr != nil {
+		return fmt.Errorf("implement test failed: %w (%s)", testErr, testOut)
+	}
+	return publishAndDeliver("implement", commit, "", []string{"go test -count=1 ./..."}, testOut, nil)
+}
+
+func runVerifyDeliver() error {
+	commit, err := commitChange("foo_test.go", reviewTestSrc, "t1 verify commit")
+	if err != nil {
+		return err
+	}
+	testOut, testErr := runCmdOutput("go", "test", "-count=1", "./...")
+	verdict := "approve"
+	var findings []string
+	if testErr != nil {
+		verdict = "reject"
+		findings = []string{"T1_CONTROL_TEST_FAILED: " + testOut}
+	}
+	return publishAndDeliver("verify", commit, verdict, []string{"go test -count=1 ./..."}, testOut, findings)
+}
+
+func publishAndDeliver(kind, commit, verdict string, testsRun []string, results string, findings []string) error {
+	draftPath, err := resolveDraftPath()
+	if err != nil {
+		return err
+	}
+	if err := writeDraft(draftPath, commit, "t1 "+kind+" report", testsRun, results, findings); err != nil {
 		return err
 	}
 	kvasirBin := os.Getenv("KVASIR_T1_BIN")
@@ -95,6 +142,14 @@ func runDeliver(fileName, content, kind, verdict string) error {
 	if err := runKvasir(kvasirBin, "context", "publish-report", "--file", draftPath); err != nil {
 		return err
 	}
+	if err := deliverHandoff(kvasirBin, commit, verdict); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(os.Stdout, `{"session_id":"t1-%s-conv","conversation_id":"t1-%s-conv","status":"SUCCESS"}`+"\n", kind, kind)
+	return nil
+}
+
+func deliverHandoff(kvasirBin, commit, verdict string) error {
 	args := []string{
 		"deliver",
 		"--id", os.Getenv("KVASIR_HANDOFF_ID"),
@@ -107,21 +162,32 @@ func runDeliver(fileName, content, kind, verdict string) error {
 	if verdict != "" {
 		args = append(args, "--verdict", verdict)
 	}
-	if err := runKvasir(kvasirBin, args...); err != nil {
-		return err
+	return runKvasir(kvasirBin, args...)
+}
+
+func resolveDraftPath() (string, error) {
+	if p := os.Getenv("KVASIR_T1_DRAFT_FILE"); p != "" {
+		return p, nil
 	}
-	_, _ = fmt.Fprintf(os.Stdout, `{"session_id":"t1-%s-conv","conversation_id":"t1-%s-conv","status":"SUCCESS"}`+"\n", kind, kind)
-	return nil
+	name := os.Getenv("KVASIR_T1_DRAFT_NAME")
+	if name == "" {
+		return "", errors.New("KVASIR_T1_DRAFT_FILE or KVASIR_T1_DRAFT_NAME is required")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cwd, name), nil
 }
 
 func commitChange(fileName, content, msg string) (string, error) {
 	if err := os.WriteFile(fileName, []byte(content), 0o600); err != nil {
 		return "", err
 	}
-	if err := runCmd("git", "add", "--", fileName); err != nil {
+	if _, err := runCmdOutput("git", "add", "--", fileName); err != nil {
 		return "", err
 	}
-	if err := runCmd("git", "commit", "-q", "-m", msg, "--", fileName); err != nil {
+	if _, err := runCmdOutput("git", "commit", "-q", "-m", msg, "--", fileName); err != nil {
 		return "", err
 	}
 	out, err := exec.Command("git", "rev-parse", "HEAD").Output()
@@ -131,13 +197,13 @@ func commitChange(fileName, content, msg string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func writeDraft(path, commit, rationale string) error {
-	if path == "" {
-		return errors.New("KVASIR_T1_DRAFT_FILE is required")
-	}
+func writeDraft(path, commit, rationale string, testsRun []string, results string, findings []string) error {
 	round, epoch := 1, 1
 	_, _ = fmt.Sscanf(os.Getenv("KVASIR_ROUND"), "%d", &round)
 	_, _ = fmt.Sscanf(os.Getenv("KVASIR_EPOCH"), "%d", &epoch)
+	if findings == nil {
+		findings = []string{}
+	}
 	r := draftReport{
 		Stm:           os.Getenv("KVASIR_STM"),
 		HandoffID:     os.Getenv("KVASIR_HANDOFF_ID"),
@@ -145,10 +211,10 @@ func writeDraft(path, commit, rationale string) error {
 		Epoch:         epoch,
 		Commit:        commit,
 		Rationale:     rationale,
-		TestsRun:      []string{"stub:none"},
-		Results:       "ok",
+		TestsRun:      testsRun,
+		Results:       results,
 		Uncertainties: []string{},
-		Findings:      []string{},
+		Findings:      findings,
 	}
 	data, err := json.Marshal(r)
 	if err != nil {
@@ -157,12 +223,12 @@ func writeDraft(path, commit, rationale string) error {
 	return writeAtomic(path, data)
 }
 
-func writeReadyMarker(path, commit string) error {
+func writeReadyMarker(path, commit, draftPath string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(readyMarker{PID: os.Getpid(), Commit: commit, Worktree: cwd})
+	data, err := json.Marshal(readyMarker{PID: os.Getpid(), Commit: commit, Worktree: cwd, Draft: draftPath})
 	if err != nil {
 		return err
 	}
@@ -186,16 +252,19 @@ func runKvasir(bin string, args ...string) error {
 		full = append(full, "--repo", repo)
 	}
 	full = append(full, args...)
-	return runCmd(bin, full...)
+	_, err := runCmdOutput(bin, full...)
+	return err
 }
 
-func runCmd(bin string, args ...string) error {
+func runCmdOutput(bin string, args ...string) (string, error) {
 	cmd := exec.Command(bin, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s %v: %w (%s)", bin, args, err, strings.TrimSpace(buf.String()))
+	err := cmd.Run()
+	out := strings.TrimSpace(buf.String())
+	if err != nil {
+		return out, fmt.Errorf("%s %v: %w (%s)", bin, args, err, out)
 	}
-	return nil
+	return out, nil
 }
