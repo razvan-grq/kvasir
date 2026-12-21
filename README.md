@@ -88,9 +88,9 @@ Check for `H-0001`, its epoch and worktree. Run the diff command printed by `sta
 ## Current limits
 
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
-- The live run used macOS on Apple silicon. Windows cross-compilation passed. Windows runtime behavior remains unverified, and cleanup of descendant processes is unsupported there.
+- The live run used macOS on Apple silicon. On Windows, the native CLI, offline demo and selected tests passed on GitHub Actions. Live Windows providers remain unverified and descendant process cleanup is unsupported.
 - The watcher has automated recovery tests. A full multi-process crash during integration or landing still needs a live test.
-- The [CI workflow](.github/workflows/ci.yml) defines Linux and Windows jobs for pull requests and pushes to `main`. Reproduce the checks with [`sh scripts/ci-linux.sh`](scripts/ci-linux.sh) or [`bash scripts/ci-windows.sh`](scripts/ci-windows.sh) in Git Bash on Windows. The Windows script lists its test exclusions.
+- The [CI workflow](.github/workflows/ci.yml) defines Linux and Windows jobs for pull requests and pushes to `main` or `ci/**`. Reproduce the checks with [`sh scripts/ci-linux.sh`](scripts/ci-linux.sh) or [`bash scripts/ci-windows.sh`](scripts/ci-windows.sh) in Git Bash on Windows. The Windows script lists its test exclusions.
 
 ## Current priorities
 

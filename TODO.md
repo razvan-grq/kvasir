@@ -4,7 +4,7 @@ This file is the single public home for current work, the next planned steps and
 
 **Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the Step 1 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status on 21 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. Hosted CI results and native Windows behavior remain unverified.
+**Status on 21 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/50847942972) on `ae601e8`.
 
 <a id="step-1"></a>
 
@@ -12,10 +12,10 @@ This file is the single public home for current work, the next planned steps and
 
 The four parts started at `2a40408` and were coordinated manually. Each received an independent cross-family review.
 
-- [x] **1A · CI and Windows.** The [workflow](.github/workflows/ci.yml) runs Linux checks and a native Windows subset. Confirm both jobs on hosted runners and revisit exclusions after the first run ([CS-23](docs/COLD-BACKLOG.md#cs-23)).
-- [x] **1B · Interrupted delivery.** [Offline tests](cmd/kvasir/t1_interruption_test.go) exercise a worker that commits and drafts a report before stopping, plus a successful independent review through landing. Windows skips the process-group timeout under GR-56.
+- [x] **1A · CI and Windows.** The [workflow](.github/workflows/ci.yml) runs Linux checks and a native Windows subset. Windows coverage still excludes the session test package, POSIX fixtures and process-group timeout ([CS-23](docs/COLD-BACKLOG.md#cs-23)).
+- [x] **1B · Interrupted delivery.** [Offline tests](cmd/kvasir/t1_interruption_test.go) exercise a worker that commits and drafts a report before stopping, a successful independent review through landing and rejection of a broken implementation. Windows skips the process-group timeout under GR-56.
 - [x] **1C · Documentation.** The [index](docs/README.md) separates operating instructions, plans and historical evidence. Contributor guidance and licensing remain open ([CS-22](docs/COLD-BACKLOG.md#cs-22)).
-- [x] **1D · External audit.** All 33 findings were reassessed against `2a40408`. The baseline review counted 15 resolved, 11 partial, 6 open and 1 disputed. Some conclusions depend on acceptance and verification of protocol 0.1.3. The audit records stay local.
+- [x] **1D · External audit.** All 33 findings were reassessed against `2a40408`. The baseline review counted 15 resolved, 11 partial, 6 open and 1 disputed. After integration, CI and validator setup moved two open findings to partial. Some conclusions depend on acceptance and verification of protocol 0.1.3. The audit records stay local.
 
 ## Next steps · not started
 
