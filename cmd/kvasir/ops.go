@@ -209,6 +209,10 @@ func cmdPrune(ctx context.Context, opts globalOpts, args []string) int {
 			result.Pruned = append(result.Pruned, branch)
 		}
 	}
+	result.LaunchRecords, err = watch.PruneLaunchRecords(opts.repo, snap.Stimuli, dryRun)
+	if err != nil {
+		result.LaunchError = err.Error()
+	}
 	return result.print(p)
 }
 
@@ -218,14 +222,19 @@ type pruneSkip struct {
 }
 
 type pruneResult struct {
-	Pruned  []string    `json:"pruned"`
-	DryRun  bool        `json:"dry_run"`
-	Skipped []pruneSkip `json:"skipped"`
+	LaunchError   string      `json:"launch_error,omitzero"`
+	LaunchRecords int         `json:"launch_records"`
+	Pruned        []string    `json:"pruned"`
+	DryRun        bool        `json:"dry_run"`
+	Skipped       []pruneSkip `json:"skipped"`
 }
 
 func (r pruneResult) print(p printer) int {
-	summary := fmt.Sprintf("prune: %d terminal handoff worktrees (dry_run=%v)", len(r.Pruned), r.DryRun)
-	if len(r.Skipped) == 0 {
+	summary := fmt.Sprintf("prune: %d terminal handoff worktrees and %d launch records (dry_run=%v)", len(r.Pruned), r.LaunchRecords, r.DryRun)
+	if r.LaunchError != "" {
+		summary += "\nCould not finish pruning launch records: " + r.LaunchError
+	}
+	if len(r.Skipped) == 0 && r.LaunchError == "" {
 		return p.ok(r, summary, "")
 	}
 	var msg strings.Builder
@@ -233,7 +242,11 @@ func (r pruneResult) print(p printer) int {
 	for _, skip := range r.Skipped {
 		fmt.Fprintf(&msg, "\nskipped %s: %s", skip.Branch, skip.Reason)
 	}
-	return p.failWithData(&bus.Error{Kind: bus.KindConflict, Rule: "KV-05", Msg: msg.String()}, "Inspect skipped worktrees and save useful files. Use kvasir prune --force only to discard local changes in all terminal worktrees.", r)
+	fix := "Inspect skipped worktrees and save useful files. Use kvasir prune --force only to discard local changes in all terminal worktrees."
+	if r.LaunchError != "" {
+		fix = "Check access to .kvasir and inspect any skipped worktrees before retrying."
+	}
+	return p.failWithData(&bus.Error{Kind: bus.KindConflict, Rule: "KV-05", Msg: msg.String()}, fix, r)
 }
 
 func terminalBranches(all []model.Handoff) iter.Seq[string] {

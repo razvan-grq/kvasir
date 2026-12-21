@@ -6,9 +6,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -149,4 +151,45 @@ func (n ExecNotifier) observe(ctx context.Context, ev WakeEvent, result wakeResu
 	if saveErr := target.record(n.Dir, code); saveErr != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "save wake evidence: %v\n", saveErr)
 	}
+}
+
+// PruneLaunchRecords only removes records whose content and name agree on
+// the target. An unknown stimulus or malformed observation stays untouched.
+func PruneLaunchRecords(repo string, stimuli []model.Stimulus, dryRun bool) (int, error) {
+	terminal := make(map[model.StimulusID]bool, len(stimuli))
+	for i := range stimuli {
+		terminal[stimuli[i].ID] = stimuli[i].Status.IsTerminal()
+	}
+	root, err := os.OpenRoot(filepath.Join(repo, ".kvasir"))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	for _, entry := range entries {
+		if !terminalLaunch(root, entry, terminal) {
+			continue
+		}
+		if !dryRun {
+			if err := root.Remove(entry.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return count, err
+			}
+		}
+		count++
+	}
+	return count, nil
+}
+
+func terminalLaunch(root *os.Root, entry fs.DirEntry, terminal map[model.StimulusID]bool) bool {
+	name := entry.Name()
+	if !entry.Type().IsRegular() || !strings.HasPrefix(name, "launch-") || !strings.HasSuffix(name, ".json") {
+		return false
+	}
+	data, err := root.ReadFile(name)
+	var record launchRecord
+	return err == nil && json.Unmarshal(data, &record) == nil && terminal[record.Target.Stm] && record.Target.file() == name
 }
