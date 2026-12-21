@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -390,8 +391,19 @@ func (b *Bus) Claim(ctx context.Context, actor model.FamilyID) (model.Handoff, e
 		return model.Handoff{}, err
 	}
 	defer releaseLock(lock)
+	claimed, err := b.claimAttempt(ctx, actor)
+	if errors.Is(err, errClaimChanged) {
+		return b.claimAttempt(ctx, actor)
+	}
+	return claimed, err
+}
+
+var errClaimChanged = errConflict("KV-12", "claim selection changed during worktree creation")
+
+// Retry only a displaced selection, never an attempt that reached commitClaim.
+func (b *Bus) claimAttempt(ctx context.Context, actor model.FamilyID) (model.Handoff, error) {
 	var candidate, claimed model.Handoff
-	err = b.selectClaim(ctx, actor, func(_ *model.Bus, _ model.Config, _ []model.Handoff, h *model.Handoff) error {
+	err := b.selectClaim(ctx, actor, func(_ *model.Bus, _ model.Config, _ []model.Handoff, h *model.Handoff) error {
 		candidate = *h
 		return nil
 	})
@@ -406,7 +418,7 @@ func (b *Bus) Claim(ctx context.Context, actor model.FamilyID) (model.Handoff, e
 	committing := false
 	err = b.selectClaim(ctx, actor, func(state *model.Bus, cfg model.Config, all []model.Handoff, h *model.Handoff) error {
 		if h.ID != candidate.ID || h.ClaimEpoch != candidate.ClaimEpoch || worktreeStart(*h) != start {
-			return errConflict("KV-12", "claim selection changed during worktree creation")
+			return errClaimChanged
 		}
 		committing = true // From here a failed commit may still be replayed.
 		return b.commitClaim(state, cfg, actor, all, h, &claimed)
