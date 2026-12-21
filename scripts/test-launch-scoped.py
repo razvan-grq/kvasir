@@ -187,25 +187,34 @@ def rehearse(run):
     check_refusals(run / "repo")
     base = call("git", "rev-parse", "candidate")
     # Keep one watcher alive to preserve its wake deduplication between sweeps.
-    watcher = subprocess.Popen(["kvasir", "watch", "--interval", "250ms", "--max-retries", "1",
-                                "--wake-timeout", "45s"])
+    log = run / "watcher.log"
+    final_wake = "failed_settle" if os.environ.get("TEST_RED") else "land_ready"
+    with log.open("wb") as stream:
+        watcher = subprocess.Popen(["kvasir", "watch", "--interval", "250ms", "--max-retries", "1",
+                                    "--wake-timeout", "45s"], stderr=stream)
     try:
         deadline = time.monotonic() + 55
         while time.monotonic() < deadline:
             time.sleep(0.25)
             assert watcher.poll() is None
             state = json.loads(kv("--json", "status"))["data"]
-            # Wait through the final owner exit before cancelling the watcher.
+            # A diagnostic can appear while wake-worker is still finishing.
+            output = log.read_text()
+            if "exhausted" in output:
+                raise RuntimeError(output)
+            if f"handled wake {final_wake} for codex" not in output:
+                continue
             records = list((run / "repo/.kvasir/sessions/diagnostics").glob("*.json"))
             expected = 7 if os.environ.get("TEST_TIE") else 5
-            if len(records) >= expected:
-                assert all(json.loads(p.read_text())["exit_code"] == 0 for p in records)
-                break
+            assert len(records) == expected
+            assert all(json.loads(p.read_text())["exit_code"] == 0 for p in records)
+            break
         else:
             raise RuntimeError("watcher did not complete all expected turns")
     finally:
         watcher.send_signal(signal.SIGINT)
         watcher.wait(timeout=15)
+        sys.stderr.write(log.read_text())
     stimulus = state["Stimuli"][0]
     review = run / "repo/.kvasir/worktrees/kvasir__STM-1__V-1__e1"
     assert not list((run / "repo/.kvasir").glob("lint.*"))
