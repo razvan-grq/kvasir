@@ -505,16 +505,29 @@ func testExecutionPrivacy(t *testing.T) {
 	ids := listExecutionIDs(t, ad.primaryRepo)
 	execDir := filepath.Join(ad.primaryRepo, ".kvasir", "executions")
 	forbidden := []string{
-		"raw-prov-sid-999", "987654321", "12.34", "supersecret",
+		"raw-prov-sid-999", "12.34", "supersecret",
 		"sk-1234567890", "/private/secret/path", "prompt-secret-text",
 		"do H-A", "KVASIR_REPO", ad.primaryRepo,
 	}
-	for _, suffix := range []string{"-a1.start.json", "-a1.outcome.json"} {
-		raw, err := os.ReadFile(filepath.Join(execDir, ids[0]+suffix))
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertNoForbiddenSubstrings(t, suffix, raw, forbidden)
+	startRaw, err := os.ReadFile(filepath.Join(execDir, ids[0]+"-a1.start.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoForbiddenSubstrings(t, "-a1.start.json", startRaw, append(slices.Clone(forbidden), "987654321"))
+	outcomeRaw, err := os.ReadFile(filepath.Join(execDir, ids[0]+"-a1.outcome.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoForbiddenSubstrings(t, "-a1.outcome.json", outcomeRaw, forbidden)
+	if count := strings.Count(string(outcomeRaw), "987654321"); count != 1 {
+		t.Fatalf("expected 987654321 exactly once in v2 outcome usage total, got %d in %s", count, outcomeRaw)
+	}
+	got := mustReadAttempt(t, ad.primaryRepo, ids[0], 1)
+	if got.Usage == nil || got.Usage.TotalTokens == nil || *got.Usage.TotalTokens != 987654321 {
+		t.Fatalf("expected v2 usage total_tokens=987654321, got %+v", got.Usage)
+	}
+	if got.Usage.Coverage != execution.CoveragePartial || got.Usage.ReportedCostUSD != nil {
+		t.Fatalf("expected partial coverage and unknown reported cost, got %+v", got.Usage)
 	}
 }
 

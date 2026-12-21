@@ -45,6 +45,12 @@ type outcomeRecord struct {
 	Outcome
 }
 
+type outcomeV2Record struct {
+	SchemaVersion int `json:"schema_version"`
+	Outcome
+	Usage Usage `json:"usage"`
+}
+
 // WriteOutcome durably publishes one immutable JSON outcome record at
 // <repo>/.kvasir/executions/<invocation_id>-a<attempt>.outcome.json.
 // A matching valid start record must already exist. Publication uses a flushed
@@ -59,11 +65,36 @@ func WriteOutcome(repo string, o Outcome) error {
 	if err != nil {
 		return fmt.Errorf("marshal execution outcome: %w", err)
 	}
+	return writeOutcomeBytes(repo, o, data)
+}
+
+// WriteOutcomeWithUsage durably publishes one immutable versioned (schema_version=2)
+// outcome record carrying typed usage observations alongside the validated v1
+// Outcome base fields. Existing outcome records are never overwritten.
+func WriteOutcomeWithUsage(repo string, o Outcome, u Usage) error {
+	if err := validateOutcome(repo, o); err != nil {
+		return err
+	}
+	if err := validateUsage(u); err != nil {
+		return err
+	}
+	data, err := json.Marshal(outcomeV2Record{
+		SchemaVersion: outcomeSchemaVersionV2,
+		Outcome:       o,
+		Usage:         u,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal execution outcome v2: %w", err)
+	}
+	return writeOutcomeBytes(repo, o, data)
+}
+
+func writeOutcomeBytes(repo string, o Outcome, data []byte) error {
 	if err := checkRecordSize(data, "outcome"); err != nil {
 		return err
 	}
 	finalName := outcomeFileName(o.InvocationID, o.Attempt)
-	err = withExecutionsRoot(repo, false, func(execRoot *os.Root) error {
+	err := withExecutionsRoot(repo, false, func(execRoot *os.Root) error {
 		if _, err := readAndValidateStart(execRoot, o.InvocationID, o.Attempt); err != nil {
 			return err
 		}

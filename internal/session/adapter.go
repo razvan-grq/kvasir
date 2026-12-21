@@ -428,20 +428,21 @@ func (a *WorkerAdapter) prepareWorkerPrompt(family model.FamilyID, h model.Hando
 	return ctxDir, BuildImplementPrompt(h, family, src, br, ctxDir, wtDir), nil
 }
 
-// invokeWithRebuild preserves the legacy non-ledger wrapper used by the
-// existing TestSetChildPIDFailureKillsChild regression (which passes a
-// synthetic non-UUID InvocationID). Production paths (handleOwnerWake and
-// runAssigned) call invokeWithRebuildTracked directly.
-func (a *WorkerAdapter) invokeWithRebuild(
-	ctx context.Context,
-	entry Entry,
-	dir string,
-	ctxDir string,
-	ev watch.WakeEvent,
-	prompt string,
-	assigned *model.Handoff,
-) (bool, string, error) {
-	return a.invokeWithRebuildWithLedger(ctx, entry, dir, ctxDir, ev, prompt, assigned, nil, false)
+type attemptRun struct {
+	entry      Entry
+	dir        string
+	ctxDir     string
+	extraEnv   []string
+	ev         watch.WakeEvent
+	assigned   *model.Handoff
+	decision   *ownerDecision
+	attempt    int
+	rebuilt    bool
+	startAt    time.Time
+	finishAt   time.Time
+	res        ExecResult
+	assignedID string
+	lost       bool
 }
 
 func (a *WorkerAdapter) invokeWithRebuildTracked(
@@ -454,38 +455,6 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	assigned *model.Handoff,
 	decision *ownerDecision,
 ) (bool, string, error) {
-	return a.invokeWithRebuildWithLedger(ctx, entry, dir, ctxDir, ev, prompt, assigned, decision, true)
-}
-
-type attemptRun struct {
-	entry        Entry
-	dir          string
-	ctxDir       string
-	extraEnv     []string
-	ev           watch.WakeEvent
-	assigned     *model.Handoff
-	decision     *ownerDecision
-	attempt      int
-	rebuilt      bool
-	startAt      time.Time
-	finishAt     time.Time
-	res          ExecResult
-	assignedID   string
-	lost         bool
-	recordLedger bool
-}
-
-func (a *WorkerAdapter) invokeWithRebuildWithLedger(
-	ctx context.Context,
-	entry Entry,
-	dir string,
-	ctxDir string,
-	ev watch.WakeEvent,
-	prompt string,
-	assigned *model.Handoff,
-	decision *ownerDecision,
-	recordLedger bool,
-) (bool, string, error) {
 	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
 	if entry.Launch.Tier > 0 {
@@ -493,7 +462,7 @@ func (a *WorkerAdapter) invokeWithRebuildWithLedger(
 	}
 	run := &attemptRun{
 		entry: entry, dir: dir, ctxDir: ctxDir, extraEnv: extraEnv, ev: ev,
-		assigned: assigned, decision: decision, attempt: 1, recordLedger: recordLedger,
+		assigned: assigned, decision: decision, attempt: 1,
 	}
 	if diagRef, err := a.executeAttempt(ctx, run, prompt); err != nil {
 		return false, diagRef, err
@@ -511,11 +480,9 @@ func (a *WorkerAdapter) invokeWithRebuildWithLedger(
 
 func (a *WorkerAdapter) executeAttempt(ctx context.Context, run *attemptRun, prompt string) (string, error) {
 	run.startAt = time.Now().UTC()
-	if run.recordLedger {
-		if err := a.persistExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt); err != nil {
-			_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
-			return "", err
-		}
+	if err := a.persistExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt); err != nil {
+		_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
+		return "", err
 	}
 	res, assignedID, err := a.runOnce(ctx, run.entry, run.dir, run.extraEnv, prompt)
 	run.finishAt = time.Now().UTC()
@@ -526,9 +493,7 @@ func (a *WorkerAdapter) executeAttempt(ctx context.Context, run *attemptRun, pro
 	}
 	_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
 	diagRef := a.persistAttemptDiagnostic(run.entry, run.assigned, run.decision, run.attempt, run.rebuilt, run.startAt, run.finishAt, res, false, execution.ResultRunnerError)
-	if run.recordLedger {
-		a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, res, false, execution.ResultRunnerError)
-	}
+	a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, res, false, execution.ResultRunnerError)
 	return diagRef, err
 }
 
@@ -538,9 +503,7 @@ func (a *WorkerAdapter) tryRebuildAttempt(ctx context.Context, run *attemptRun) 
 		return false, false, "", nil
 	}
 	_ = a.persistAttemptDiagnostic(run.entry, run.assigned, run.decision, run.attempt, run.rebuilt, run.startAt, run.finishAt, run.res, true, execution.ResultSessionLostRebuilding)
-	if run.recordLedger {
-		a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, run.res, true, execution.ResultSessionLostRebuilding)
-	}
+	a.persistExecutionOutcome(run.entry, run.attempt, run.finishAt, run.res, true, execution.ResultSessionLostRebuilding)
 	if err := a.registry.ClearChildPID(run.entry.Key, run.entry.InvocationID); err != nil {
 		_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
 		return true, run.res.Started, "", err
@@ -563,7 +526,7 @@ func (a *WorkerAdapter) finishAttemptRun(ctx context.Context, run *attemptRun) (
 	return a.finishInvoke(
 		ctx, run.entry, run.ev, run.assigned, run.decision,
 		run.attempt, run.rebuilt, run.startAt, run.finishAt,
-		run.res, run.assignedID, run.lost, run.recordLedger,
+		run.res, run.assignedID, run.lost,
 	)
 }
 
@@ -579,7 +542,6 @@ func (a *WorkerAdapter) finishInvoke(
 	res ExecResult,
 	assignedID string,
 	lost bool,
-	recordLedger bool,
 ) (bool, string, error) {
 	// GR-66: never persist an extracted stdout ID from a failed turn; keep the stored mapping intact.
 	sessionID := ""
@@ -592,9 +554,7 @@ func (a *WorkerAdapter) finishInvoke(
 	_ = a.registry.Release(entry.Key, entry.InvocationID, sessionID)
 	outcome, postErr := a.evaluateAttemptOutcome(ctx, ev.Family, assigned, decision, res.Err)
 	diagRef := a.persistAttemptDiagnostic(entry, assigned, decision, attempt, rebuilt, startAt, finishAt, res, lost, outcome)
-	if recordLedger {
-		a.persistExecutionOutcome(entry, attempt, finishAt, res, lost, outcome)
-	}
+	a.persistExecutionOutcome(entry, attempt, finishAt, res, lost, outcome)
 	if res.Err != nil {
 		return res.Started, diagRef, res.Err
 	}

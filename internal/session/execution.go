@@ -96,8 +96,19 @@ func (a *WorkerAdapter) persistExecutionOutcome(
 		SessionLost:  sessionLost,
 		Result:       result,
 	}
-	if err := execution.WriteOutcome(a.primaryRepo, o); err != nil {
+	var usage *execution.Usage
+	if res.Started {
+		usage = extractExecutionUsage(a.provider.Name(), res.Stdout, entry.ProviderSessionID != "")
+	}
+	if err := writeExecutionOutcome(a.primaryRepo, o, usage); err != nil {
 		_, _ = fmt.Fprintf(a.logger, "session: failed to write execution outcome for %s attempt %d: %v\n",
 			entry.LogicalName, attempt, err)
 	}
+}
+
+func writeExecutionOutcome(repo string, o execution.Outcome, usage *execution.Usage) error {
+	if usage != nil {
+		return execution.WriteOutcomeWithUsage(repo, o, *usage)
+	}
+	return execution.WriteOutcome(repo, o)
 }

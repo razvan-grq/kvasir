@@ -13,12 +13,15 @@ import (
 
 const maxRecordBytes = 1 << 20
 
-// Attempt pairs an immutable start record with its optional outcome record.
-// A nil Outcome indicates unknown completion (for example, an in-flight or
-// interrupted attempt whose outcome was never persisted).
+// Attempt pairs an immutable start record with its optional outcome record
+// and optional v2 usage observations. A nil Outcome indicates unknown
+// completion (for example, an in-flight or interrupted attempt whose outcome
+// was never persisted). A nil Usage with a non-nil Outcome indicates a v1
+// outcome record with no persisted usage observation.
 type Attempt struct {
 	Start   Start
 	Outcome *Outcome
+	Usage   *Usage
 }
 
 // Complete reports whether an outcome record exists for this attempt.
@@ -42,11 +45,11 @@ func ReadAttempt(repo, invocationID string, attempt int) (Attempt, error) {
 		if err != nil {
 			return err
 		}
-		outcome, err := readOptionalOutcome(execRoot, invocationID, attempt)
+		outcome, usage, err := readOptionalOutcome(execRoot, invocationID, attempt)
 		if err != nil {
 			return err
 		}
-		out = Attempt{Start: start, Outcome: outcome}
+		out = Attempt{Start: start, Outcome: outcome, Usage: usage}
 		return nil
 	})
 	if err != nil {
@@ -87,30 +90,31 @@ func readAndValidateStart(execRoot *os.Root, invocationID string, attempt int) (
 	return rec.Start, nil
 }
 
-func readOptionalOutcome(execRoot *os.Root, invocationID string, attempt int) (*Outcome, error) {
+func readOptionalOutcome(execRoot *os.Root, invocationID string, attempt int) (*Outcome, *Usage, error) {
 	name := outcomeFileName(invocationID, attempt)
 	data, err := readRegularFile(execRoot, name, "outcome")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	rec, err := decodeOutcomeRecord(data, name)
+	outcome, usage, err := decodeOutcomeRecord(data, name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if rec.SchemaVersion != schemaVersion {
-		return nil, fmt.Errorf("unsupported outcome schema_version %d in %s", rec.SchemaVersion, name)
+	if err := validateOutcomeFields(outcome); err != nil {
+		return nil, nil, fmt.Errorf("invalid outcome record %s: %w", name, err)
 	}
-	if err := validateOutcomeFields(rec.Outcome); err != nil {
-		return nil, fmt.Errorf("invalid outcome record %s: %w", name, err)
+	if outcome.InvocationID != invocationID || outcome.Attempt != attempt {
+		return nil, nil, fmt.Errorf("outcome record %s key mismatch: got (%s, %d)", name, outcome.InvocationID, outcome.Attempt)
 	}
-	if rec.InvocationID != invocationID || rec.Attempt != attempt {
-		return nil, fmt.Errorf("outcome record %s key mismatch: got (%s, %d)", name, rec.InvocationID, rec.Attempt)
+	if usage != nil {
+		if err := validateUsage(*usage); err != nil {
+			return nil, nil, fmt.Errorf("invalid outcome usage in %s: %w", name, err)
+		}
 	}
-	o := rec.Outcome
-	return &o, nil
+	return &outcome, usage, nil
 }
 
 func readRegularFile(execRoot *os.Root, name, kind string) ([]byte, error) {
@@ -193,19 +197,111 @@ func decodeStartRecord(data []byte, name string) (startRecord, error) {
 	return rec, nil
 }
 
-func decodeOutcomeRecord(data []byte, name string) (outcomeRecord, error) {
+func decodeOutcomeRecord(data []byte, name string) (Outcome, *Usage, error) {
 	members, err := decodeSingleObjectMembers(data, name, "outcome")
 	if err != nil {
-		return outcomeRecord{}, err
+		return Outcome{}, nil, err
 	}
-	if err := checkOutcomeMemberKinds(members, name); err != nil {
-		return outcomeRecord{}, err
+	ver, err := readOutcomeSchemaVersion(members, name)
+	if err != nil {
+		return Outcome{}, nil, err
+	}
+	switch ver {
+	case schemaVersion:
+		return decodeOutcomeV1(data, members, name)
+	case outcomeSchemaVersionV2:
+		return decodeOutcomeV2(data, members, name)
+	default:
+		return Outcome{}, nil, fmt.Errorf("unsupported outcome schema_version %d in %s", ver, name)
+	}
+}
+
+func readOutcomeSchemaVersion(members map[string]jsontext.Value, name string) (int, error) {
+	raw, ok := members["schema_version"]
+	if !ok || raw.Kind() != '0' {
+		return 0, fmt.Errorf("malformed outcome record %s: invalid or missing field \"schema_version\"", name)
+	}
+	var ver int
+	if err := json.Unmarshal(raw, &ver); err != nil {
+		return 0, fmt.Errorf("malformed outcome record %s: invalid schema_version: %w", name, err)
+	}
+	return ver, nil
+}
+
+func decodeOutcomeV1(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, error) {
+	if err := checkOutcomeMemberKinds(members, name, 8); err != nil {
+		return Outcome{}, nil, err
 	}
 	var rec outcomeRecord
 	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
-		return outcomeRecord{}, fmt.Errorf("malformed outcome record %s: %w", name, err)
+		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
 	}
-	return rec, nil
+	return rec.Outcome, nil, nil
+}
+
+func decodeOutcomeV2(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, error) {
+	if err := checkOutcomeMemberKinds(members, name, 9); err != nil {
+		return Outcome{}, nil, err
+	}
+	rawUsage, ok := members["usage"]
+	if !ok || rawUsage.Kind() != '{' {
+		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: invalid or missing object \"usage\"", name)
+	}
+	if err := checkUsageRawMembers(rawUsage, name); err != nil {
+		return Outcome{}, nil, err
+	}
+	var rec outcomeV2Record
+	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
+		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
+	}
+	u := rec.Usage
+	return rec.Outcome, &u, nil
+}
+
+func checkUsageRawMembers(raw jsontext.Value, name string) error {
+	var members map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return fmt.Errorf("malformed outcome usage in %s: %w", name, err)
+	}
+	const wantFields = 12
+	if len(members) != wantFields {
+		return fmt.Errorf("malformed outcome usage in %s: got %d fields, want %d", name, len(members), wantFields)
+	}
+	if err := checkUsageStringAndCountKinds(members, name); err != nil {
+		return err
+	}
+	for _, field := range []string{
+		"input_tokens", "output_tokens", "cached_input_tokens",
+		"cache_creation_input_tokens", "reasoning_tokens", "total_tokens",
+	} {
+		got, ok := members[field]
+		if !ok {
+			return fmt.Errorf("malformed outcome usage in %s: missing field %q", name, field)
+		}
+		if err := checkNullableNonNegativeIntToken(got, field); err != nil {
+			return fmt.Errorf("malformed outcome usage in %s: %w", name, err)
+		}
+	}
+	costRaw, ok := members["reported_cost_usd"]
+	if !ok {
+		return fmt.Errorf("malformed outcome usage in %s: missing field \"reported_cost_usd\"", name)
+	}
+	if err := parseStrictCostToken(costRaw); err != nil {
+		return fmt.Errorf("malformed outcome usage in %s: %w", name, err)
+	}
+	return nil
+}
+
+func checkUsageStringAndCountKinds(members map[string]jsontext.Value, name string) error {
+	for k, wk := range map[string]jsontext.Kind{
+		"provider": '"', "coverage": '"', "attribution": '"',
+		"observed_events": '0', "rejected_events": '0',
+	} {
+		if got, ok := members[k]; !ok || got.Kind() != wk {
+			return fmt.Errorf("malformed outcome usage in %s: invalid or missing field %q", name, k)
+		}
+	}
+	return nil
 }
 
 func checkExactKinds(members map[string]jsontext.Value, want map[string]jsontext.Kind, name, kind string) error {
@@ -221,8 +317,7 @@ func checkExactKinds(members map[string]jsontext.Value, want map[string]jsontext
 	return nil
 }
 
-func checkOutcomeMemberKinds(members map[string]jsontext.Value, name string) error {
-	const wantFields = 8
+func checkOutcomeMemberKinds(members map[string]jsontext.Value, name string, wantFields int) error {
 	if len(members) != wantFields {
 		return fmt.Errorf("malformed outcome record %s: got %d fields, want %d", name, len(members), wantFields)
 	}
