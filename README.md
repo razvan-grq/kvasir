@@ -93,13 +93,24 @@ Use `kvasir usage` to see which provider calls started, which returned an outcom
 kvasir usage
 kvasir usage --stm STM-0001
 kvasir --json usage --stm STM-0001
+kvasir --json usage --identity --stm STM-0001
 ```
 
 Each attempt has a start record. A missing outcome means completion is unknown. A rebuild creates another attempt under the same invocation ID. Check both the provider exit code and the adapter result. A successful process exit alone cannot confirm that a worker delivered its work.
 
-The view distinguishes reported zeroes from missing counters. A v1 outcome has no usage data. A v2 outcome can report per-turn, cumulative or ambiguous usage. Adding these numbers across attempts can count the same work twice. A reported USD amount is the provider's observation. Kvasir does not estimate prices or calculate a bill.
+Add `--identity` to compare the requested and reported models. For example, a launch can request `sonnet` and report `claude-sonnet-5-6`. The top-level attempt field `provider` retains its original meaning, the bus family. The identity view separates that actor from the CLI harness, the executor and the service supplying inference. A model name alone cannot identify the service, the exact weights or an independent reviewer.
+
+Kvasir records the requested effort and whether a turn starts fresh, resumes or rebuilds a session. It fingerprints the prompt supplied to the adapter and the root-level `AGENTS.md` and `GUIDE.md` available in the launch directory. These SHA-256 values let you compare inputs. They cannot establish which files a provider read. Unavailable observations stay unknown. Keep these records local. Hashes can link repeated inputs.
+
+The default view omits identity details. With `--identity`, missing metadata from older attempts remains unknown. Kvasir reports a served model only when a Claude result names a single [recognized model](internal/session/identity.go). New model IDs stay unknown until added to that list. Requested model names with unsupported display characters and values that match credential or session ID patterns are withheld.
+
+The view distinguishes reported zeroes from missing counters. A v1 outcome has no usage data. A v2 outcome includes usage. A v3 outcome includes model observations and may also include usage. Check whether each observation is per-turn, cumulative or ambiguous. Adding these numbers across attempts can count the same work twice. A reported USD amount is the provider's observation. Kvasir does not estimate prices or calculate a bill.
 
 The command reads `.kvasir/executions/` without taking bus or merge locks, changing files or starting providers. An initialized repository with no records returns an empty view. Missing `.kvasir/` exits with code 78. A corrupt record, orphaned outcome or unsafe directory entry exits with code 5. Preserve the affected files for inspection before retrying.
+
+### Try a local model
+
+The optional [Ollama probe](docs/examples/ollama/README.md) runs a fixed synthetic request against a local server. It has no tools or bus role. It requires an installed model and a local-only backend.
 
 ## Current limits
 
@@ -110,7 +121,7 @@ The command reads `.kvasir/executions/` without taking bus or merge locks, chang
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 adds local execution records and the [usage view](#inspect-local-attempts-and-usage). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 added local execution records and the [usage view](#inspect-local-attempts-and-usage). Step 3 separates launch identity from observations and adds the standalone Ollama probe. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 

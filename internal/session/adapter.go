@@ -489,7 +489,7 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 
 func (a *WorkerAdapter) executeAttempt(ctx context.Context, run *attemptRun, prompt string) (string, error) {
 	run.startAt = time.Now().UTC()
-	if err := a.persistExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt); err != nil {
+	if err := a.persistExecutionStart(run, prompt); err != nil {
 		_ = a.registry.Release(run.entry.Key, run.entry.InvocationID, "")
 		return "", err
 	}

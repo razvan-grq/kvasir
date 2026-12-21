@@ -23,6 +23,7 @@ const (
 
 	usageStatusUnknownCompletion = "unknown_completion"
 	usageStatusAbsentV1          = "absent_v1"
+	usageStatusAbsent            = "absent"
 	usageStatusRecordedUnknown   = "recorded_unknown"
 	usageStatusObserved          = "observed"
 
@@ -58,6 +59,7 @@ type usageStimulusGroup struct {
 }
 
 type usageAttemptView struct {
+	Identity     *usageIdentity    `json:"identity,omitzero"`
 	InvocationID string            `json:"invocation_id"`
 	Attempt      int               `json:"attempt"`
 	Provider     string            `json:"provider"`
@@ -100,7 +102,7 @@ type usageCounterView struct {
 
 func cmdUsage(_ context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
-	filterStm, code := parseUsageFlags(opts, p, args)
+	flags, code := parseUsageFlags(opts, p, args)
 	if code >= 0 {
 		return code
 	}
@@ -108,7 +110,7 @@ func cmdUsage(_ context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return failUsageErr(p, err)
 	}
-	view, err := buildUsageView(attempts, filterStm)
+	view, err := buildUsageView(attempts, flags)
 	if err != nil {
 		return p.reportError(bus.ExitConflict, jsonErrorBody{
 			Code:    "INVALID_LEDGER",
@@ -119,30 +121,36 @@ func cmdUsage(_ context.Context, opts globalOpts, args []string) int {
 	return p.ok(view, formatUsageHuman(view), usageNextStep(view))
 }
 
-func parseUsageFlags(opts globalOpts, p printer, args []string) (string, int) {
-	var filterStm string
+type usageFlags struct {
+	stm      string
+	identity bool
+}
+
+func parseUsageFlags(opts globalOpts, p printer, args []string) (usageFlags, int) {
+	var flags usageFlags
 	var stmSet bool
 	fs := flag.NewFlagSet("kvasir usage", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&filterStm, "stm", "", "filter attempts by stimulus ID")
+	fs.BoolVar(&flags.identity, "identity", false, "show launch and reported identity")
+	fs.StringVar(&flags.stm, "stm", "", "filter attempts by stimulus ID")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return "", printUsageHelp(opts, p)
+			return usageFlags{}, printUsageHelp(opts, p)
 		}
-		return "", p.usageErr("invalid flag for usage command", "Run: kvasir usage --help")
+		return usageFlags{}, p.usageErr("invalid flag for usage command", "Run: kvasir usage --help")
 	}
 	if fs.NArg() != 0 {
-		return "", p.usageErr("usage accepts no positional arguments", "Run: kvasir usage --help")
+		return usageFlags{}, p.usageErr("usage accepts no positional arguments", "Run: kvasir usage --help")
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "stm" {
 			stmSet = true
 		}
 	})
-	if stmSet && !isValidSafeID(filterStm, maxUsageIDLen) {
-		return "", p.usageErr("invalid --stm ID: must start with ASCII alphanumeric and contain only letters, digits, '.', '_', or '-'", "Example: kvasir usage --stm STM-0001")
+	if stmSet && !isValidSafeID(flags.stm, maxUsageIDLen) {
+		return usageFlags{}, p.usageErr("invalid --stm ID: must start with ASCII alphanumeric and contain only letters, digits, '.', '_', or '-'", "Example: kvasir usage --stm STM-0001")
 	}
-	return filterStm, -1
+	return flags, -1
 }
 
 func printUsageHelp(opts globalOpts, p printer) int {
@@ -177,7 +185,8 @@ func failUsageErr(p printer, err error) int {
 	}
 }
 
-func buildUsageView(attempts []execution.Attempt, filterStm string) (usageView, error) {
+func buildUsageView(attempts []execution.Attempt, flags usageFlags) (usageView, error) {
+	filterStm := flags.stm
 	view := usageView{
 		FilterStm:   filterStm,
 		Groups:      []usageStimulusGroup{},
@@ -191,6 +200,9 @@ func buildUsageView(attempts []execution.Attempt, filterStm string) (usageView, 
 		}
 		if filterStm != "" && av.Stm != filterStm {
 			continue
+		}
+		if flags.identity {
+			av.Identity = describeIdentity(attempts[i])
 		}
 		grp := getOrCreateGroup(byStm, av.Stm)
 		grp.Attempts = append(grp.Attempts, av)
@@ -223,6 +235,9 @@ func buildAttemptView(att execution.Attempt) (usageAttemptView, error) {
 		av.Completion = usageCompletionRecorded
 		av.Outcome = buildOutcomeView(*att.Outcome)
 		av.UsageStatus = usageStatusAbsentV1
+		if att.ObservedIdentity != nil {
+			av.UsageStatus = usageStatusAbsent
+		}
 	}
 	if att.Usage != nil {
 		av.Usage = buildUsageCounterView(*att.Usage)

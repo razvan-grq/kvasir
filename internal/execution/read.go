@@ -13,15 +13,20 @@ import (
 
 const maxRecordBytes = 1 << 20
 
-// Attempt pairs an immutable start record with its optional outcome record
-// and optional v2 usage observations. A nil Outcome indicates unknown
-// completion (for example, an in-flight or interrupted attempt whose outcome
-// was never persisted). A nil Usage with a non-nil Outcome indicates a v1
-// outcome record with no persisted usage observation.
+// Attempt pairs an immutable start record with its optional outcome record,
+// optional v2/v3 usage observations, optional v2 launch identity observations,
+// and optional v3 observed identity observations. A nil Outcome indicates
+// unknown completion (for example, an in-flight or interrupted attempt whose
+// outcome was never persisted). A nil Usage with a non-nil Outcome indicates a
+// v1 outcome record or a v3 outcome record with null usage. A nil
+// LaunchIdentity indicates a v1 start record. A nil ObservedIdentity indicates
+// an absent, v1, or v2 outcome record.
 type Attempt struct {
-	Start   Start
-	Outcome *Outcome
-	Usage   *Usage
+	Start            Start
+	Outcome          *Outcome
+	Usage            *Usage
+	LaunchIdentity   *LaunchIdentity
+	ObservedIdentity *ObservedIdentity
 }
 
 // Complete reports whether an outcome record exists for this attempt.
@@ -41,15 +46,21 @@ func ReadAttempt(repo, invocationID string, attempt int) (Attempt, error) {
 	}
 	var out Attempt
 	err := withExecutionsRoot(repo, false, func(execRoot *os.Root) error {
-		start, err := readAndValidateStart(execRoot, invocationID, attempt)
+		start, launch, err := readAndValidateStart(execRoot, invocationID, attempt)
 		if err != nil {
 			return err
 		}
-		outcome, usage, err := readOptionalOutcome(execRoot, invocationID, attempt)
+		outcome, usage, observed, err := readOptionalOutcome(execRoot, invocationID, attempt)
 		if err != nil {
 			return err
 		}
-		out = Attempt{Start: start, Outcome: outcome, Usage: usage}
+		out = Attempt{
+			Start:            start,
+			Outcome:          outcome,
+			Usage:            usage,
+			LaunchIdentity:   launch,
+			ObservedIdentity: observed,
+		}
 		return nil
 	})
 	if err != nil {
@@ -65,56 +76,77 @@ func isExecDirNotFound(err error) bool {
 	return errors.Is(err, errExecutionsDirMissing)
 }
 
-func readAndValidateStart(execRoot *os.Root, invocationID string, attempt int) (Start, error) {
+func readAndValidateStart(execRoot *os.Root, invocationID string, attempt int) (Start, *LaunchIdentity, error) {
 	name := startFileName(invocationID, attempt)
 	data, err := readRegularFile(execRoot, name, "start")
 	if err != nil {
 		if isStartNotFound(err) {
-			return Start{}, fmt.Errorf("%w: %s: %w", ErrStartNotFound, name, err)
+			return Start{}, nil, fmt.Errorf("%w: %s: %w", ErrStartNotFound, name, err)
 		}
-		return Start{}, err
+		return Start{}, nil, err
 	}
-	rec, err := decodeStartRecord(data, name)
+	start, launch, err := decodeStartRecord(data, name)
 	if err != nil {
-		return Start{}, err
+		return Start{}, nil, err
 	}
-	if rec.SchemaVersion != schemaVersion {
-		return Start{}, fmt.Errorf("unsupported start schema_version %d in %s", rec.SchemaVersion, name)
+	if err := validateStartFields(start); err != nil {
+		return Start{}, nil, fmt.Errorf("invalid start record %s: %w", name, err)
 	}
-	if err := validateStartFields(rec.Start); err != nil {
-		return Start{}, fmt.Errorf("invalid start record %s: %w", name, err)
+	if start.InvocationID != invocationID || start.Attempt != attempt {
+		return Start{}, nil, fmt.Errorf("start record %s key mismatch: got (%s, %d)", name, start.InvocationID, start.Attempt)
 	}
-	if rec.InvocationID != invocationID || rec.Attempt != attempt {
-		return Start{}, fmt.Errorf("start record %s key mismatch: got (%s, %d)", name, rec.InvocationID, rec.Attempt)
+	if launch != nil {
+		if err := validateLaunchIdentity(*launch); err != nil {
+			return Start{}, nil, fmt.Errorf("invalid start launch_identity in %s: %w", name, err)
+		}
 	}
-	return rec.Start, nil
+	return start, launch, nil
 }
 
-func readOptionalOutcome(execRoot *os.Root, invocationID string, attempt int) (*Outcome, *Usage, error) {
+func readOptionalOutcome(execRoot *os.Root, invocationID string, attempt int) (*Outcome, *Usage, *ObservedIdentity, error) {
 	name := outcomeFileName(invocationID, attempt)
 	data, err := readRegularFile(execRoot, name, "outcome")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, nil
+			return nil, nil, nil, nil
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	outcome, usage, err := decodeOutcomeRecord(data, name)
+	outcome, usage, observed, err := decodeOutcomeRecord(data, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	if err := validateOutcomeAndExtensions(outcome, usage, observed, invocationID, attempt, name); err != nil {
+		return nil, nil, nil, err
+	}
+	return &outcome, usage, observed, nil
+}
+
+func validateOutcomeAndExtensions(
+	outcome Outcome,
+	usage *Usage,
+	observed *ObservedIdentity,
+	invocationID string,
+	attempt int,
+	name string,
+) error {
 	if err := validateOutcomeFields(outcome); err != nil {
-		return nil, nil, fmt.Errorf("invalid outcome record %s: %w", name, err)
+		return fmt.Errorf("invalid outcome record %s: %w", name, err)
 	}
 	if outcome.InvocationID != invocationID || outcome.Attempt != attempt {
-		return nil, nil, fmt.Errorf("outcome record %s key mismatch: got (%s, %d)", name, outcome.InvocationID, outcome.Attempt)
+		return fmt.Errorf("outcome record %s key mismatch: got (%s, %d)", name, outcome.InvocationID, outcome.Attempt)
 	}
 	if usage != nil {
 		if err := validateUsage(*usage); err != nil {
-			return nil, nil, fmt.Errorf("invalid outcome usage in %s: %w", name, err)
+			return fmt.Errorf("invalid outcome usage in %s: %w", name, err)
 		}
 	}
-	return &outcome, usage, nil
+	if observed != nil {
+		if err := validateObservedIdentity(*observed); err != nil {
+			return fmt.Errorf("invalid outcome observed_identity in %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func readRegularFile(execRoot *os.Root, name, kind string) ([]byte, error) {
@@ -177,85 +209,159 @@ func decodeSingleObjectMembers(data []byte, name, kind string) (map[string]jsont
 	return members, nil
 }
 
-func decodeStartRecord(data []byte, name string) (startRecord, error) {
+func decodeStartRecord(data []byte, name string) (Start, *LaunchIdentity, error) {
 	members, err := decodeSingleObjectMembers(data, name, "start")
 	if err != nil {
-		return startRecord{}, err
+		return Start{}, nil, err
 	}
-	want := map[string]jsontext.Kind{
+	ver, err := readSchemaVersion(members, name, "start")
+	if err != nil {
+		return Start{}, nil, err
+	}
+	switch ver {
+	case schemaVersion:
+		return decodeStartV1(data, members, name)
+	case startSchemaVersionV2:
+		return decodeStartV2(data, members, name)
+	default:
+		return Start{}, nil, fmt.Errorf("unsupported start schema_version %d in %s", ver, name)
+	}
+}
+
+func startMemberKinds() map[string]jsontext.Kind {
+	return map[string]jsontext.Kind{
 		"schema_version": '0', "invocation_id": '"', "attempt": '0', "started_at_ns": '0',
 		"family": '"', "role": '"', "stm": '"', "handoff_id": '"', "round": '0', "epoch": '0',
 		"requested_model": '"', "effort": '"',
 	}
-	if err := checkExactKinds(members, want, name, "start"); err != nil {
-		return startRecord{}, err
+}
+
+func decodeStartV1(data []byte, members map[string]jsontext.Value, name string) (Start, *LaunchIdentity, error) {
+	if err := checkExactKinds(members, startMemberKinds(), name, "start"); err != nil {
+		return Start{}, nil, err
 	}
 	var rec startRecord
 	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
-		return startRecord{}, fmt.Errorf("malformed start record %s: %w", name, err)
+		return Start{}, nil, fmt.Errorf("malformed start record %s: %w", name, err)
 	}
-	return rec, nil
+	return rec.Start, nil, nil
 }
 
-func decodeOutcomeRecord(data []byte, name string) (Outcome, *Usage, error) {
+func decodeStartV2(data []byte, members map[string]jsontext.Value, name string) (Start, *LaunchIdentity, error) {
+	want := startMemberKinds()
+	want["launch_identity"] = '{'
+	if err := checkExactKinds(members, want, name, "start"); err != nil {
+		return Start{}, nil, err
+	}
+	if err := checkLaunchIdentityRawMembers(members["launch_identity"], name); err != nil {
+		return Start{}, nil, err
+	}
+	var rec startV2Record
+	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
+		return Start{}, nil, fmt.Errorf("malformed start record %s: %w", name, err)
+	}
+	launch := rec.LaunchIdentity
+	return rec.Start, &launch, nil
+}
+
+func decodeOutcomeRecord(data []byte, name string) (Outcome, *Usage, *ObservedIdentity, error) {
 	members, err := decodeSingleObjectMembers(data, name, "outcome")
 	if err != nil {
-		return Outcome{}, nil, err
+		return Outcome{}, nil, nil, err
 	}
-	ver, err := readOutcomeSchemaVersion(members, name)
+	ver, err := readSchemaVersion(members, name, "outcome")
 	if err != nil {
-		return Outcome{}, nil, err
+		return Outcome{}, nil, nil, err
 	}
 	switch ver {
 	case schemaVersion:
 		return decodeOutcomeV1(data, members, name)
 	case outcomeSchemaVersionV2:
 		return decodeOutcomeV2(data, members, name)
+	case outcomeSchemaVersionV3:
+		return decodeOutcomeV3(data, members, name)
 	default:
-		return Outcome{}, nil, fmt.Errorf("unsupported outcome schema_version %d in %s", ver, name)
+		return Outcome{}, nil, nil, fmt.Errorf("unsupported outcome schema_version %d in %s", ver, name)
 	}
 }
 
-func readOutcomeSchemaVersion(members map[string]jsontext.Value, name string) (int, error) {
+func readSchemaVersion(members map[string]jsontext.Value, name, kind string) (int, error) {
 	raw, ok := members["schema_version"]
 	if !ok || raw.Kind() != '0' {
-		return 0, fmt.Errorf("malformed outcome record %s: invalid or missing field \"schema_version\"", name)
+		return 0, fmt.Errorf("malformed %s record %s: invalid or missing field \"schema_version\"", kind, name)
 	}
 	var ver int
 	if err := json.Unmarshal(raw, &ver); err != nil {
-		return 0, fmt.Errorf("malformed outcome record %s: invalid schema_version: %w", name, err)
+		return 0, fmt.Errorf("malformed %s record %s: invalid schema_version: %w", kind, name, err)
 	}
 	return ver, nil
 }
 
-func decodeOutcomeV1(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, error) {
+func decodeOutcomeV1(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, *ObservedIdentity, error) {
 	if err := checkOutcomeMemberKinds(members, name, 8); err != nil {
-		return Outcome{}, nil, err
+		return Outcome{}, nil, nil, err
 	}
 	var rec outcomeRecord
 	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
-		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
+		return Outcome{}, nil, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
 	}
-	return rec.Outcome, nil, nil
+	return rec.Outcome, nil, nil, nil
 }
 
-func decodeOutcomeV2(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, error) {
+func decodeOutcomeV2(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, *ObservedIdentity, error) {
 	if err := checkOutcomeMemberKinds(members, name, 9); err != nil {
-		return Outcome{}, nil, err
+		return Outcome{}, nil, nil, err
 	}
 	rawUsage, ok := members["usage"]
 	if !ok || rawUsage.Kind() != '{' {
-		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: invalid or missing object \"usage\"", name)
+		return Outcome{}, nil, nil, fmt.Errorf("malformed outcome record %s: invalid or missing object \"usage\"", name)
 	}
 	if err := checkUsageRawMembers(rawUsage, name); err != nil {
-		return Outcome{}, nil, err
+		return Outcome{}, nil, nil, err
 	}
 	var rec outcomeV2Record
 	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
-		return Outcome{}, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
+		return Outcome{}, nil, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
 	}
 	u := rec.Usage
-	return rec.Outcome, &u, nil
+	return rec.Outcome, &u, nil, nil
+}
+
+func decodeOutcomeV3(data []byte, members map[string]jsontext.Value, name string) (Outcome, *Usage, *ObservedIdentity, error) {
+	if err := checkOutcomeMemberKinds(members, name, 10); err != nil {
+		return Outcome{}, nil, nil, err
+	}
+	if err := checkOptionalUsageMember(members, name); err != nil {
+		return Outcome{}, nil, nil, err
+	}
+	if err := checkObservedIdentityMember(members, name); err != nil {
+		return Outcome{}, nil, nil, err
+	}
+	var rec outcomeV3Record
+	if err := json.Unmarshal(data, &rec, json.RejectUnknownMembers(true)); err != nil {
+		return Outcome{}, nil, nil, fmt.Errorf("malformed outcome record %s: %w", name, err)
+	}
+	obs := rec.ObservedIdentity
+	return rec.Outcome, rec.Usage, &obs, nil
+}
+
+func checkOptionalUsageMember(members map[string]jsontext.Value, name string) error {
+	rawUsage, ok := members["usage"]
+	if !ok || (rawUsage.Kind() != '{' && rawUsage.Kind() != 'n') {
+		return fmt.Errorf("malformed outcome record %s: invalid or missing field \"usage\"", name)
+	}
+	if rawUsage.Kind() == 'n' {
+		return nil
+	}
+	return checkUsageRawMembers(rawUsage, name)
+}
+
+func checkObservedIdentityMember(members map[string]jsontext.Value, name string) error {
+	rawObs, ok := members["observed_identity"]
+	if !ok || rawObs.Kind() != '{' {
+		return fmt.Errorf("malformed outcome record %s: invalid or missing object \"observed_identity\"", name)
+	}
+	return checkObservedIdentityRawMembers(rawObs, name)
 }
 
 func checkUsageRawMembers(raw jsontext.Value, name string) error {
