@@ -1,5 +1,5 @@
 target_branch = "main"
-integration_cmd = ["git", "grep", "-qx", "hello", "--", "hello.txt"]
+integration_cmd = ["sh", "-c", "printf 'hello\\n' | cmp - hello.txt"]
 risk_paths = ["hello.txt"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "read", permanence = "none" }

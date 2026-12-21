@@ -4,5 +4,5 @@
   "round": 1,
   "objective_revision": 1,
   "kind": "implement",
-  "assignment": "Follow GUIDE.md. Create hello.txt containing just hello and a newline. Stage it, run git grep -qx hello -- hello.txt and check the staged diff. Commit only hello.txt, publish the report, deliver and stop. Do not push."
+  "assignment": "Follow GUIDE.md. Create hello.txt containing just hello and one LF. Stage it, run `printf 'hello\\n' | cmp - hello.txt` and check the staged diff. Commit only hello.txt, publish the report, deliver and stop. Do not push."
 }

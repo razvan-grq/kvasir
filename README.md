@@ -62,6 +62,8 @@ kvasir doctor --setup
 
 Stop on any error. Keep `main` free in every worktree through landing. Setup checks committed configuration, executable paths, worktree access and branch availability offline. It leaves permissions and quota unknown. Follow the [worker playbook](docs/WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight-gr-58) to scope access to this trial’s worktree, Git metadata, shared context, Kvasir commands and test. Avoid blanket permission grants.
 
+The worker and the integration check both run `printf 'hello\n' | cmp - hello.txt` in a POSIX shell. This requires `cmp` on PATH and accepts exactly `hello` followed by one LF.
+
 Publish the [objective](docs/examples/first-claim/source.json) and [brief](docs/examples/first-claim/brief.json) before delegation. These commands are still offline.
 
 ```sh
