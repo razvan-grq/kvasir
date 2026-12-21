@@ -65,6 +65,7 @@ These cases from the Step 3.5 loop tests still have only partial coverage. See [
 - [ ] Deterministic fake-adapter tests for hung commands with no automatic renewal, and an end-to-end exit-code matrix for every session failure.
 - [ ] Crash injection between an archive write and the `current.json` rename in shared context, and live provider strings for session-loss detection.
 - [ ] Crash the owner after a red `settle` and before `rework`, with and without a watcher restart, and the corresponding failed `land` path, as a multi-process test against a real repository.
+- [ ] Parked review findings from the final Step 3.5 round: GR-67 and GR-68 wake churn, GR-72 retry timing, GR-73 and GR-57 extra authentication and exit diagnostics, GR-61 operator guidance on timeouts, GR-56 Windows process-tree cleanup and additional GR-63 coverage. Revisit when evidence shows one causes lost or duplicated work, corrupted state or a stalled run.
 
 ### Deferred Go maintenance (Step 3.5 D)
 
