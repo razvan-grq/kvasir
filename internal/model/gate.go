@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 )
 
 // Finding records a structured issue reported on deliver (PROTOCOL-V2.md §3, KV-07, KV-25).
@@ -147,7 +148,11 @@ func EvaluateImplementGate(currentV int, cfg GateConfig, in GateInput) (requires
 	if err != nil {
 		return false, 0, err
 	}
-	vPrime := (currentV*cfg.LeakNum)/cfg.LeakDen + added
+	// The validated ratio is below one, so the double-width product
+	// divides to at most currentV. The sum of two nonnegative ints fits uint.
+	hi, lo := bits.Mul(uint(currentV), uint(cfg.LeakNum))
+	leaked, _ := bits.Div(hi, lo, uint(cfg.LeakDen))
+	vPrime := int(min(leaked+uint(added), uint(math.MaxInt)))
 	if shouldFireGate(cfg, in, vPrime) {
 		return true, 0, nil
 	}

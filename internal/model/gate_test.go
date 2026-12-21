@@ -1,6 +1,8 @@
 package model_test
 
 import (
+	"math"
+	"math/big"
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -94,6 +96,8 @@ func TestVerifyRejectGateAndOpenHighFindings(t *testing.T) {
 
 // FuzzEvaluateImplementGate proves KV-07 invariants across randomized integer gate configs and inputs.
 func FuzzEvaluateImplementGate(f *testing.F) {
+	f.Add(math.MaxInt, 2, 3, 40, 0, 0, 0, false, false, false, 0, 0, 0)
+	f.Add(math.MaxInt, math.MaxInt-1, math.MaxInt, math.MaxInt, 1, 0, 0, false, false, false, 0, 0, 0)
 	f.Add(25, 1, 2, 40, 2, 1, 0, false, false, false, 1, 100, 2)
 	f.Add(0, 0, 3, 10, 0, 0, 1, true, false, false, 2, 500, 9)
 	f.Fuzz(func(
@@ -103,10 +107,9 @@ func FuzzEvaluateImplementGate(f *testing.F) {
 		touchesToml, risk, strict bool,
 		round, loc, files int,
 	) {
-		curV = clampNonNeg(curV, 10_000)
-		leakDen = 1 + clampNonNeg(leakDen, 100)
-		leakNum = clampNonNeg(leakNum, leakDen-1)
-		thresh = clampNonNeg(thresh, 1_000)
+		curV, thresh = max(curV, 0), max(thresh, 0)
+		leakDen = max(1, leakDen)
+		leakNum = max(0, leakNum) % leakDen
 		nLow, nMed, nHigh = clampNonNeg(nLow, 5), clampNonNeg(nMed, 5), clampNonNeg(nHigh, 5)
 		round = 1 + clampNonNeg(round, 3)
 		loc, files = clampNonNeg(loc, 1_000), clampNonNeg(files, 20)
@@ -124,13 +127,7 @@ func FuzzEvaluateImplementGate(f *testing.F) {
 }
 
 func clampNonNeg(v, capVal int) int {
-	if v < 0 {
-		v = -v
-	}
-	if capVal == 0 {
-		return 0
-	}
-	return v % (capVal + 1)
+	return int(uint(v) % (uint(capVal) + 1))
 }
 
 func buildFuzzGateInput(
@@ -178,33 +175,36 @@ func assertGateProperties(
 	if fire && nextV != 0 {
 		t.Fatalf("fired gate must reset nextV to 0, got %d", nextV)
 	}
-	// Monotonicity: raising curV to curV+cfg.LeakDen cannot turn fire=true into fire=false.
-	fireHigher, nextHigher, err := model.EvaluateImplementGate(curV+cfg.LeakDen, cfg, in)
+	checkGateOracle(t, curV, cfg, in, fire, nextV)
+	higher := curV + min(cfg.LeakDen, math.MaxInt-curV)
+	fireHigher, nextHigher, err := model.EvaluateImplementGate(higher, cfg, in)
 	if err != nil {
 		t.Fatalf("higher curV err: %v", err)
 	}
 	if fire && !fireHigher {
-		t.Fatalf("non-monotonic fire: fired at %d but not at %d", curV, curV+cfg.LeakDen)
+		t.Fatalf("non-monotonic fire: fired at %d but not at %d", curV, higher)
 	}
 	if !fire && !fireHigher && nextHigher < nextV {
-		t.Fatalf("non-monotonic potential: %d -> %d vs %d -> %d", curV, nextV, curV+cfg.LeakDen, nextHigher)
+		t.Fatalf("non-monotonic potential: %d -> %d vs %d -> %d", curV, nextV, higher, nextHigher)
 	}
-	// GR-07: literal KV-07 reference oracle.
-	checkGateOracle(t, curV, cfg, in, fire, nextV)
 }
 
 func checkGateOracle(t *testing.T, curV int, cfg model.GateConfig, in model.GateInput, fire bool, nextV int) {
 	t.Helper()
 	added, _ := model.SumFindingsWeight(in.Findings, cfg.Weights)
-	vPrime := (curV*cfg.LeakNum)/cfg.LeakDen + added
+	v := big.NewInt(int64(curV))
+	v.Mul(v, big.NewInt(int64(cfg.LeakNum)))
+	v.Quo(v, big.NewInt(int64(cfg.LeakDen)))
+	v.Add(v, big.NewInt(int64(added)))
+	vPrime := v.Uint64()
 	wantFire := in.TouchesKvasirTOML || in.OverlapsRiskPaths ||
 		in.Mode != model.ModeCruise || in.Round > 1 ||
 		in.SliceLOC > cfg.MaxUnverifiedLOC || in.SliceFiles > cfg.MaxUnverifiedFiles ||
-		vPrime >= cfg.Threshold
+		vPrime >= uint64(cfg.Threshold)
 	if fire != wantFire {
 		t.Fatalf("gate oracle mismatch: got fire=%v, want %v (v'=%d)", fire, wantFire, vPrime)
 	}
-	if !fire && nextV != vPrime {
+	if !fire && uint64(nextV) != vPrime {
 		t.Fatalf("unfired nextV=%d, want v'=%d", nextV, vPrime)
 	}
 }
