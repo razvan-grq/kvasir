@@ -197,3 +197,18 @@ func TestUnlockedGitAndStaleDelivery(t *testing.T) {
 		t.Fatal("stale delivery committed")
 	}
 }
+
+func TestDoctorRejectsMissingEventDelimiter(t *testing.T) {
+	b, _, _ := openProbeBus(t)
+	_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
+	data, err := b.store.root.ReadFile(eventsFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.root.WriteFile(eventsFileName, data[:len(data)-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ValidateTraceFile(t.Context()); err == nil {
+		t.Fatal("accepted a log that cannot be extended")
+	}
+}

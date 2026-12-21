@@ -412,12 +412,21 @@ func (g *GitAdapter) CreateWorktree(ctx context.Context, branch string, base mod
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(dir); err == nil {
-		return fmt.Errorf("refusing to reuse existing worktree %s", dir)
+	if info, err := os.Lstat(dir); err == nil {
+		return g.validateInterruptedSetup(ctx, branch, base, info)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	_, err := g.runGit(ctx, g.repoDir, "worktree", "add", "-b", branch, dir, string(base))
+	// A crash can also leave just the ref. Never reset it to another commit.
+	tip, err := g.Head(ctx, "refs/heads/"+branch)
+	if err == nil {
+		if tip != base {
+			return fmt.Errorf("stale claim branch %s at %s", branch, tip)
+		}
+		_, err = g.runGit(ctx, g.repoDir, "worktree", "add", dir, branch)
+	} else {
+		_, err = g.runGit(ctx, g.repoDir, "worktree", "add", "-b", branch, dir, string(base))
+	}
 	if err != nil {
 		return fmt.Errorf("git worktree add %s: %w", branch, err)
 	}
@@ -468,4 +477,33 @@ func (g *GitAdapter) runGit(ctx context.Context, dir string, args ...string) ([]
 		return nil, err
 	}
 	return stdout.Bytes(), nil
+}
+
+// validateInterruptedSetup accepts only a registered, pristine checkout of
+// the exact claim branch and starting commit. A stale directory is evidence.
+func (g *GitAdapter) validateInterruptedSetup(ctx context.Context, branch string, base model.CommitHash, info os.FileInfo) error {
+	ref := "refs/heads/" + branch
+	holders, err := g.WorktreesWithRef(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if len(holders) != 1 || !info.IsDir() {
+		return fmt.Errorf("unrecognized claim worktree %s", branch)
+	}
+	holder, err := os.Stat(holders[0])
+	if err != nil || !os.SameFile(info, holder) {
+		return fmt.Errorf("claim branch %s checked out elsewhere", branch)
+	}
+	head, err := g.Head(ctx, ref)
+	if err != nil || head != base {
+		return fmt.Errorf("unexpected claim head for %s", branch)
+	}
+	status, err := g.runGit(ctx, holders[0], "status", "--porcelain", "--ignored", "--untracked-files=all")
+	if err != nil {
+		return err
+	}
+	if len(status) != 0 {
+		return fmt.Errorf("refusing to reuse dirty claim worktree %s", branch)
+	}
+	return nil
 }

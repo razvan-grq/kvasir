@@ -495,6 +495,11 @@ func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
 		Seq model.Seq `json:"seq"`
 	}
 	if line[len(line)-1] == '\n' && json.Unmarshal(line, &hdr) == nil {
+		// A complete line in page cache can survive a writer crash before Sync.
+		// Make it durable before replay skips the seq and removes txn.json.
+		if replay {
+			return hdr.Seq, f.Sync()
+		}
 		return hdr.Seq, nil
 	}
 	if !replay {

@@ -246,11 +246,12 @@ func TestGitAdapterMergeConflictDetection(t *testing.T) {
 }
 
 func TestClaimSetupRejectsExistingWorktree(t *testing.T) {
-	_, ga, base := initTestRepo(t)
+	dir, ga, base := initTestRepo(t)
 	const branch = "kvasir/STM-1/H-1/e1"
 	if err := ga.CreateWorktree(t.Context(), branch, base); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1", "untracked"), "unique work")
 	if err := ga.CreateWorktree(t.Context(), branch, base); err == nil {
 		t.Fatal("accepted stale claim directory")
 	}
@@ -294,5 +295,23 @@ func TestClaimSkipsHooks(t *testing.T) {
 	}
 	if err := g.CreateWorktree(t.Context(), "kvasir/STM/H/e1", base); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRetryCleanInterruptedSetup(t *testing.T) {
+	_, g, base := initTestRepo(t)
+	const branch = "kvasir/STM/H/e1"
+	ctx := t.Context()
+	if err := g.CreateWorktree(ctx, branch, base); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CreateWorktree(ctx, branch, base); err != nil {
+		t.Errorf("retry after add: %v", err)
+	}
+	if err := g.RemoveWorktree(ctx, branch); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CreateWorktree(ctx, branch, base); err != nil {
+		t.Errorf("retry after removal: %v", err)
 	}
 }
