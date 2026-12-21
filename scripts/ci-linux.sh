@@ -1,0 +1,26 @@
+#!/bin/sh
+# From the repository root with Git, Go 1.27.5, a C compiler and Node 26.14.0:
+# sh scripts/ci-linux.sh
+# Network access is needed for dependencies and the Go vulnerability database.
+set -eux
+export GOTOOLCHAIN=go1.27.5 GOWORK=off
+out=$(mktemp -d)
+
+go build ./cmd/... ./internal/...
+go test -count=1 ./cmd/... ./internal/...
+CGO_ENABLED=1 go test -count=1 -race ./cmd/... ./internal/...
+go vet ./cmd/... ./internal/...
+go tool -modfile=tools/go.mod golangci-lint run ./cmd/... ./internal/...
+go tool -modfile=tools/go.mod govulncheck ./cmd/... ./internal/...
+CGO_ENABLED=0 go build -o "$out/kvasir" ./cmd/kvasir
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/... ./internal/...
+
+"$out/kvasir" demo
+sh scripts/test-agent-links.sh
+
+# Keep installed packages outside the checkout, as in spec/measurements/README.md.
+cp spec/measurements/package.json spec/measurements/package-lock.json "$out/"
+(cd "$out" && npm ci --ignore-scripts --no-audit --no-fund)
+export NODE_PATH="$out/node_modules"
+node spec/measurements/validate.cjs spec/measurements/examples/s4-001.jsonl
+node --test spec/measurements/validate.test.cjs

@@ -1,0 +1,61 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+  GOTOOLCHAIN: go1.27.5
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26.14.0'
+          package-manager-cache: false
+      # Run below in a clean checkout with Go, a C compiler, Node/npm and Git.
+      # Git 2.47.3 passed. Git 2.39.5 rejected checkout --end-of-options.
+      - run: sh scripts/ci-linux.sh
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Reproduce in Git Bash on Windows with the job environment above.
+      # Locally set RUNNER_TEMP=$(mktemp -d) before running the block.
+      # session tests reference syscall.Kill even when skipped at runtime.
+      # Three watcher fixtures call /bin/sh. CLI and worktree smoke tests
+      # avoid POSIX launchers, signals and Unix path/permission assumptions.
+      - name: Build native CLI and run Windows tests
+        shell: bash
+        run: |
+          go build ./cmd/... ./internal/...
+          go build -o "$RUNNER_TEMP/kvasir.exe" ./cmd/kvasir
+          "$RUNNER_TEMP/kvasir.exe" version
+          go test -count=1 ./internal/model ./internal/bus ./internal/brief
+          go test -count=1 ./internal/watch -skip '^TestGR83(2LongStderrExecNotifierBudgetsAndMarkers|2LongStderrWrongExitAndTrailingNoiseRetry|ExecNotifierJSONEnvelopeParsing)$'
+          go test -count=1 ./internal/worktree -run '^Test(InitRepoIdempotent|DecodeConfig.*|TOMLConfigLoaderReadsTargetHeadNotWorkingTree|MixedBinaryDiff)$'
+          go test -count=1 ./cmd/kvasir -run '^Test(CLIExitCodesAndHaltResume|RootHelpExamplesAreNotUsageErrors|MaintenanceRejectsPositionals|DeliverWithoutEvidenceIsUsageError)$'
