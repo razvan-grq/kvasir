@@ -144,10 +144,14 @@ func (s *store) snapshot() (Snapshot, error) {
 	return Snapshot{Bus: busState, Stimuli: stimuli, Handoffs: handoffs}, nil
 }
 
-// Inspect reads a consistent snapshot and trace without creating files or
-// performing the repair, replay or ref updates of a normal bus operation.
+// Inspect reads a snapshot and trace without creating files or running recovery.
+// On a recovery conflict the returned snapshot is unconfirmed and may be
+// incomplete. Never use it to authorize work.
 func Inspect(ctx context.Context, dir string) (Snapshot, []byte, error) {
 	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Snapshot{}, nil, errConfig("NOT_INITIALIZED", "repository is not initialized")
+	}
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
@@ -162,8 +166,16 @@ func Inspect(ctx context.Context, dir string) (Snapshot, []byte, error) {
 		return Snapshot{}, nil, err
 	}
 	defer releaseLock(lock)
-	if _, err = root.Stat(txnFileName); err == nil {
-		return Snapshot{}, nil, errConflict("KV-03", "unfinished bus transaction requires recovery")
+	return s.inspect()
+}
+
+func (s *store) inspect() (Snapshot, []byte, error) {
+	root := s.root
+	if _, err := root.Stat(txnFileName); err == nil {
+		// Files can be partway through replay. Keep the recovery error
+		// even if the current snapshot cannot be decoded.
+		snap, _ := s.snapshot()
+		return snap, nil, errConflict("KV-03", "unfinished bus transaction requires recovery")
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Snapshot{}, nil, err
 	}
@@ -173,7 +185,7 @@ func Inspect(ctx context.Context, dir string) (Snapshot, []byte, error) {
 	}
 	for _, stm := range snap.Stimuli {
 		if stm.PendingHead != nil {
-			return Snapshot{}, nil, errConflict("KV-03", "%s has a pending ref update requiring recovery", stm.ID)
+			return snap, nil, errConflict("KV-03", "%s has a pending ref update requiring recovery", stm.ID)
 		}
 	}
 	trace, err := root.ReadFile(eventsFileName)

@@ -24,6 +24,7 @@ type jsonErrorBody struct {
 }
 
 type jsonErrorEnvelope struct {
+	Data   any           `json:"data,omitzero"`
 	Status string        `json:"status"`
 	Error  jsonErrorBody `json:"error"`
 }
@@ -58,6 +59,10 @@ func (p printer) ok(data any, human, nextStep string) int {
 }
 
 func (p printer) fail(err error, fix string) int {
+	return p.failWithData(err, fix, nil)
+}
+
+func (p printer) failWithData(err error, fix string, data any) int {
 	code := bus.ExitCodeOf(err)
 	rule := "INTERNAL"
 	var busErr *bus.Error
@@ -70,6 +75,7 @@ func (p printer) fail(err error, fix string) int {
 	}
 	if p.asJSON {
 		env := jsonErrorEnvelope{
+			Data:   data,
 			Status: "error",
 			Error: jsonErrorBody{
 				Code:      rule,

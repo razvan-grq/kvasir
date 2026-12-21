@@ -54,11 +54,35 @@ func cmdStatus(ctx context.Context, opts globalOpts, args []string) int {
 	}
 	snap, trace, err := bus.Inspect(ctx, filepath.Join(opts.repo, ".kvasir"))
 	if err != nil {
-		return p.fail(err, "Check initialization and inspect any pending recovery before running kvasir doctor.")
+		return inspectionFailure(p, snap, err, false)
 	}
 	ga := worktree.NewGitAdapter(opts.repo, snap.Bus.TargetBranch)
 	view := buildStatusView(ctx, opts.repo, trace, ga, snap)
 	return p.ok(view, formatStatusHuman(view), view.Progress.NextAction)
+}
+
+func inspectionFailure(p printer, snap bus.Snapshot, err error, setup bool) int {
+	fix := defaultFixHint(bus.ExitCodeOf(err))
+	var data any
+	switch {
+	case bus.IsKind(err, bus.KindConfig):
+		fix = "Run kvasir init --branch main to initialize this repository."
+	case bus.IsKind(err, bus.KindConflict):
+		fix = "Run kvasir doctor (without --setup) to complete recovery, then repeat this check."
+		if snap.Bus.TargetBranch != "" {
+			data = map[string]any{"unconfirmed_snapshot": snap}
+			if !p.asJSON {
+				_, _ = fmt.Fprintf(p.stderr, "unconfirmed snapshot: mode=%s seq=%d target=%s handoffs=%d\n", snap.Bus.Mode, snap.Bus.Seq, snap.Bus.TargetBranch, len(snap.Handoffs))
+				for _, stm := range snap.Stimuli {
+					_, _ = fmt.Fprintf(p.stderr, "  stimulus %s status=%s\n", stm.ID, stm.Status)
+				}
+			}
+		}
+	}
+	if setup {
+		fix += " " + untested
+	}
+	return p.failWithData(err, fix, data)
 }
 
 func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
