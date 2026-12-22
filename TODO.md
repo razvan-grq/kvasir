@@ -2,9 +2,9 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4 and Step 5 sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/50923944963) on `118279b`.
+**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/51034068243) on `fd8b922`.
 
 <a id="step-1"></a>
 
@@ -39,9 +39,12 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Allow [one explicit continuation](README.md#continue-an-interrupted-claim) of an interrupted claim and link the two invocations.
 - [x] Test interrupted review through approval and rejection with the offline CLI.
 
-## Next steps
+## Step 5 — Kvasir on Kvasir
 
-5. **Kvasir on Kvasir.** Move real development rounds into Kvasir and restructure the specifications.
+- [x] Run four concurrent development assignments through Kvasir with cross-family verification. Record delays and rework in the local trial journal.
+- [x] Name 39 regression tests after the behavior they cover and preserve the Windows test selection.
+- [x] Add a [protocol reading guide](docs/PROTOCOL-GUIDE.md) that maps KV-01 through KV-25 to implementation and verification evidence.
+- [ ] Decide whether to reorganize the normative specification in place. Keep existing rule IDs and section references stable.
 
 ## Open items carried forward
 
