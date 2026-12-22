@@ -91,5 +91,5 @@ func (e *RefUpdateRefusedError) Error() string {
 
 func (e *RefUpdateRefusedError) Unwrap() error { return e.Err }
 
-// LockWaitNotifier receives progress updates when waiting for merge.lock (§13.5, better-cli #13).
+// LockWaitNotifier receives progress updates when waiting for merge.lock.
 type LockWaitNotifier func(lockName string, waited time.Duration)

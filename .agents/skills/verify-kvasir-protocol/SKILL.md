@@ -38,7 +38,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 
 - **Exit 0:** `spec/PROTOCOL-V2.md` (`0.1.3`) SHA-256 matches, SANY passed, all 17 baseline runs explored 100% of their state spaces (`0 states left on queue`), and all 22 mutation configs exited `12` or `13` on their exact violation lines (`-workers 1 -fp 1`, `TR-27`) while passing when toggled off.
 - **Exit 1:** `PROTOCOL-V2.md` drifted, a baseline property broke, a check timed out, OR a mutation exited with a non-violation TLC code (e.g. `11` deadlock, `75` eval error, `150`/`151` SANY error, `255` runtime exception) or missed its exact violation line.
-- **Exit 2:** Java 11+, `python3`, or `.agents/skills/tla-plus/lib/tla2tools.jar` is missing (run `bash .agents/skills/tla-plus/scripts/setup.sh`).
+- **Exit 2:** Java 11+, `python3`, or `spec/tla/lib/tla2tools.jar` is missing (run `bash spec/tla/setup.sh`).
 
 ## Per-Config Coverage & Stated Model Limits (`TR-05`, `TR-15`, `TR-18`..`TR-28`)
 
@@ -106,7 +106,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
   2. **Review `write_scope = {}` (`TR-19(c)`, `L7`):** Reviews use `write_scope = {}` in TLA+, so `KV-10` write-scope disjointness for review test scopes under `verify.test_paths` is covered in Step 3 Go scope tests.
   3. **Dual liveness fairness verification (`TR-07`, `L2`, `TR-26`):** `Next` permits `escalate` in every spec-legal state; `verify.sh` checks all 5 liveness configs under *both* `Spec` (`WF_vars(OwnerFairStep)`, fixed strategy without forced-escalation masking) and `SpecLiteral` (`KV-24` `0.1.3` literal per-verb `WF_vars` + stuck-only `OwnerEscalateFairness`, guarded by `Mut20`).
   4. **Fault episode bounds (`TR-13`, `TR-21`):** Safety configs allow unbounded `halt`/`resume`, `drain`, and `SIGKILL` episodes; liveness configs bound each to 1 episode (with `pending_head.op = "land_red"` crash recovery covered in safety by `KvasirSafetyMultiSlice.cfg` and in liveness by `KvasirLivenessRedLandCrash.cfg`).
-  5. **Watcher & Go/OS layer (`TR-11`):** `watch` wake timers (`SM-5` / `MutNoOwnerWake`), integer leaky-gate arithmetic (`KV-07`), $\Phi \times \Gamma$ lattice `join` laws (`KV-09`), case-folded path/glob matching (`KV-10`), `rework` git diff containment (`KV-17`, `L6`), `human` `reset` clock rebasing (`KV-16`, `L8`), OS `flock` + `fsync` durability (`KV-03`), and `events.jsonl` trace validation (`KV-25`) are covered in Step 3 (`go-property-and-trace-testing`).
+  5. **Watcher & Go/OS layer (`TR-11`):** `watch` wake timers (`SM-5` / `MutNoOwnerWake`), integer leaky-gate arithmetic (`KV-07`), $\Phi \times \Gamma$ lattice `join` laws (`KV-09`), case-folded path/glob matching (`KV-10`), `rework` git diff containment (`KV-17`, `L6`), `human` `reset` clock rebasing (`KV-16`, `L8`), OS `flock` + `fsync` durability (`KV-03`), and `events.jsonl` trace validation (`KV-25`) are covered in Step 3.
 
 ## Reading a Failure & Updating Sync
 

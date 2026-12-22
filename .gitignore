@@ -22,8 +22,8 @@
 # Evergreen upstream documentation lives in /docs/
 /notes/
 
-# TLA+ / TLC downloaded JAR binary (fetched via .agents/skills/tla-plus/scripts/setup.sh) & transient outputs
-.agents/skills/tla-plus/lib/*.jar
+# TLA+ / TLC downloaded JAR binary (fetched via spec/tla/setup.sh) & transient outputs
+spec/tla/lib/
 spec/tla/states/
 spec/tla/.tlacache/
 spec/tla/*.dot

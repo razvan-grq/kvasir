@@ -63,7 +63,7 @@ func generateDSTSteps(rng *rand.Rand, n int) []dstStep {
 	return steps
 }
 
-// shrinkSteps is the ~15-line greedy slice-deletion shrinker (go-property-and-trace-testing Layer 2).
+// shrinkSteps is the ~15-line greedy slice-deletion shrinker.
 func shrinkSteps(steps []dstStep, fails func([]dstStep) bool) []dstStep {
 	cur := append([]dstStep(nil), steps...)
 	for i := 0; i < len(cur); {

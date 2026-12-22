@@ -43,7 +43,7 @@ func runMain() int {
 	return Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 }
 
-// Run executes the kvasir CLI and returns a semantic exit code (better-cli #2).
+// Run executes the kvasir CLI and returns a semantic exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	opts, rest, code := parseGlobalArgs(args, stdout, stderr)
 	if code >= 0 {

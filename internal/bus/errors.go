@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-// Semantic exit codes matching cmd/kvasir and .agents/skills/better-cli.
+// Semantic exit codes shared with cmd/kvasir.
 const (
 	ExitOK        = 0
 	ExitInternal  = 1
