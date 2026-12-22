@@ -790,14 +790,20 @@ func summarizeActiveProgress(
 	return nil, "Check conformance with: kvasir doctor", string(state)
 }
 
+// summarizeSettledProgress names a landing only when a single stimulus exists.
+// Stimuli are sorted by creation, which says nothing about landing order, so
+// several stimuli get a count and the observed target head instead.
 func summarizeSettledProgress(env *inspectEnv, stimuli []stimulusProgress) (*actorAssignment, string, string) {
-	last := stimuli[len(stimuli)-1]
-	if last.LandingCommit != "" {
-		return nil, "Check conformance with: kvasir doctor",
-			fmt.Sprintf("landed %s on %s at %s", last.ID, last.LandingBranch, last.LandingCommit)
+	const next = "Check conformance with: kvasir doctor"
+	if len(stimuli) == 1 && stimuli[0].LandingCommit != "" {
+		only := stimuli[0]
+		return nil, next, fmt.Sprintf("landed %s on %s at %s", only.ID, only.LandingBranch, only.LandingCommit)
 	}
-	return nil, "Check conformance with: kvasir doctor",
-		fmt.Sprintf("settled %d stimuli on %s", len(stimuli), env.snap.Bus.TargetBranch)
+	summary := fmt.Sprintf("settled %d stimuli on %s", len(stimuli), env.snap.Bus.TargetBranch)
+	if env.targetCommit != "" {
+		summary += fmt.Sprintf(" (current target head %s)", env.targetCommit)
+	}
+	return nil, next, summary
 }
 
 func resolveLandingCommit(
