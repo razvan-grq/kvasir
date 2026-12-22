@@ -98,7 +98,7 @@ func waitUntil(ok func() bool) bool {
 	return true
 }
 
-// descendantRun is one finished RunWithGuard call over the stand-in provider.
+// descendantRun is one finished Run call over the stand-in provider.
 type descendantRun struct {
 	res     ExecResult
 	pid     int
@@ -124,7 +124,8 @@ func runWithDescendant(t *testing.T, end, hold string, files []*os.File, onStart
 	defer cancel()
 	var began time.Time
 	env := []string{envRunnerHelper + "=" + end, envRunnerHold + "=" + hold, envRunnerDir + "=" + dir}
-	run.res = OSRunner{}.RunWithGuard(ctx, exe, []string{"-test.run=^TestOSRunnerDescendantHelper$"}, "", env, files, func(pid int) {
+	p := Process{Bin: exe, Args: []string{"-test.run=^TestOSRunnerDescendantHelper$"}, Env: env, ExtraFiles: files}
+	p.OnStart = func(pid int) {
 		run.pid = pid
 		if onStart != nil {
 			onStart(pid)
@@ -136,7 +137,8 @@ func runWithDescendant(t *testing.T, end, hold string, files []*os.File, onStart
 		if end == workerHang {
 			cancel()
 		}
-	})
+	}
+	run.res = OSRunner{}.Run(ctx, p)
 	run.elapsed = time.Since(began)
 	return run
 }

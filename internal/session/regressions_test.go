@@ -304,7 +304,7 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ProviderSessionID = "old-owner-sid"
-	_, _, _ = ad.invokeWithRebuildTracked(t.Context(), e, ad.primaryRepo, "", watch.WakeEvent{Stm: "STM-1", Family: "claude"}, "old decision", nil, nil)
+	_ = ad.invoke(t.Context(), &attemptRun{entry: e, dir: ad.primaryRepo, ev: watch.WakeEvent{Stm: "STM-1", Family: "claude"}}, "old decision")
 	if len(fr.calls) != 1 {
 		t.Fatalf("GR-69: settled stimulus replayed owner turn (%d calls)", len(fr.calls))
 	}
@@ -417,25 +417,15 @@ type blockingRunner struct {
 	release chan struct{}
 }
 
-func (b *blockingRunner) Run(context.Context, string, []string, string, []string) ExecResult {
+func (b *blockingRunner) Run(context.Context, Process) ExecResult {
 	b.entered <- struct{}{}
 	<-b.release
 	return ExecResult{Started: true}
 }
 
-type pidFailRunner struct {
-	canceled bool
-}
+type runnerFunc func(context.Context, Process) ExecResult
 
-func (p *pidFailRunner) Run(context.Context, string, []string, string, []string) ExecResult {
-	return ExecResult{Started: true}
-}
-
-func (p *pidFailRunner) RunWithPID(ctx context.Context, _ string, _ []string, _ string, _ []string, onStart func(int)) ExecResult {
-	onStart(4242)
-	p.canceled = ctx.Err() != nil
-	return ExecResult{Started: true, Err: ctx.Err()}
-}
+func (f runnerFunc) Run(ctx context.Context, p Process) ExecResult { return f(ctx, p) }
 
 func TestSurvivingChildKeepsCapacity(t *testing.T) {
 	reg, err := OpenRegistry(t.TempDir())
@@ -471,13 +461,17 @@ func TestSurvivingChildKeepsCapacity(t *testing.T) {
 }
 
 func TestSetChildPIDFailureKillsChild(t *testing.T) {
-	pr := &pidFailRunner{}
+	canceled := false
 	ad, _, _ := setupAdapter(t, &fakeBus{}, &fakeRunner{}, "claude")
-	ad.runner = pr
+	ad.runner = runnerFunc(func(ctx context.Context, p Process) ExecResult {
+		p.OnStart(4242)
+		canceled = ctx.Err() != nil
+		return ExecResult{Started: true, Err: ctx.Err()}
+	})
 	staleEntry := Entry{Key: "missing", InvocationID: "00000000-0000-4000-8000-00000000dead", LogicalName: "s"}
-	_, _, err := ad.invokeWithRebuildTracked(t.Context(), staleEntry, ad.primaryRepo, "", watch.WakeEvent{}, "p", nil, nil)
-	if !pr.canceled || err == nil {
-		t.Fatalf("GR-71: expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", pr.canceled, err)
+	err := ad.invoke(t.Context(), &attemptRun{entry: staleEntry, dir: ad.primaryRepo}, "p")
+	if !canceled || err == nil {
+		t.Fatalf("GR-71: expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", canceled, err)
 	}
 }
 
@@ -622,7 +616,7 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: strict-rebuilt\n"), Err: errors.New("exit status 1")},
 	}}
 	ad.runner = frObs
-	_, _, _ = ad.invokeWithRebuildTracked(t.Context(), e, ad.primaryRepo, "", ev, "old", nil, nil)
+	_ = ad.invoke(t.Context(), &attemptRun{entry: e, dir: ad.primaryRepo, ev: ev}, "old")
 	if len(frObs.calls) != 1 {
 		t.Fatalf("GR-74: strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
 	}
@@ -799,13 +793,15 @@ func assertResumeArg(t *testing.T, args []string, want string) {
 	}
 }
 
-type rebuildCrashRunner struct{ OSRunner }
+type rebuildCrashRunner struct{}
 
-func (rebuildCrashRunner) RunWithGuard(ctx context.Context, _ string, args []string, dir string, env []string, files []*os.File, onStart func(int)) ExecResult {
-	if slices.Contains(args, "--resume") {
-		return (OSRunner{}).RunWithGuard(ctx, "/bin/sh", []string{"-c", "echo 'Error: No conversation found with session ID: saved-id' >&2; exit 1"}, dir, env, files, onStart)
+func (rebuildCrashRunner) Run(ctx context.Context, p Process) ExecResult {
+	if slices.Contains(p.Args, "--resume") {
+		p.Bin, p.Args = "/bin/sh", []string{"-c", "echo 'Error: No conversation found with session ID: saved-id' >&2; exit 1"}
+		return OSRunner{}.Run(ctx, p)
 	}
-	return (OSRunner{}).RunWithGuard(ctx, "/bin/sleep", []string{"2"}, dir, env, files, func(pid int) {
+	p.Bin, p.Args = "/bin/sleep", []string{"2"}
+	p.OnStart = func(pid int) {
 		_, _ = os.Stdout.WriteString(strconv.Itoa(pid) + "\n")
 		self, err := os.FindProcess(os.Getpid())
 		if err != nil {
@@ -814,7 +810,8 @@ func (rebuildCrashRunner) RunWithGuard(ctx context.Context, _ string, args []str
 		if err := self.Kill(); err != nil {
 			panic(err)
 		}
-	})
+	}
+	return OSRunner{}.Run(ctx, p)
 }
 
 func TestRebuildStartupGuardHelper(t *testing.T) {
@@ -1003,8 +1000,7 @@ func TestAttemptDiagnosticRecordsLaunch(t *testing.T) {
 		InvocationID: "inv", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1",
 		Launch: LaunchOptions{Tier: 3, Model: "big", Effort: "high"},
 	}
-	now := time.Now()
-	d := buildAttemptDiagnostic(e, 1, false, now, now, ExecResult{Started: true}, false, "owner_exit_ok")
+	d := buildAttemptDiagnostic(&attemptRun{entry: e, res: ExecResult{Started: true}}, "owner_exit_ok")
 	if d.Tier != 3 || d.Model != "big" || d.Effort != "high" {
 		t.Fatalf("diagnostic launch = %d %q %q", d.Tier, d.Model, d.Effort)
 	}

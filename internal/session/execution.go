@@ -4,34 +4,29 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"time"
 
 	"github.com/razvan-grq/kvasir/internal/execution"
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func attemptTuple(entry Entry, assigned *model.Handoff, decision *ownerDecision) (model.HandoffID, int, model.ClaimEpoch) {
-	if assigned != nil {
-		return entry.HandoffID, assigned.Round, assigned.ClaimEpoch
+// assignment names the handoff that the run works on or decides about.
+func (run *attemptRun) assignment() (model.HandoffID, int, model.ClaimEpoch) {
+	if run.assigned != nil {
+		return run.entry.HandoffID, run.assigned.Round, run.assigned.ClaimEpoch
 	}
-	if decision != nil {
-		return decision.wake.HandoffID, decision.wake.Round, decision.wake.Epoch
+	if run.decision != nil {
+		return run.decision.wake.HandoffID, run.decision.wake.Round, run.decision.wake.Epoch
 	}
-	return entry.HandoffID, 0, entry.Epoch
+	return run.entry.HandoffID, 0, run.entry.Epoch
 }
 
-func buildExecutionStart(
-	entry Entry,
-	assigned *model.Handoff,
-	decision *ownerDecision,
-	attempt int,
-	startedAt time.Time,
-) execution.Start {
-	handoffID, round, epoch := attemptTuple(entry, assigned, decision)
+func buildExecutionStart(run *attemptRun) execution.Start {
+	entry := run.entry
+	handoffID, round, epoch := run.assignment()
 	return execution.Start{
 		InvocationID:   entry.InvocationID,
-		Attempt:        attempt,
-		StartedAtNS:    startedAt.UTC().UnixNano(),
+		Attempt:        run.attempt,
+		StartedAtNS:    run.startAt.UTC().UnixNano(),
 		Family:         string(entry.Family),
 		Role:           string(entry.Role),
 		Stm:            string(entry.Stm),
@@ -66,7 +61,7 @@ func exitCodeForResult(res ExecResult) *int {
 }
 
 func (a *WorkerAdapter) persistExecutionStart(run *attemptRun, prompt string) error {
-	s := buildExecutionStart(run.entry, run.assigned, run.decision, run.attempt, run.startAt)
+	s := buildExecutionStart(run)
 	rev := captureInstructionRevisions(run.dir, prompt)
 	identity := execution.LaunchIdentity{
 		Harness:        launchHarness(a.provider.Name()),
@@ -82,26 +77,19 @@ func (a *WorkerAdapter) persistExecutionStart(run *attemptRun, prompt string) er
 	return nil
 }
 
-func (a *WorkerAdapter) persistExecutionOutcome(
-	entry Entry,
-	attempt int,
-	finishedAt time.Time,
-	res ExecResult,
-	sessionLost bool,
-	result string,
-) {
+func (a *WorkerAdapter) persistExecutionOutcome(run *attemptRun, result string) {
 	o := execution.Outcome{
-		InvocationID: entry.InvocationID,
-		Attempt:      attempt,
-		FinishedAtNS: finishedAt.UTC().UnixNano(),
-		Started:      res.Started,
-		ExitCode:     exitCodeForResult(res),
-		SessionLost:  sessionLost,
+		InvocationID: run.entry.InvocationID,
+		Attempt:      run.attempt,
+		FinishedAtNS: run.finishAt.UTC().UnixNano(),
+		Started:      run.res.Started,
+		ExitCode:     exitCodeForResult(run.res),
+		SessionLost:  run.lost,
 		Result:       result,
 	}
-	if err := a.writeExecutionOutcome(o, res.Stdout, entry.ProviderSessionID != ""); err != nil {
+	if err := a.writeExecutionOutcome(o, run.res.Stdout, run.entry.ProviderSessionID != ""); err != nil {
 		_, _ = fmt.Fprintf(a.logger, "session: failed to write execution outcome for %s attempt %d: %v\n",
-			entry.LogicalName, attempt, err)
+			run.entry.LogicalName, run.attempt, err)
 	}
 }
 

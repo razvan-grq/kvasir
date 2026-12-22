@@ -115,7 +115,7 @@ type hungFixture struct {
 	errs   []error
 }
 
-func (f *hungFixture) Run(ctx context.Context, _ string, _ []string, _ string, _ []string) ExecResult {
+func (f *hungFixture) Run(ctx context.Context, _ Process) ExecResult {
 	f.starts = append(f.starts, time.Since(f.begin))
 	if len(f.starts) > len(f.turns) {
 		f.t.Errorf("unexpected provider launch %d", len(f.starts))

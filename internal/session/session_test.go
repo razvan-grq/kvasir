@@ -138,10 +138,10 @@ type fakeRunner struct {
 	results []ExecResult
 }
 
-func (r *fakeRunner) Run(_ context.Context, _ string, args []string, dir string, env []string) ExecResult {
+func (r *fakeRunner) Run(_ context.Context, p Process) ExecResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.calls = append(r.calls, callRecord{args: args, dir: dir, env: env})
+	r.calls = append(r.calls, callRecord{args: p.Args, dir: p.Dir, env: p.Env})
 	if len(r.results) > 0 {
 		res := r.results[0]
 		r.results = r.results[1:]

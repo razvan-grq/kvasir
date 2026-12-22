@@ -52,7 +52,6 @@ func TestWorkerFailureHelper(t *testing.T) {
 // processRunner runs each scripted turn as a real child through OSRunner and records
 // the arguments the adapter meant for the provider CLI.
 type processRunner struct {
-	OSRunner
 	exe     string
 	turns   []workerTurn
 	calls   [][]string
@@ -69,20 +68,23 @@ func newProcessRunner(t *testing.T, turns ...workerTurn) *processRunner {
 	return &processRunner{exe: exe, turns: turns}
 }
 
-func (r *processRunner) RunWithGuard(ctx context.Context, _ string, args []string, dir string, env []string, files []*os.File, onStart func(int)) ExecResult {
-	r.calls = append(r.calls, args)
+func (r *processRunner) Run(ctx context.Context, p Process) ExecResult {
+	r.calls = append(r.calls, p.Args)
 	if len(r.calls) > len(r.turns) {
 		return ExecResult{Err: fmt.Errorf("unexpected provider launch %d", len(r.calls))}
 	}
 	turn := r.turns[len(r.calls)-1]
-	env = append(slices.Clone(env), envWorkerHelper+"="+turn.end, envWorkerStdout+"="+turn.stdout, envWorkerStderr+"="+turn.stderr)
-	return r.OSRunner.RunWithGuard(ctx, r.exe, []string{"-test.run=^TestWorkerFailureHelper$"}, dir, env, files, func(pid int) {
+	p.Env = append(slices.Clone(p.Env), envWorkerHelper+"="+turn.end, envWorkerStdout+"="+turn.stdout, envWorkerStderr+"="+turn.stderr)
+	p.Bin, p.Args = r.exe, []string{"-test.run=^TestWorkerFailureHelper$"}
+	onStart := p.OnStart
+	p.OnStart = func(pid int) {
 		r.pids = append(r.pids, pid)
 		onStart(pid)
 		if r.started != nil {
 			r.started()
 		}
-	})
+	}
+	return OSRunner{}.Run(ctx, p)
 }
 
 // newClaimedFixture is newWorkerFixture with H-A held by fam, its worktree present and

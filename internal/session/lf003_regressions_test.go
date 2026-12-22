@@ -112,13 +112,11 @@ func TestAttemptDiagnosticKeepsSignalsAndRedactsSecrets(t *testing.T) {
 	rawUUID := "11111111-2222-4333-8444-555555555555"
 	stdout := `{"type":"item.completed","item":{"type":"command_execution","command":"curl -H 'Authorization: Bearer tok123'","exit_code":128}}` + "\n" +
 		`{"subtype":"success","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"token=` + secret + `"}}],"usage":{"input_tokens":120,"output_tokens":30,"cache_read_tokens":50},"total_cost_usd":0.12,"result":"RAW_TRANSCRIPT_SHOULD_NOT_APPEAR ` + secret + `","session_id":"` + rawUUID + `"}`
-	d := buildAttemptDiagnostic(
-		Entry{InvocationID: "inv-1", Role: RoleVerify, Family: "claude", Provider: "claude", Stm: "STM-1", HandoffID: "H-2", Epoch: 3},
-		2, true,
-		testNow(), testNow(),
-		ExecResult{Started: true, Stdout: []byte(stdout), Stderr: []byte("sandbox denied " + rawUUID), Err: errors.New("exit status 1 token=" + secret)},
-		false, "provider_error",
-	)
+	d := buildAttemptDiagnostic(&attemptRun{
+		entry:   Entry{InvocationID: "inv-1", Role: RoleVerify, Family: "claude", Provider: "claude", Stm: "STM-1", HandoffID: "H-2", Epoch: 3},
+		attempt: 2, rebuilt: true, startAt: testNow(), finishAt: testNow(),
+		res: ExecResult{Started: true, Stdout: []byte(stdout), Stderr: []byte("sandbox denied " + rawUUID), Err: errors.New("exit status 1 token=" + secret)},
+	}, "provider_error")
 	path, err := reg.writeDiagnostic(d)
 	if err != nil {
 		t.Fatal(err)
@@ -155,8 +153,8 @@ func assertRedactedParsedDiag(t *testing.T, path string, parsed AttemptDiagnosti
 
 func TestAttemptDiagnosticSignalStatesRetentionAndWriteFailure(t *testing.T) {
 	reg := mustOpenReg(t, t.TempDir())
-	eDiag := buildAttemptDiagnostic(Entry{InvocationID: "empty"}, 1, false, testNow(), testNow(), ExecResult{Started: true}, false, "incomplete_claimed")
-	mDiag := buildAttemptDiagnostic(Entry{InvocationID: "mal"}, 1, false, testNow(), testNow(), ExecResult{Started: true, Stdout: []byte("not json\n")}, false, "incomplete_claimed")
+	eDiag := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: "empty"}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true}}, "incomplete_claimed")
+	mDiag := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: "mal"}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true, Stdout: []byte("not json\n")}}, "incomplete_claimed")
 	if eDiag.SignalState != "empty" || mDiag.SignalState != "malformed" {
 		t.Fatalf("GR-79: unexpected signal states empty=%q mal=%q", eDiag.SignalState, mDiag.SignalState)
 	}
@@ -167,7 +165,7 @@ func TestAttemptDiagnosticSignalStatesRetentionAndWriteFailure(t *testing.T) {
 func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 	t.Helper()
 	huge := strings.Repeat("x", maxDiagnosticBytes*2)
-	bigDiag := buildAttemptDiagnostic(Entry{InvocationID: "big"}, 1, false, testNow(), testNow(), ExecResult{Started: true, Err: errors.New(huge)}, false, "provider_error")
+	bigDiag := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: "big"}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true, Err: errors.New(huge)}}, "provider_error")
 	pBig, err := reg.writeDiagnostic(bigDiag)
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +178,7 @@ func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 	for i := range maxDiagnosticFiles + 10 {
 		wg.Go(func() {
 			id := "par-" + string(rune('a'+(i%26))) + "-" + string(rune('0'+(i/26)))
-			d := buildAttemptDiagnostic(Entry{InvocationID: id}, 1, false, testNow(), testNow(), ExecResult{Started: true}, false, "owner_exit_ok")
+			d := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: id}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true}}, "owner_exit_ok")
 			_, _ = reg.writeDiagnostic(d)
 		})
 	}
@@ -350,7 +348,7 @@ func TestAttemptDiagnosticByteCapAllMetadata(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d := buildAttemptDiagnostic(tc.entry, 1, false, testNow(), testNow(), tc.res, false, "incomplete_claimed")
+			d := buildAttemptDiagnostic(&attemptRun{entry: tc.entry, attempt: 1, startAt: testNow(), finishAt: testNow(), res: tc.res}, "incomplete_claimed")
 			p, err := reg.writeDiagnostic(d)
 			if err != nil {
 				t.Fatal(err)

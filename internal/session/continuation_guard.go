@@ -180,7 +180,7 @@ func allFinishedBefore(attempts []execution.Attempt, startNs int64) bool {
 	})
 }
 
-// The adapter rebuilds a lost session at most once (see tryRebuildAttempt).
+// The adapter rebuilds a lost session at most once (see rebuildAttempt).
 const maxChainAttempts = 2
 
 // checkPriorAttempts accepts a complete chain: any earlier attempt ended in an

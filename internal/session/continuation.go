@@ -153,12 +153,12 @@ func (a *WorkerAdapter) launchContinuation(ctx context.Context, req Continuation
 		Kind: h.Kind, Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 		Reason: fmt.Sprintf("continuation of %s %s", h.Kind, h.ID),
 	}
-	_, diagRef, err := a.invokeWithRebuildTracked(ctx, entry, first.dir, ctxDir, ev, prompt, &h, nil)
-	if err != nil {
+	run := &attemptRun{entry: entry, dir: first.dir, ctxDir: ctxDir, ev: ev, assigned: &h}
+	if err := a.invoke(ctx, run, prompt); err != nil {
 		// The claim is left as it is, whether or not the provider started.
 		return err
 	}
-	return a.verifyWorkerCompletion(ctx, req.Family, h, first.dir, diagRef)
+	return a.verifyWorkerCompletion(ctx, run)
 }
 
 // recheckContinuation builds the prompt, runs the guard again and then confirms

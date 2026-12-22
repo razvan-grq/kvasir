@@ -45,7 +45,8 @@ func TestLaunchIdentityTracksActualInvocationInputs(t *testing.T) {
 		t.Fatalf("launch = %+v, want %+v", a.LaunchIdentity, want)
 	}
 	res := ExecResult{Started: true, Stdout: []byte(`{"type":"result","modelUsage":{"claude-sonnet-5-6":{}},"usage":{"input_tokens":11,"output_tokens":0}}`)}
-	ad.persistExecutionOutcome(run.entry, 1, time.Now(), res, false, execution.ResultCompletedTransition)
+	run.finishAt, run.res = time.Now(), res
+	ad.persistExecutionOutcome(run, execution.ResultCompletedTransition)
 	got := mustReadAttempt(t, ad.primaryRepo, run.entry.InvocationID, 1)
 	assertServedWithUsage(t, got)
 }
@@ -67,7 +68,7 @@ func TestLaunchIdentityWithholdsUnsafeRequests(t *testing.T) {
 		Model:  "id_550e8400-a29b-41d4-a716-446655440000_suffix",
 		Effort: "sk-testsecret123456",
 	}}
-	s := buildExecutionStart(entry, nil, nil, 1, time.Now())
+	s := buildExecutionStart(&attemptRun{entry: entry, attempt: 1, startAt: time.Now()})
 	if s.RequestedModel != "" || s.Effort != "" {
 		t.Error("unsafe launch settings reached the start record")
 	}

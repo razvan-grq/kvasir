@@ -329,20 +329,14 @@ func truncateDiagRunes(s string, maxBytes int) string {
 	return s[:end]
 }
 
-func buildAttemptDiagnostic(
-	entry Entry,
-	attempt int,
-	rebuilt bool,
-	startedAt, finishedAt time.Time,
-	res ExecResult,
-	sessionLost bool,
-	busOutcome string,
-) AttemptDiagnostic {
+func buildAttemptDiagnostic(run *attemptRun, busOutcome string) AttemptDiagnostic {
+	entry, res := run.entry, run.res
+	handoffID, round, epoch := run.assignment()
 	d := AttemptDiagnostic{
 		SchemaVersion: diagSchemaVersion,
 		InvocationID:  entry.InvocationID,
-		Attempt:       attempt,
-		Rebuilt:       rebuilt,
+		Attempt:       run.attempt,
+		Rebuilt:       run.rebuilt,
 		Role:          entry.Role,
 		Family:        entry.Family,
 		Provider:      entry.Provider,
@@ -350,21 +344,21 @@ func buildAttemptDiagnostic(
 		Model:         entry.Launch.Model,
 		Effort:        entry.Launch.Effort,
 		Stm:           entry.Stm,
-		HandoffID:     entry.HandoffID,
-		Round:         0,
-		Epoch:         entry.Epoch,
-		StartedAt:     startedAt.UTC().Format(time.RFC3339Nano),
-		FinishedAt:    finishedAt.UTC().Format(time.RFC3339Nano),
-		DurationMs:    max(finishedAt.Sub(startedAt).Milliseconds(), 0),
+		HandoffID:     handoffID,
+		Round:         round,
+		Epoch:         epoch,
+		StartedAt:     run.startAt.UTC().Format(time.RFC3339Nano),
+		FinishedAt:    run.finishAt.UTC().Format(time.RFC3339Nano),
+		DurationMs:    max(run.finishAt.Sub(run.startAt).Milliseconds(), 0),
 		Started:       res.Started,
-		SessionLost:   sessionLost,
+		SessionLost:   run.lost,
 		BusOutcome:    busOutcome,
 		StdoutBytes:   len(res.Stdout),
 		StderrBytes:   len(res.Stderr),
 		SignalState:   "unknown",
 	}
 	populateExitInfo(&d, res.Err)
-	d.StderrSignal = classifyStderrSignal(res.Stderr, sessionLost)
+	d.StderrSignal = classifyStderrSignal(res.Stderr, run.lost)
 	extractStdoutSignals(&d, res.Stdout)
 	return d
 }

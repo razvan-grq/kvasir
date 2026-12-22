@@ -1002,29 +1002,6 @@ func TestContinuationRecordIsExclusive(t *testing.T) {
 	}
 }
 
-type guardedRunner struct {
-	mu      sync.Mutex
-	calls   int
-	onGuard func(args []string, dir string, env []string, extraFiles []*os.File, onStart func(int)) ExecResult
-}
-
-func (r *guardedRunner) Run(context.Context, string, []string, string, []string) ExecResult {
-	return ExecResult{Err: errors.New("unexpected unguarded Run call")}
-}
-
-func (r *guardedRunner) RunWithGuard(
-	_ context.Context, _ string, args []string, dir string, env []string, extraFiles []*os.File, onStart func(int),
-) ExecResult {
-	r.mu.Lock()
-	r.calls++
-	fn := r.onGuard
-	r.mu.Unlock()
-	if fn != nil {
-		return fn(args, dir, env, extraFiles, onStart)
-	}
-	return contOK("sid-guarded")
-}
-
 func TestContinuationPassesResolvedTier(t *testing.T) {
 	fx := newContFixture(t, contSetup{})
 	fx.fb.cfg = model.Config{
@@ -1059,18 +1036,15 @@ func TestContinuationGuardedRunnerBlocksCompetitor(t *testing.T) {
 	fx := newContFixture(t, contSetup{})
 	compErrCh := make(chan error, 1)
 	other := competingSupervisor(t, fx)
-	gr := &guardedRunner{
-		onGuard: func(_ []string, _ string, _ []string, extraFiles []*os.File, onStart func(int)) ExecResult {
-			if len(extraFiles) != 1 || extraFiles[0] == nil {
-				return ExecResult{Err: errors.New("missing slot lock extra file")}
-			}
-			onStart(os.Getpid())
-			compErrCh <- other.Continue(t.Context(), fx.req)
-			fx.mutate(func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffDelivered })
-			return contOK("sid-guarded-ok")
-		},
-	}
-	fx.ad.runner = gr
+	fx.ad.runner = runnerFunc(func(_ context.Context, p Process) ExecResult {
+		if len(p.ExtraFiles) != 1 || p.ExtraFiles[0] == nil {
+			return ExecResult{Err: errors.New("missing slot lock extra file")}
+		}
+		p.OnStart(os.Getpid())
+		compErrCh <- other.Continue(t.Context(), fx.req)
+		fx.mutate(func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffDelivered })
+		return contOK("sid-guarded-ok")
+	})
 	if err := fx.ad.Continue(t.Context(), fx.req); err != nil {
 		t.Fatalf("Continue guarded: %v", err)
 	}

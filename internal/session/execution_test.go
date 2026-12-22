@@ -26,14 +26,14 @@ type hookRunner struct {
 	onRun func(call int, args []string, dir string, env []string) ExecResult
 }
 
-func (r *hookRunner) Run(_ context.Context, _ string, args []string, dir string, env []string) ExecResult {
+func (r *hookRunner) Run(_ context.Context, p Process) ExecResult {
 	r.mu.Lock()
 	r.calls++
 	call := r.calls
 	fn := r.onRun
 	r.mu.Unlock()
 	if fn != nil {
-		return fn(call, args, dir, env)
+		return fn(call, p.Args, p.Dir, p.Env)
 	}
 	return ExecResult{Started: true, Stdout: []byte(`{"session_id":"sid-hook"}`)}
 }
