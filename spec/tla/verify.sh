@@ -3,18 +3,19 @@ set -euo pipefail
 
 # Kvasir Protocol v0.1.3 — Formal Verification Suite (Step 2)
 # 1. Checks SHA-256 sync against spec/PROTOCOL-V2.md (0.1.3) + SANY syntax/semantics
-# 2. Runs 7 pairwise exhaustive Safety + Omega termination suites (must PASS)
+# 2. Runs 7 pairwise exhaustive Safety + Omega termination suites and 3 parallel-stimuli suites (must PASS)
 # 3. Runs 5 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 10/10 must PASS)
-# 4. Verifies 25 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
+# 4. Verifies 28 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (7 safety + 10 liveness + 25 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 25 mutations, skips MultiSliceReviews & liveness)
+#   bash spec/tla/verify.sh            # full suite (7 safety + 3 parallel + 10 liveness + 28 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 3 parallel + 28 mutations, skips MultiSliceReviews & liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
 JAR="$TLA_DIR/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
+PARALLEL_SPEC="$TLA_DIR/KvasirParallel.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
 EXPECTED_PROTO_SHA256="ae3fba069bcf32a8b0aff9921c93e145bd345cea645762fc18768d2302998e49"
 MODE="${1:-full}"
@@ -67,6 +68,15 @@ PY
 echo "=== [1/4] Spec 0.1.3 SHA-256 Sync & SANY Semantic Check ==="
 echo "spec/PROTOCOL-V2.md sha256: $ACTUAL_SHA256 (verified)"
 java -cp "$JAR" tla2sany.SANY "$SPEC"
+java -cp "$JAR" tla2sany.SANY "$PARALLEL_SPEC"
+
+# Configs with Parallel in their name check KvasirParallel.tla
+spec_for() {
+  case "$(basename "$1")" in
+    *Parallel*) echo "$PARALLEL_SPEC" ;;
+    *) echo "$SPEC" ;;
+  esac
+}
 
 run_expect_pass() {
   local label="$1"
@@ -79,7 +89,7 @@ run_expect_pass() {
   run_tlc_bounded "$meta/out.log" \
     java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
       -workers auto -noGenerateSpecTE -cleanup -metadir "$meta" \
-      -config "$cfg" "$SPEC" || rc=$?
+      -config "$cfg" "$(spec_for "$cfg")" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     grep -E "states generated|The depth of the complete state graph|Finished in" "$meta/out.log" | tail -n 3
     rm -rf "$meta"
@@ -122,7 +132,7 @@ run_expect_fail_exact() {
   run_tlc_bounded "$meta/out.log" \
     java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
       -workers 1 -fp 1 -noGenerateSpecTE -cleanup -metadir "$meta" \
-      -config "$cfg" "$SPEC" || rc=$?
+      -config "$cfg" "$(spec_for "$cfg")" || rc=$?
   if [[ "$rc" -eq 0 ]]; then
     echo "FAIL: Control $name PASSED when it MUST FAIL ($expected_prop)!"
     rm -rf "$meta"
@@ -175,7 +185,7 @@ PY
     run_tlc_bounded "$meta_off/out.log" \
       java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC \
         -workers auto -noGenerateSpecTE -cleanup -metadir "$meta_off" \
-        -config "$meta_off/off.cfg" "$SPEC" || rc_off=$?
+        -config "$meta_off/off.cfg" "$(spec_for "$cfg")" || rc_off=$?
     if [[ "$rc_off" -ne 0 ]]; then
       echo "FAIL: Control $name STILL FAILED even with Mut* toggled to FALSE (exit $rc_off)!"
       cat "$meta_off/out.log"
@@ -215,9 +225,9 @@ PY
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (7/7 must PASS) ==="
+  echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (7/7, then 3/3 parallel must PASS) ==="
 else
-  echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (6/6 quick must PASS; MultiSliceReviews in full) ==="
+  echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (6/6 quick, then 3/3 parallel must PASS; MultiSliceReviews in full) ==="
 fi
 run_expect_pass "Peer rework and reset lease preservation" "$TLA_DIR/baselines/KvasirSafetyRebase.cfg"
 run_expect_pass "3-Family Reviews/Tiebreak x Halt/Strict x Drain x Crash x Sync" "$TLA_DIR/baselines/KvasirSafety.cfg"
@@ -225,6 +235,9 @@ run_expect_pass "3-Family Multi-Round Rework x Reviews/Override x Crash x Sync" 
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Tiebreak x Halt/Strict" "$TLA_DIR/baselines/KvasirSafetyReworkHalt.cfg"
 run_expect_pass "2-Family Verifier Wrap (SR-07) x Rework x Empty Deliver x Drain x Crash" "$TLA_DIR/baselines/KvasirSafetyTwoFamilyWrap.cfg"
 run_expect_pass "2-Slice Disjoint Scopes x DLQ x Red-Land Fix x Empty Deliver x Crash" "$TLA_DIR/baselines/KvasirSafetyMultiSlice.cfg"
+run_expect_pass "3 Parallel Stimuli x Any Order x Failed Runs x Outside Push" "$TLA_DIR/baselines/ParallelAnyOrder.cfg"
+run_expect_pass "4 Parallel Stimuli x Landings First: No Retest" "$TLA_DIR/baselines/ParallelLandFirst.cfg"
+run_expect_pass "3 Parallel Stimuli x One Worker: Every Stimulus Ends" "$TLA_DIR/baselines/ParallelProgress.cfg"
 if [[ "$MODE" != "--quick" ]]; then
   run_expect_pass "3-Family Reviews & Tiebreak x 2 Concurrent Slices (TR-05)" "$TLA_DIR/baselines/KvasirSafetyMultiSliceReviews.cfg"
 fi
@@ -249,14 +262,14 @@ else
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (25/25 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (28/28 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.1.3 TLA+ BASELINES (7 SAFETY + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (25/25 + 25/25 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.1.3 TLA+ BASELINES (7 SAFETY + 3 PARALLEL + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (28/28 + 28/28 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.1.3 TLA+ BASELINES (6/6) AND MUTATION CONTROLS (25/25 + 25/25 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.1.3 TLA+ BASELINES (6/6 + 3/3 PARALLEL) AND MUTATION CONTROLS (28/28 + 28/28 TOGGLE-OFF) VERIFIED."
 fi
