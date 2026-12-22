@@ -4,7 +4,7 @@ target_branch = "candidate"
 integration_cmd = ["sh", "-ec", '''
 test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
 bin="$KVASIR_REPO/../bin"
-"$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 ./cmd/... ./internal/...
+"$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 -tags nosync ./cmd/... ./internal/...
 ''']
 # Changes here always need a review. Other small first-round changes settle without one.
 risk_paths = ["internal/bus/**", "internal/model/**", "internal/platform/**", "internal/worktree/**", "spec/**"]

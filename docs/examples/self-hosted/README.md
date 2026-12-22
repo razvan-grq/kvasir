@@ -139,7 +139,7 @@ To compare timings, run both commands on the same commit in `$run/repo/.kvasir/i
 ```sh
 export KVASIR_REPO="$run/repo"
 time "$run/bin/integration-focused" TestOwnerCrashAfterRedIntegration TestHungWakeRetriesAreBounded TestHungProviderProcessIsKilled
-time sh -ec '"$1/golangci-lint" run ./cmd/... ./internal/... && "$1/go" test -count=1 ./cmd/... ./internal/...' sh "$run/bin"
+time sh -ec '"$1/golangci-lint" run ./cmd/... ./internal/... && "$1/go" test -count=1 -tags nosync ./cmd/... ./internal/...' sh "$run/bin"
 ```
 
 Check the helper itself offline with `python3 scripts/test-integration-focused.py`.
