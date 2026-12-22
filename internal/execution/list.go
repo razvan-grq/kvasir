@@ -77,7 +77,7 @@ func enumerateExecutionKeys(repo string) ([]attemptKey, bool, error) {
 	}
 	defer func() { _ = dir.Close() }()
 
-	seen, err := scanExecutionsDir(execRoot, dir)
+	seen, err := scanExecutionsDir(dir)
 	if err != nil {
 		return nil, false, err
 	}
@@ -140,12 +140,12 @@ func classifyExecDirError(err error) error {
 	}
 }
 
-func scanExecutionsDir(execRoot *os.Root, dir *os.File) (map[attemptKey]seenFlags, error) {
+func scanExecutionsDir(dir *os.File) (map[attemptKey]seenFlags, error) {
 	seen := make(map[attemptKey]seenFlags)
 	for {
 		entries, err := dir.ReadDir(dirReadBatchSize)
 		for _, entry := range entries {
-			if procErr := recordDirEntry(execRoot, entry, seen); procErr != nil {
+			if procErr := recordDirEntry(entry, seen); procErr != nil {
 				return nil, procErr
 			}
 		}
@@ -158,7 +158,7 @@ func scanExecutionsDir(execRoot *os.Root, dir *os.File) (map[attemptKey]seenFlag
 	}
 }
 
-func recordDirEntry(execRoot *os.Root, entry fs.DirEntry, seen map[attemptKey]seenFlags) error {
+func recordDirEntry(entry fs.DirEntry, seen map[attemptKey]seenFlags) error {
 	typ := entry.Type()
 	if typ&fs.ModeSymlink != 0 {
 		return fmt.Errorf("%w: symlink entry refused in executions directory", ErrInvalidLedger)
@@ -168,7 +168,9 @@ func recordDirEntry(execRoot *os.Root, entry fs.DirEntry, seen map[attemptKey]se
 	}
 	name := entry.Name()
 	if isTempPublicationFile(name) {
-		return checkTempEntry(execRoot, name, typ)
+		// ReadDir always reports the type, so do not open the file again. Windows
+		// denies access to it while a concurrent publication is deleting it.
+		return nil
 	}
 	key, isStart, ok := parseAttemptFileName(name)
 	if !ok {
@@ -181,29 +183,6 @@ func recordDirEntry(execRoot *os.Root, entry fs.DirEntry, seen map[attemptKey]se
 		flags.hasOutcome = true
 	}
 	seen[key] = flags
-	return nil
-}
-
-// checkTempEntry verifies a temporary publication file when ReadDir did not
-// report a file type (DT_UNKNOWN). Vanished temp files are ignored because
-// concurrent publication removes them after hard-linking the final path.
-func checkTempEntry(execRoot *os.Root, name string, typ fs.FileMode) error {
-	if typ != 0 {
-		return nil
-	}
-	info, err := execRoot.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("%w: unable to inspect temporary entry in executions directory", ErrInvalidLedger)
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("%w: symlink entry refused in executions directory", ErrInvalidLedger)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%w: non-regular entry refused in executions directory", ErrInvalidLedger)
-	}
 	return nil
 }
 
