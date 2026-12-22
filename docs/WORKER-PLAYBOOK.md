@@ -104,9 +104,28 @@ None of the three reports the effort in its JSON output, and only `claude` names
 
 ## 6. Manual Takeover, Escalation & Exit
 - **Interrupted worker:** Before clearing a session, check whether the operator can [continue the held claim](../README.md#continue-an-interrupted-claim). Preserve the original report and execution records. A fresh worker must reach its own delivery decision.
+- **Interrupted reviewer:** Follow [recover an interrupted reviewer](#recover-an-interrupted-reviewer). A missing report is never a verdict.
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
 - **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
+
+### Recover an interrupted reviewer
+
+Restarting `kvasir watch` does not wake the reviewer again while its claim is held, and never runs `kvasir continue`. First confirm with `kvasir session list` that the worker has stopped. Then check `kvasir --json status` for the holder, round, epoch and lease, and look in `.kvasir/context/<stm>/reports/` for `<handoff>-r<round>-e<epoch>-<commit>.json`.
+
+| What you find | What to do |
+|---|---|
+| One report for this claim, clean worktree at its commit, unexpired lease, not continued before | Run [`kvasir continue`](../README.md#continue-an-interrupted-claim) once with the SHA-256 of that published file. The new session reruns the checks and decides the verdict. |
+| `continue` refused | Correct a wrong value and try again. A refusal before launch does not use up the continuation. Do not edit the report to make it match. |
+| Continuation started, but the claim is still held | Do not continue again. The claim's one opportunity is used. End the claim as described below. |
+| No published report | Do not continue. `--no-report` is only for implementers. Do not publish the worker's draft for it or infer a verdict from its commit, draft or exit code. End the claim as described below. |
+
+To end a claim without a decision:
+
+- **Wait for expiry** if you cannot confirm that the worker has stopped, or if nothing is urgent. Keep `kvasir watch` running. Its first sweep at or after `lease_expires_at` in `kvasir --json status` returns the review to `ready`. Do not renew the claim for a stopped worker.
+- **Release early** only after confirming that the worker has stopped: `kvasir release --id <id> --actor <family> --epoch <epoch>`.
+
+Both count as a reoffer. After the backoff, the watcher wakes an eligible family, which claims the same round with a new epoch and a new worktree and reviews from the start. After `max_reoffers` the review goes to `dlq` and the owner must act. The old epoch can no longer deliver or be continued, even if its report is published late. Keep the old worktree and records for inspection. Never edit bus files or call `claim` to speed this up.
 
 <a id="7-attempt-diagnostics-gr-79"></a>
 
