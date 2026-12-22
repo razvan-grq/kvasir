@@ -23,6 +23,7 @@ func TestPilotT1StatusUsageExit(t *testing.T) {
 }
 
 func TestPilotT1LandingSurvivesLaterMerge(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	head := func() model.CommitHash {
 		return model.CommitHash(strings.TrimSpace(runGitOut(t, repo, "rev-parse", "HEAD")))
@@ -44,6 +45,7 @@ func TestPilotT1LandingSurvivesLaterMerge(t *testing.T) {
 }
 
 func TestPilotT1InspectionPreservesTornTail(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	mustRunOK(t, []string{"--repo", repo, "--json"}, "init", "--branch", "main")
 	events := filepath.Join(repo, ".kvasir", "events.jsonl")
@@ -61,6 +63,7 @@ func TestPilotT1InspectionPreservesTornTail(t *testing.T) {
 }
 
 func TestStatusDoesNotReplayTransaction(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	mustRunOK(t, []string{"--repo", repo}, "init", "--branch", "main")
 	txn := filepath.Join(repo, ".kvasir", "txn.json")

@@ -14,6 +14,7 @@ import (
 // reaches the provider CLI with KVASIR_TIER, --effort overrides one value, the attempt
 // diagnostic records all three, and an invalid --tier is a usage error.
 func TestWakeWorkerPassesFamilyTierToProvider(t *testing.T) {
+	t.Parallel()
 	bin, repo := setupTierFixture(t)
 	argsFile := filepath.Join(t.TempDir(), "args")
 	record := filepath.Join(t.TempDir(), "record.sh")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestDoctorAcceptsModeChanges(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	base := []string{"--repo", repo}
 	mustRunOK(t, base, "init")
@@ -30,6 +31,7 @@ func TestDoctorAcceptsModeChanges(t *testing.T) {
 }
 
 func TestDoctorRefusesHandEditedBus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		edit func(*model.Bus)
@@ -61,6 +63,7 @@ func TestDoctorRefusesHandEditedBus(t *testing.T) {
 }
 
 func TestDoctorRefusesMisplacedReadyHandoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		shadow bool
@@ -96,6 +99,7 @@ func TestDoctorRefusesMisplacedReadyHandoff(t *testing.T) {
 }
 
 func TestDoctorRefusesMixedCaseShadow(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	maintenanceClaim(t, repo)
 	base := []string{"--repo", repo}

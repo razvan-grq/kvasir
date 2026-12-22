@@ -12,6 +12,7 @@ import (
 )
 
 func TestStatusSettledSummaryIgnoresCreationOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		lands []int // stimulus numbers in landing order; creation is always ascending

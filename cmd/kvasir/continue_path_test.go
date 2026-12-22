@@ -85,6 +85,7 @@ func TestContinueResolvesRelativeBinaryFromRepository(t *testing.T) {
 // The OS follows hop before "..", so hop/.. is not the directory holding hop.
 // Windows removes hop/.. from the text first. Paths here must stay unclean.
 func TestContinueKeepsLinksBeforeParent(t *testing.T) {
+	t.Parallel()
 	repo, other := t.TempDir(), t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestUsageIdentityOptIn(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	args := []string{"--repo", repo}
 	mustRunOK(t, args, "init", "--branch", "main")
@@ -49,6 +50,7 @@ func assertUsageIdentityJSON(t *testing.T, repo, model string) {
 }
 
 func TestUsageIdentityLegacyStart(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	args := []string{"--repo", repo}
 	mustRunOK(t, args, "init", "--branch", "main")

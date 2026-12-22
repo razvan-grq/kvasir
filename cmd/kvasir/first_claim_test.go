@@ -12,6 +12,7 @@ import (
 
 // Use the public files verbatim and play both roles without invoking providers.
 func TestFirstClaimExample(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	example := filepath.Join("..", "..", "docs", "examples", "first-claim")
 	cfg, err := os.ReadFile(filepath.Join(example, "kvasir.toml"))

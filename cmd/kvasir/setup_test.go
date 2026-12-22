@@ -11,6 +11,7 @@ import (
 )
 
 func TestOfflineSetup(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	base := []string{"--repo", repo}
 	mustRunOK(t, base, "init")
@@ -56,6 +57,7 @@ func requireSetupProblems(t *testing.T, repo string, want ...string) {
 }
 
 func TestSetupChecksUnavailable(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	requireSetupChecks(t, repo, bus.ExitConfig, map[string]string{"inspection": "failed", "configuration": "unknown", "executables": "unknown", "worktree_access": "unknown", "target_free": "unknown"})
 	mustRunOK(t, []string{"--repo", repo}, "init")

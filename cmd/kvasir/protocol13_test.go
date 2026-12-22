@@ -10,6 +10,7 @@ import (
 // Each slice works alone. A peer changing hello.txt makes the second slice's
 // copy stale. The reworker must see that peer while retaining the first delivery.
 func TestReworkOnPinnedIntegration(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	config := filepath.Join(repo, "kvasir.toml")
 	data, err := os.ReadFile(config)

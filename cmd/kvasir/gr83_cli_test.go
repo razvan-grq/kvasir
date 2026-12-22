@@ -71,6 +71,7 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 }
 
 func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
+	t.Parallel()
 	bin, repo := setupRejectedReviewFixture(t)
 	noop := filepath.Join(t.TempDir(), "owner-noop.sh")
 	script := "#!/bin/sh\nset -eu\n" +

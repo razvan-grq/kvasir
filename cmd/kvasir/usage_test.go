@@ -69,6 +69,7 @@ func snapshotDirTree(t *testing.T, root string) map[string]string {
 }
 
 func TestUsageRegisteredInRootHelpAndEmptyView(t *testing.T) {
+	t.Parallel()
 	code, help, _ := runCLI(t, "help")
 	if code != bus.ExitOK || !strings.Contains(help, "usage") {
 		t.Fatalf("root help exit=%d missing usage:\n%s", code, help)
@@ -104,6 +105,7 @@ func assertEmptyUsageViews(t *testing.T, repo string) {
 }
 
 func TestUsageHelp(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	for _, flag := range []string{"-h", "--help"} {
 		code, out, diag := runCLI(t, "--repo", repo, "usage", flag)
@@ -115,6 +117,7 @@ func TestUsageHelp(t *testing.T) {
 }
 
 func TestUsageInvalidArgsAndStmIDs(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	badArgs := [][]string{
 		{"extra"},
@@ -137,6 +140,7 @@ func TestUsageInvalidArgsAndStmIDs(t *testing.T) {
 }
 
 func TestUsageAbsentKvasirAndMissingRepo(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	code, out, diag := runCLI(t, "--repo", repo, "usage")
 	if code != bus.ExitConfig || out != "" || !strings.Contains(diag, "NOT_INITIALIZED") {
@@ -325,6 +329,7 @@ func assertStmFiltering(t *testing.T, repo string) {
 }
 
 func TestUsageCorruptRecordNoPartialTotals(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	mustRunOK(t, []string{"--repo", repo}, "init", "--branch", "main")
 	if err := execution.WriteStart(repo, execution.Start{InvocationID: usageTestUUID1, Attempt: 1, StartedAtNS: 1, Family: "codex", Role: "owner", Stm: "STM-1"}); err != nil {
@@ -341,6 +346,7 @@ func TestUsageCorruptRecordNoPartialTotals(t *testing.T) {
 }
 
 func TestUsageUnsafeStartMetadataRefused(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	mustRunOK(t, []string{"--repo", repo}, "init", "--branch", "main")
 	s := execution.Start{

@@ -10,6 +10,7 @@ import (
 )
 
 func TestMaintenanceRejectsPositionals(t *testing.T) {
+	t.Parallel()
 	base := []string{"--repo", setupGitRepo(t), "--json"}
 	mustRunOK(t, base, "init")
 	for _, args := range [][]string{
@@ -40,6 +41,7 @@ func maintenanceClaim(t *testing.T, dir string) {
 }
 
 func TestMaintenancePrune(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	maintenanceClaim(t, dir)
 	base := []string{"--repo", dir, "--json"}
@@ -61,6 +63,7 @@ func TestMaintenancePrune(t *testing.T) {
 }
 
 func TestMaintenanceReviewHints(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	maintenanceClaim(t, dir)
 	base := []string{"--repo", dir}
@@ -85,6 +88,7 @@ func TestMaintenanceReviewHints(t *testing.T) {
 }
 
 func TestPruneDirtyTerminal(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	maintenanceClaim(t, dir)
 	base := []string{"--repo", dir, "--json"}

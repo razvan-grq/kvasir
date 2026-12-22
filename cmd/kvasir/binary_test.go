@@ -11,6 +11,7 @@ import (
 )
 
 func TestBinaryDelivery(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	maintenanceClaim(t, dir)
 	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")

@@ -168,6 +168,7 @@ func assertLastActionVerb(t *testing.T, act *confirmedAction, wantVerb, wantHand
 }
 
 func TestStatusAndWakeIncompleteOwnerDecisionBlocker(t *testing.T) {
+	t.Parallel()
 	bin, repo := setupRejectedReviewFixture(t)
 	okLauncher := writeExecutableStub(t, "ok-launcher.sh", "#!/bin/sh\nexit 0\n")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
@@ -268,6 +269,7 @@ func assertOwnerReviewBlockerCorrelation(t *testing.T, bl blockerDetail) {
 }
 
 func TestStatusOmitsUnchangedStimulusDiff(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	base := []string{"--repo", repo}
 	mustRunOK(t, base, "init")
@@ -281,6 +283,7 @@ func TestStatusOmitsUnchangedStimulusDiff(t *testing.T) {
 }
 
 func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
+	t.Parallel()
 	bin := buildTestBinary(t)
 	repo := seedDeliveredRepo(t, bin)
 	okLauncher := writeExecutableStub(t, "ok.sh", "#!/bin/sh\nexit 0\n")
@@ -372,6 +375,7 @@ func runReportedGitDiffCommand(t *testing.T, cmdLine string) string {
 }
 
 func TestStatusDistinguishesRunningWaitingBlockedAndUnknown(t *testing.T) {
+	t.Parallel()
 	bin := buildTestBinary(t)
 	repo := initFixtureGitRepo(t)
 	okLauncher := writeExecutableStub(t, "ok.sh", "#!/bin/sh\nexit 0\n")
@@ -469,6 +473,7 @@ func writeIncompleteTurnDiagnostic(t *testing.T, repo string) {
 }
 
 func TestStatusIsStrictlyReadOnlyAndPreservesJSONContract(t *testing.T) {
+	t.Parallel()
 	// Uninitialized repo check: status fails cleanly without creating .kvasir/.
 	uninit := setupGitRepo(t)
 	if code, _, _ := runCLI(t, "--repo", uninit, "status"); code == bus.ExitOK {
@@ -730,6 +735,7 @@ func TestStatusOwnerDiagnosticLand(t *testing.T) {
 }
 
 func TestStatusRemembersLaunchFailure(t *testing.T) {
+	t.Parallel()
 	bin := buildTestBinary(t)
 	repo := setupBoundaryRepo(t, bin)
 	stub := writeExecutableStub(t, "provider", "#!/bin/sh\nexit 0\n")

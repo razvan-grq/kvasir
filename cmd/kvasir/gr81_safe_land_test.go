@@ -13,6 +13,7 @@ import (
 )
 
 func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 	mustRunOK(t, base, "init", "--branch", "main")

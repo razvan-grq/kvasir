@@ -15,6 +15,7 @@ import (
 )
 
 func TestInspectionBeforeInit(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	requireInspectionFailure(t, repo, bus.ExitConfig, "not initialized", "kvasir init --branch main", strconv.Quote(repo))
 	if _, err := os.Stat(filepath.Join(repo, ".kvasir")); !os.IsNotExist(err) {
@@ -23,6 +24,7 @@ func TestInspectionBeforeInit(t *testing.T) {
 }
 
 func TestInspectionPendingRecovery(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"txn", "pending_head"} {
 		t.Run(kind, func(t *testing.T) {
 			repo := setupGitRepo(t)

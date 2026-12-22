@@ -12,6 +12,7 @@ import (
 )
 
 func TestDemoIsolation(t *testing.T) {
+	t.Parallel()
 	bin := buildTestBinary(t)
 	for _, mode := range []string{"success", "failure", "cancel"} {
 		t.Run(mode, func(t *testing.T) {

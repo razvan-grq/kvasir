@@ -17,6 +17,7 @@ import (
 )
 
 func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
@@ -58,6 +59,7 @@ func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 }
 
 func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
@@ -134,6 +136,7 @@ func (n *recordingNotifier) NotifyAlert(ctx context.Context, ev watch.WakeEvent,
 }
 
 func TestWatchRetriesOwnerFailureButNotIncompleteWorker(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	t.Run("owner_wake_retries_with_marker", func(t *testing.T) {
 		assertBoundaryOwnerRetry(t, bin)

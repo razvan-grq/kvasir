@@ -48,6 +48,7 @@ func decodeCheck(t *testing.T, raw string) execution.CheckReceipt {
 }
 
 func TestEvidenceChecksTheDeliveredCommit(t *testing.T) {
+	t.Parallel()
 	base, _, head := evidenceFixture(t)
 	argv := []string{"git", "show", "HEAD:hello.txt"}
 	raw := mustRunOK(t, base, captureArgs("1", argv...)...)
@@ -81,6 +82,7 @@ func requireCheckConflict(t *testing.T, base, args []string) string {
 }
 
 func TestEvidenceFailureCannotSupportDelivery(t *testing.T) {
+	t.Parallel()
 	base, _, head := evidenceFixture(t)
 	const canary = "secret-command-canary"
 	raw := requireCheckConflict(t, base, captureArgs("1", "git", "show", "HEAD:"+canary))
@@ -219,6 +221,7 @@ func requireAbsent(t *testing.T, path string) {
 }
 
 func TestEvidenceShowDistinguishesAbsentReceipt(t *testing.T) {
+	t.Parallel()
 	const corruptID, dirID = "550e8400-a29b-41d4-a716-446655440002", "550e8400-a29b-41d4-a716-446655440003"
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
@@ -254,6 +257,7 @@ func TestEvidenceShowDistinguishesAbsentReceipt(t *testing.T) {
 }
 
 func TestEvidenceRefusesWorktreeDrift(t *testing.T) {
+	t.Parallel()
 	base, wt, head := evidenceFixture(t)
 	r := decodeCheck(t, mustRunOK(t, base, captureArgs("1", "git", "version")...))
 	// The command succeeds but leaves a modified index. Refuse to certify it.
@@ -280,6 +284,7 @@ func TestEvidenceRefusesInheritedGitOverride(t *testing.T) {
 }
 
 func TestEvidenceRefusesHiddenChanges(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
 		t.Run(flag, func(t *testing.T) {
 			base, wt, head := evidenceFixture(t)

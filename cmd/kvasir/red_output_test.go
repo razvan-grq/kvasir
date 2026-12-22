@@ -8,6 +8,7 @@ import (
 )
 
 func TestRedIntegrationOutput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status, field, result string
 	}{

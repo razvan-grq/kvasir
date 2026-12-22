@@ -10,6 +10,7 @@ import (
 )
 
 func TestPruneLaunchEvidence(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	maintenanceClaim(t, dir)
 	base := []string{"--repo", dir}

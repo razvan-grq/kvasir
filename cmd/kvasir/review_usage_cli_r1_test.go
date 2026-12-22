@@ -128,6 +128,7 @@ func seedReviewR1Baseline(t *testing.T) (repo, execDir, outside string) {
 }
 
 func TestReviewUsageR1BaselineIgnoresTempAndKeepsParity(t *testing.T) {
+	t.Parallel()
 	repo, _, _ := seedReviewR1Baseline(t)
 	code, human, diag := runCLI(t, "--repo", repo, "usage")
 	if code != bus.ExitOK || diag != "" {
@@ -172,6 +173,7 @@ func assertReviewR1BaselineJSON(t *testing.T, view usageView) {
 }
 
 func TestReviewUsageR1HostileLedgerFailsSafelyReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, tc := range reviewR1Cases() {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, execDir, outside := seedReviewR1Baseline(t)

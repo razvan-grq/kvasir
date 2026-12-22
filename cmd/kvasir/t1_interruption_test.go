@@ -111,6 +111,7 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 // independent cross-family review with a real passing test, settle, and safe landing
 // succeed end to end using the built kvasir binary and isolated environment.
 func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
+	t.Parallel()
 	fx, implDraft, revDraft := runT1Review(t, "implement-deliver")
 	if len(revDraft.TestsRun) == 0 || revDraft.TestsRun[0] != "go test -count=1 ./..." || !strings.Contains(revDraft.Results, "ok") {
 		t.Fatalf("expected recorded passing go test in review report, got %+v", revDraft)
@@ -128,6 +129,7 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 }
 
 func TestT1ReviewRejectsBrokenImplementation(t *testing.T) {
+	t.Parallel()
 	fx, _, draft := runT1Review(t, "implement-broken")
 	if !strings.Contains(draft.Results, "--- FAIL: TestT1Control") {
 		t.Fatalf("expected the review assertion to fail, got %q", draft.Results)

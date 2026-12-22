@@ -70,6 +70,7 @@ func mustRunOK(t *testing.T, base []string, args ...string) string {
 }
 
 func TestCLIEndToEndLifecycleAndDoctor(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 
@@ -112,6 +113,7 @@ func commitInClaimWorktree(t *testing.T, wtDir string) string {
 }
 
 func TestCLIExitCodesAndHaltResume(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 
@@ -154,6 +156,7 @@ func assertUsageErrors(t *testing.T, base []string) {
 }
 
 func TestCLIContextSurvivesDoctorAndPrune(t *testing.T) {
+	t.Parallel()
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 	mustRunOK(t, base, "init", "--branch", "main")
@@ -185,6 +188,7 @@ func TestCLIContextSurvivesDoctorAndPrune(t *testing.T) {
 // Agents learn invocation syntax from `kvasir --help`, so every EXAMPLES line must at least
 // parse: run in order against a fresh repo, none may end in a usage error.
 func TestRootHelpExamplesAreNotUsageErrors(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepo(t)
 	code, help, _ := runCLI(t, "help")
 	if code != bus.ExitOK {
