@@ -2,6 +2,7 @@ package bus_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -115,4 +116,29 @@ func TestLaterSettleStaysOnIntegration(t *testing.T) {
 	if ok, _ := git.IsAncestor(ctx, first, second); !ok {
 		t.Fatal("second settle dropped the first slice")
 	}
+}
+
+func TestSettleRefusesUnrecordedIntegrationHead(t *testing.T) {
+	t.Parallel()
+	b, _, git, runner, dir := openTestBus(t)
+	ctx := t.Context()
+	if _, err := b.OpenStimulus(ctx, "STM-1", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	deliverOn(t, b, git, "H-1", "c0", "c1")
+	const ref = "refs/heads/kvasir/STM-1/integration"
+	git.addCommit("c0", "by-hand", bus.DiffSummary{})
+	_ = git.UpdateRef(ctx, ref, "by-hand")
+	before, _ := b.Status(ctx)
+	if _, err := b.Settle(ctx, "H-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+		t.Fatalf("settle = %v, want a conflict", err)
+	}
+	after, _ := b.Status(ctx)
+	if head, _ := git.Head(ctx, ref); head != "by-hand" || len(runner.ranCmds) != 0 {
+		t.Fatalf("integration head = %s after %d checks", head, len(runner.ranCmds))
+	}
+	if !reflect.DeepEqual(before.Handoffs, after.Handoffs) || before.Bus.Seq != after.Bus.Seq {
+		t.Fatalf("refusal changed the bus: %+v -> %+v", before, after)
+	}
+	assertValidTrace(t, dir)
 }

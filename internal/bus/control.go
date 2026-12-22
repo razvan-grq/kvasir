@@ -218,7 +218,11 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stim
 	}
 	var pinned model.CommitHash
 	if h.FailedSettleHead != nil {
-		if err := b.requireRecordedHead(ctx, stm); err != nil {
+		head, err := b.git.Head(ctx, integrationRef(stm.ID))
+		if err != nil {
+			return err
+		}
+		if err := requireRecordedHead("KV-17", stm, head); err != nil {
 			return err
 		}
 		if pinned, err = b.settleBase(ctx, state.TargetBranch, stm.ID, all); err != nil {
@@ -590,13 +594,11 @@ func replaceInSlice(all []model.Handoff, updated model.Handoff) {
 	}
 }
 
-func (b *Bus) requireRecordedHead(ctx context.Context, stm model.Stimulus) error {
-	head, err := b.git.Head(ctx, integrationRef(stm.ID))
-	if err != nil {
-		return err
-	}
-	if head != stm.TestedCommit && (stm.FailedLandCommit == nil || head != *stm.FailedLandCommit) {
-		return errConflict("KV-17", "integration head %s is not a recorded integration commit", head)
+// requireRecordedHead refuses a head that something other than Kvasir put on the integration
+// branch. Building on the target would drop that commit, and land refuses it anyway.
+func requireRecordedHead(rule string, stm model.Stimulus, head model.CommitHash) error {
+	if stm.LandState(model.IntegrationHead{Commit: head}) == model.LandHeadUnverified {
+		return errConflict(rule, "integration head %s is not a recorded integration commit, expected %s", head, stm.TestedCommit)
 	}
 	return nil
 }

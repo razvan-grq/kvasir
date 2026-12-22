@@ -111,6 +111,9 @@ func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.
 		if err := checkSettleGuards(snap); err != nil {
 			return err
 		}
+		if err := requireRecordedHead("KV-19", snap.stm, snap.head); err != nil {
+			return err
+		}
 		snap.base, err = b.settleBase(ctx, snap.bus.TargetBranch, snap.stm.ID, snap.all)
 		return err
 	})
