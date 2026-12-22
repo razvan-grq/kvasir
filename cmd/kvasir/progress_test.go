@@ -134,6 +134,14 @@ func assertWakeMissingLauncherErrors(t *testing.T, repo, missingLauncher string)
 		t.Fatalf("expected json exit %d and empty stderr, got code=%d err=%q", bus.ExitConfig, jCode, jErr)
 	}
 	assertJSONErrorCodeAndFix(t, jOut, "MISSING_CLI", "kvasir status")
+
+	for _, name := range []string{"KVASIR_ROUND", "KVASIR_EPOCH"} {
+		t.Setenv(name, "1x")
+		if code, _, stderr := runCLI(t, "--repo", repo, "wake-worker", "--provider", "gemini"); code != bus.ExitUsage || !strings.Contains(stderr, name) {
+			t.Errorf("malformed %s: code=%d err=%q", name, code, stderr)
+		}
+		t.Setenv(name, "1")
+	}
 }
 
 func assertMissingLauncherProgressJSON(t *testing.T, view statusView, missingLauncher string) {

@@ -285,7 +285,10 @@ func runWakeWorker(ctx context.Context, opts globalOpts, args []string, p printe
 		*p.wakeRule = "USAGE"
 		return bus.ExitUsage
 	}
-	ev := wakeEventFromEnv()
+	ev, err := wakeEventFromEnv()
+	if err != nil {
+		return p.usageErr(err.Error(), "Invoke via `kvasir watch`.")
+	}
 	if ev.Family == "" || ev.Type == "" {
 		return p.usageErr("KVASIR_FAMILY and KVASIR_WAKE_TYPE env vars are required", "Invoke via `kvasir watch`.")
 	}
@@ -372,9 +375,15 @@ func failSessionErr(p printer, err error, fix string) int {
 	return p.fail(err, fix)
 }
 
-func wakeEventFromEnv() watch.WakeEvent {
-	round, _ := strconv.Atoi(os.Getenv("KVASIR_ROUND"))
-	epoch, _ := strconv.ParseUint(os.Getenv("KVASIR_EPOCH"), 10, 64)
+func wakeEventFromEnv() (watch.WakeEvent, error) {
+	round, err := strconv.Atoi(cmp.Or(os.Getenv("KVASIR_ROUND"), "0"))
+	if err != nil {
+		return watch.WakeEvent{}, fmt.Errorf("KVASIR_ROUND: %w", err)
+	}
+	epoch, err := strconv.ParseUint(cmp.Or(os.Getenv("KVASIR_EPOCH"), "0"), 10, 64)
+	if err != nil {
+		return watch.WakeEvent{}, fmt.Errorf("KVASIR_EPOCH: %w", err)
+	}
 	return watch.WakeEvent{
 		Type:             watch.WakeType(os.Getenv("KVASIR_WAKE_TYPE")),
 		Family:           model.FamilyID(os.Getenv("KVASIR_FAMILY")),
@@ -387,7 +396,7 @@ func wakeEventFromEnv() watch.WakeEvent {
 		FailedHead:       model.CommitHash(os.Getenv("KVASIR_FAILED_HEAD")),
 		FailedLandCommit: model.CommitHash(os.Getenv("KVASIR_FAILED_LAND_COMMIT")),
 		Reason:           os.Getenv("KVASIR_WAKE_REASON"),
-	}
+	}, nil
 }
 
 func readJSONFile(path string, dst any) error {
