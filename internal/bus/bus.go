@@ -447,7 +447,8 @@ func worktreeBranch(stmID model.StimulusID, hid model.HandoffID, epoch model.Cla
 	return fmt.Sprintf("kvasir/%s/%s/e%d", stmID, hid, epoch)
 }
 
-// busNow refreshes and returns bus_now_ns = max(utc_now_ns, bus.last_now_ns) (KV-04, GR-19).
+// busNow refreshes and returns bus_now_ns = max(utc_now_ns, bus.last_now_ns) (KV-04), so drain checks
+// and backoffs use the current time rather than the previous event's.
 func (b *Bus) busNow(state *model.Bus) int64 {
 	now := b.clock.NowNs()
 	if now > state.LastNowNs {

@@ -62,7 +62,7 @@ func (m Mode) Valid() bool {
 	}
 }
 
-// MarshalText rejects invalid Mode values before JSON/TOML encoding (GR-03).
+// MarshalText rejects invalid Mode values before JSON/TOML encoding.
 func (m Mode) MarshalText() ([]byte, error) {
 	if !m.Valid() {
 		return nil, fmt.Errorf("invalid mode %q", m)
@@ -105,7 +105,7 @@ func (s StimulusStatus) IsTerminal() bool {
 	return s == StimulusSettled || s == StimulusEscalated
 }
 
-// MarshalText rejects invalid StimulusStatus values before encoding (GR-03).
+// MarshalText rejects invalid StimulusStatus values before encoding.
 func (s StimulusStatus) MarshalText() ([]byte, error) {
 	if !s.Valid() {
 		return nil, fmt.Errorf("invalid stimulus status %q", s)
@@ -170,7 +170,7 @@ func (s HandoffStatus) PhaseRank() int {
 	}
 }
 
-// MarshalText rejects invalid HandoffStatus values before encoding (GR-03).
+// MarshalText rejects invalid HandoffStatus values before encoding.
 func (s HandoffStatus) MarshalText() ([]byte, error) {
 	if !s.Valid() {
 		return nil, fmt.Errorf("invalid handoff status %q", s)
@@ -227,7 +227,7 @@ func (k HandoffKind) StageRank() int {
 	}
 }
 
-// MarshalText rejects invalid HandoffKind values before encoding (GR-03).
+// MarshalText rejects invalid HandoffKind values before encoding.
 func (k HandoffKind) MarshalText() ([]byte, error) {
 	if !k.Valid() {
 		return nil, fmt.Errorf("invalid handoff kind %q", k)
@@ -259,7 +259,7 @@ func (v Verdict) Valid() bool {
 	return v == VerdictApprove || v == VerdictReject
 }
 
-// MarshalText rejects invalid Verdict values before encoding (GR-03).
+// MarshalText rejects invalid Verdict values before encoding.
 func (v Verdict) MarshalText() ([]byte, error) {
 	if !v.Valid() {
 		return nil, fmt.Errorf("invalid verdict %q", v)
@@ -297,7 +297,7 @@ func (s Severity) Valid() bool {
 	}
 }
 
-// MarshalText rejects invalid Severity values before encoding (GR-03).
+// MarshalText rejects invalid Severity values before encoding.
 func (s Severity) MarshalText() ([]byte, error) {
 	if !s.Valid() {
 		return nil, fmt.Errorf("invalid severity %q", s)
@@ -315,7 +315,7 @@ func (s *Severity) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// Verb names one of the 15 state-mutating protocol verbs logged in events.jsonl (KV-25, GR-08).
+// Verb names one of the 15 state-mutating protocol verbs logged in events.jsonl (KV-25).
 type Verb string
 
 // Valid KV-25 protocol verbs recorded in events.jsonl.
@@ -349,7 +349,7 @@ func (v Verb) Valid() bool {
 	}
 }
 
-// MarshalText rejects invalid Verb values before encoding (GR-03, GR-08).
+// MarshalText rejects invalid Verb values before encoding.
 func (v Verb) MarshalText() ([]byte, error) {
 	if !v.Valid() {
 		return nil, fmt.Errorf("invalid verb %q", v)
@@ -357,7 +357,7 @@ func (v Verb) MarshalText() ([]byte, error) {
 	return []byte(v), nil
 }
 
-// UnmarshalText validates Verb at decode boundaries (GR-08).
+// UnmarshalText validates Verb at decode boundaries.
 func (v *Verb) UnmarshalText(text []byte) error {
 	parsed := Verb(text)
 	if !parsed.Valid() {
@@ -367,7 +367,7 @@ func (v *Verb) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// EventStatus represents the union of valid handoff, stimulus, and mode statuses in Event (GR-08).
+// EventStatus represents the union of valid handoff, stimulus, and mode statuses in Event.
 type EventStatus string
 
 // Valid reports whether s is a valid status literal for Event.FromStatus/ToStatus.
@@ -375,7 +375,7 @@ func (s EventStatus) Valid() bool {
 	return HandoffStatus(s).Valid() || StimulusStatus(s).Valid() || Mode(s).Valid()
 }
 
-// MarshalText rejects invalid EventStatus values before encoding (GR-03, GR-08).
+// MarshalText rejects invalid EventStatus values before encoding.
 func (s EventStatus) MarshalText() ([]byte, error) {
 	if !s.Valid() {
 		return nil, fmt.Errorf("invalid event status %q", s)
@@ -383,7 +383,7 @@ func (s EventStatus) MarshalText() ([]byte, error) {
 	return []byte(s), nil
 }
 
-// UnmarshalText validates EventStatus at decode boundaries (GR-08).
+// UnmarshalText validates EventStatus at decode boundaries.
 func (s *EventStatus) UnmarshalText(text []byte) error {
 	parsed := EventStatus(text)
 	if !parsed.Valid() {

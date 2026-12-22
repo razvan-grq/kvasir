@@ -75,7 +75,7 @@ func (w SeverityWeights) Weight(s Severity) (int, error) {
 }
 
 // SumFindingsWeight computes sum_{x in findings} w(sev(x)) without float arithmetic (KV-07).
-// Saturates at math.MaxInt rather than wrapping negative (GR-11).
+// Saturates at math.MaxInt rather than wrapping negative.
 func SumFindingsWeight(findings []Finding, weights SeverityWeights) (int, error) {
 	sum := 0
 	for i := range findings {

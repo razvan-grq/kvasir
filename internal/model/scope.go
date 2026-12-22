@@ -109,7 +109,7 @@ func (e ScopeEntry) Overlaps(other ScopeEntry) bool {
 }
 
 // OverlapsPath reports whether e overlaps a normalized repo-relative file path (zero allocations).
-// Fails closed (returns true) on an unparseable repoRelPath so risk-path checks never silently miss (GR-04).
+// Fails closed (returns true) on an unparseable repoRelPath so risk-path checks never silently miss.
 func (e ScopeEntry) OverlapsPath(repoRelPath string) bool {
 	if !e.Valid() {
 		return false
@@ -324,7 +324,7 @@ func testPathsMatchOneFile(testPaths []TestPathPattern, path string) bool {
 	return false
 }
 
-// ValidateRepoRelPath checks KV-10 literally (GO-REVIEW §2, GR-04):
+// ValidateRepoRelPath checks KV-10 literally:
 // rejects empty paths, leading/trailing '/', empty '//', '.', '..', and glob wildcards
 // ('*', '?', '[', ']'). Valid OS filenames such as "aux.go", "con.go", and "a:b.md" are allowed.
 func ValidateRepoRelPath(p string) error {
@@ -366,7 +366,7 @@ func hasForbiddenByte(s string) bool {
 	return false
 }
 
-// asciiLower folds ASCII uppercase bytes only so case folding always preserves byte length (GR-05).
+// asciiLower folds ASCII uppercase bytes only so case folding always preserves byte length.
 func asciiLower(b byte) byte {
 	if b >= 'A' && b <= 'Z' {
 		return b + ('a' - 'A')

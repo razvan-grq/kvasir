@@ -309,7 +309,7 @@ func TestCapabilityOverridesAndDefensiveRanked(t *testing.T) {
 
 func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 	t.Parallel()
-	// GR-03: encoding invalid zero-value structs/enums must fail before disk write.
+	// Encoding invalid zero-value structs/enums must fail before disk write.
 	badVals := []any{
 		model.Bus{},
 		model.Stimulus{},
@@ -326,7 +326,7 @@ func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 		}
 	}
 
-	// GR-02: deliver/settle/land events must emit all required KV-25 §7 keys (null / [] when empty).
+	// Deliver/settle/land events must emit all required KV-25 §7 keys (null / [] when empty).
 	ev := model.Event{
 		Seq:       1,
 		TsNs:      100,
@@ -360,13 +360,13 @@ func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 
 func TestWSJFAndGateOverflowSafety(t *testing.T) {
 	t.Parallel()
-	// GR-10: large cost_of_delay must not wrap int64 in CompareWSJF.
+	// A large cost_of_delay must not wrap int64 in CompareWSJF.
 	big := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 1}
 	two := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 2}
 	if big.CompareWSJF(two) <= 0 {
 		t.Fatal("GR-10: CompareWSJF overflowed on large int64 inputs")
 	}
-	// GR-11: ApplyVerifyRejectGate saturates rather than wrapping negative.
+	// ApplyVerifyRejectGate saturates rather than wrapping negative.
 	got, err := model.ApplyVerifyRejectGate(1<<62, []model.Finding{{ID: "H", Severity: model.SeverityHigh}}, model.SeverityWeights{Low: 1, Medium: 1, High: 1 << 62})
 	if err != nil || got < 0 {
 		t.Fatalf("GR-11: ApplyVerifyRejectGate wrapped: got (%d, %v)", got, err)

@@ -13,7 +13,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func TestGR81ParseWorktreesWithRef(t *testing.T) {
+func TestParseWorktreesWithRef(t *testing.T) {
 	raw := []byte(strings.Join([]string{
 		"worktree /tmp/repo main", "HEAD 1111", "branch refs/heads/main", "",
 		"worktree /tmp/repo-main2", "HEAD 2222", "branch refs/heads/main2", "",
@@ -38,8 +38,8 @@ func TestGR81ParseWorktreesWithRef(t *testing.T) {
 	}
 }
 
-func TestGR81WorktreesWithRefAndCASGuard(t *testing.T) {
-	repo, base, next := initGR81GitRepo(t)
+func TestWorktreesWithRefAndCASGuard(t *testing.T) {
+	repo, base, next := initTwoCommitRepo(t)
 	ga := NewGitAdapter(repo, "main")
 
 	// Primary checkout holds refs/heads/main -> WorktreesWithRef reports it and CASUpdateRef refuses.
@@ -89,7 +89,7 @@ func assertLinkedSpacedWorktreeGuard(t *testing.T, ga *GitAdapter, repo string, 
 	}
 }
 
-func initGR81GitRepo(t *testing.T) (string, model.CommitHash, model.CommitHash) {
+func initTwoCommitRepo(t *testing.T) (string, model.CommitHash, model.CommitHash) {
 	t.Helper()
 	repo := t.TempDir()
 	runGitOK(t, repo, "init", "-q", "-b", "main")

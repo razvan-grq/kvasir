@@ -69,7 +69,7 @@ type Runner interface {
 }
 
 // RefUpdateRefusedError signals that CASUpdateRef refused to advance Ref BEFORE
-// launching git update-ref (GR-81.1). Callers may clear a newly persisted pending_head
+// launching git update-ref. Callers may clear a newly persisted pending_head
 // only when errors.As matches this type.
 type RefUpdateRefusedError struct {
 	Ref     string

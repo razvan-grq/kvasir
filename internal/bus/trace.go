@@ -28,8 +28,8 @@ type traceState struct {
 //   - non-decreasing ts_ns (except immediately after a human reset event)
 //   - non-regressing claim_epoch per handoff
 //   - valid verb names and mode enums
-//   - required §7 JSON key presence per verb (GR-23)
-//   - legal §4.1/§4.2 from_status -> to_status transitions (GR-23)
+//   - required §7 JSON key presence per verb
+//   - legal §4.1/§4.2 from_status -> to_status transitions
 func ValidateTrace(r io.Reader) error {
 	data, err := io.ReadAll(r)
 	if err != nil {

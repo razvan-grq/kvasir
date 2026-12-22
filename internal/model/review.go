@@ -50,7 +50,7 @@ func ApprovingReviewCommits(impl Handoff, candidates []Handoff) []CommitHash {
 // RejectingReproducerCommit computes h.reproducer_commit on rework(impl) under KV-18:
 // when the review gate is unsatisfied after a settled review for (impl.ID, impl.Round, impl.DeliveredCommit),
 // returns the governing rejecting review's delivered_commit when its touched_write is non-empty (else nil).
-// When both verify and tiebreak reject, tiebreak takes precedence (GR-15).
+// When both verify and tiebreak reject, tiebreak takes precedence.
 func RejectingReproducerCommit(impl Handoff, candidates []Handoff) *CommitHash {
 	if impl.DeliveredCommit == nil {
 		return nil
