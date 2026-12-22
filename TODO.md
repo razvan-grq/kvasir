@@ -12,8 +12,8 @@ This file is the single public home for current work, the next planned steps and
 
 The four parts started at `2a40408` and were coordinated manually. Each received an independent cross-family review.
 
-- [x] **1A · CI and Windows.** The [workflow](.github/workflows/ci.yml) runs Linux checks and a native Windows subset. Windows coverage still excludes the session test package, POSIX fixtures and process-group timeout ([CS-23](docs/COLD-BACKLOG.md#cs-23)).
-- [x] **1B · Interrupted delivery.** [Offline tests](cmd/kvasir/t1_interruption_test.go) exercise a worker that commits and drafts a report before stopping, a successful independent review through landing and rejection of a broken implementation. Windows skips the process-group timeout under GR-56.
+- [x] **1A · CI.** The [workflow](.github/workflows/ci.yml) runs Linux checks. Windows support was dropped on 22 December 2026 ([CS-23](docs/COLD-BACKLOG.md#cs-23)).
+- [x] **1B · Interrupted delivery.** [Offline tests](cmd/kvasir/t1_interruption_test.go) exercise a worker that commits and drafts a report before stopping, a successful independent review through landing and rejection of a broken implementation.
 - [x] **1C · Documentation.** The [index](docs/README.md) separates operating instructions, plans and historical evidence. Contributor guidance and licensing remain open ([CS-22](docs/COLD-BACKLOG.md#cs-22)).
 - [x] **1D · External audit.** All 33 findings were reassessed against `2a40408`. The baseline review counted 15 resolved, 11 partial, 6 open and 1 disputed. After integration, CI and validator setup moved two open findings to partial. Some conclusions depend on acceptance and verification of protocol 0.1.3. The audit records stay local.
 
@@ -56,7 +56,7 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 
 - [x] Use the current integration ref to distinguish failed landings from stale failure records. Show corrective guidance in the watcher, owner prompt and status.
 - [x] Distinguish wake deadlines from ordinary process failures and shutdown. Keep timeout evidence tied to the correct handoff.
-- [x] Bound how long the session runner waits for inherited output pipes. Descendant cleanup on Windows remains a separate issue (GR-56).
+- [x] Bound how long the session runner waits for inherited output pipes.
 - [x] Offer [focused local integration](docs/examples/self-hosted/README.md#optional-focused-integration) for self-hosted work. Keep the full default and require full CI on the combined commit before promotion.
 
 ## Open items carried forward
@@ -98,7 +98,7 @@ These cases from the Step 3.5 loop tests still have only partial coverage. See [
 - [ ] Complete the end-to-end exit-code matrix for session failures. Step 6 covers hung workers without automatic renewal and contrasts session loss with ordinary failure.
 - [ ] Crash injection between an archive write and the `current.json` rename in shared context, and live provider strings for session-loss detection.
 - [x] Exercise failed `settle` and `land` after an owner crash, with the watcher left running or restarted, in a real repository. Step 7 covers corrective guidance after a failed landing.
-- [ ] Parked review findings from the final Step 3.5 round: GR-67 and GR-68 wake churn, GR-72 retry timing, GR-73 and GR-57 extra authentication and exit diagnostics, GR-61 operator guidance on timeouts, GR-56 Windows process-tree cleanup and additional GR-63 coverage. Revisit when evidence shows one causes lost or duplicated work, corrupted state or a stalled run.
+- [ ] Parked review findings from the final Step 3.5 round: GR-67 and GR-68 wake churn, GR-72 retry timing, GR-73 and GR-57 extra authentication and exit diagnostics, GR-61 operator guidance on timeouts, additional GR-63 coverage. Revisit when evidence shows one causes lost or duplicated work, corrupted state or a stalled run.
 
 ### Deferred Go maintenance (Step 3.5 D)
 
@@ -115,7 +115,7 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 These items were planned for after a successful Step 4. They wait for that or for an owner decision.
 
 - [x] Push the repository to GitHub. The Step 1 baseline `2a40408` is published.
-- [ ] Add a release workflow that builds all five targets on one runner, with provenance: macOS and Linux on `amd64` and `arm64`, and Windows on `amd64`.
+- [ ] Add a release workflow that builds all four targets on one runner, with provenance: macOS and Linux on `amd64` and `arm64`.
 - [ ] Finalize the logo in light and dark variants.
 - [ ] Wave C math once real outcome data exists: adaptive routing, reviewer diversity, `kvasir dream` compaction and nociception path hooks ([CS-05](docs/COLD-BACKLOG.md#cs-05), [vocabulary B-02](docs/VOCABULARY.md#b-candidates-from-biology)).
 
@@ -172,7 +172,7 @@ Run this comparison on selected fixes across projects. Use isolated experimental
 
 Each summary keeps the decision, the evidence and who did the work.
 
-- **Stack.** Go with `CGO_ENABLED=0`: one static binary for macOS, Linux and Windows, goroutines and `context` for the watcher, build-tagged file locks (`flock`, `LockFileEx`), race tests and native fuzzing. Dependencies are the standard library plus at most one pure-Go TOML or YAML parser.
+- **Stack.** Go with `CGO_ENABLED=0`: one static binary for macOS and Linux, goroutines and `context` for the watcher, `flock` file locks, race tests and native fuzzing. Dependencies are the standard library plus at most one pure-Go TOML or YAML parser.
 - **Where the math fits.** The design math was introduced in three waves. Wave A shaped the specification and the TLA+ model: scopes, epochs, lease caps, drain and reset, the evidence lattice and event fields. Wave B became pure Go packages with property and fuzz tests: the evidence lattice, the leaky review gate with decay, WSJF priority and scope overlap and containment. Two Wave B ideas were not built. Fixed limits on active stimuli, slices and work in progress stand in for the findings-backlog cap. Overlapping write scopes are refused (`KV-10`) instead of being scheduled into conflict-free waves by graph coloring. Wave C is still open (see [Later](#later-release-and-adaptive-math)). See the [formal model](docs/FORMAL-MODEL.md).
 - **Step 1 · Protocol specification.** [`spec/PROTOCOL-V2.md`](spec/PROTOCOL-V2.md) froze the handoff tuple, state machine, settlement guards, event schema and `kvasir.toml` format as `0.1.2` on 19 December 2026. Revision `0.1.3` (21 December 2026) pins rework bases, rebases deadlines and separates binary review triggers from line counts. It is in review.
 - **Step 2 · TLA+ model check.** Gemini (Antigravity) model-checked the lease and epoch kernel: 6 safety and 5 liveness configurations, the liveness ones under both fairness modes (16 passing runs in all), with 20 single-guard mutation controls that fail as expected. Cross-family findings were folded into `0.1.1` and `0.1.2`. See the [TLA+ report](docs/TLA-REPORT.md) and [`spec/tla/`](spec/tla/).

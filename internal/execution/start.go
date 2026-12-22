@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -295,9 +294,6 @@ func statOrCreateExecutionsDir(kvasirRoot *os.Root, create bool) (fs.FileInfo, e
 // executions directory without adding owner bits (so read-only directories
 // stay read-only). Operating on the open directory fd avoids symlink races.
 func tightenDirPerm(execRoot *os.Root) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
 	d, err := execRoot.Open(".")
 	if err != nil {
 		return fmt.Errorf("open %s dir: %w", executionsDirName, err)

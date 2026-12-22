@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +82,7 @@ func TestContinueResolvesRelativeBinaryFromRepository(t *testing.T) {
 }
 
 // The OS follows hop before "..", so hop/.. is not the directory holding hop.
-// Windows removes hop/.. from the text first. Paths here must stay unclean.
+// Paths here must stay unclean.
 func TestContinueKeepsLinksBeforeParent(t *testing.T) {
 	t.Parallel()
 	repo, other := t.TempDir(), t.TempDir()
@@ -99,7 +98,6 @@ func TestContinueKeepsLinksBeforeParent(t *testing.T) {
 	if err := os.Symlink(inside, filepath.Join(other, "back")); err != nil {
 		t.Fatal(err)
 	}
-	lexical := runtime.GOOS == "windows"
 	for _, tc := range []struct {
 		name string
 		wake []string
@@ -107,11 +105,11 @@ func TestContinueKeepsLinksBeforeParent(t *testing.T) {
 	}{
 		{"direct binary", []string{"./" + run, "wake-worker"}, true},
 		{"parent of plain directory", []string{"kvasir", "--repo", "inside/..", "wake-worker"}, true},
-		{"relative repository", []string{"kvasir", "--repo", "hop/..", "wake-worker"}, lexical},
-		{"absolute repository", []string{"kvasir", "--repo", repo + "/hop/..", "wake-worker"}, lexical},
+		{"relative repository", []string{"kvasir", "--repo", "hop/..", "wake-worker"}, false},
+		{"absolute repository", []string{"kvasir", "--repo", repo + "/hop/..", "wake-worker"}, false},
 		{"only the link leads back", []string{"kvasir", "--repo", other + "/back/..", "wake-worker"}, false},
-		{"relative binary", []string{"./hop/../" + run, "wake-worker"}, lexical},
-		{"absolute binary", []string{repo + "/hop/../" + run, "wake-worker"}, lexical},
+		{"relative binary", []string{"./hop/../" + run, "wake-worker"}, false},
+		{"absolute binary", []string{repo + "/hop/../" + run, "wake-worker"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := continuationProvider(repo, "claude", tc.wake); (err == nil) != tc.ok {
@@ -169,9 +167,7 @@ func TestContinueThroughRepositoryLink(t *testing.T) {
 	// This path names the repository only from its parent.
 	c.setWake(t, bin, filepath.Base(physical))
 	c.refuse(t, link, filepath.Dir(physical), badLauncher)
-	if runtime.GOOS != "windows" { // Windows reads hop/.. as the repository itself.
-		c.refuseLinksBeforeParent(t, link, elsewhere, run)
-	}
+	c.refuseLinksBeforeParent(t, link, elsewhere, run)
 	c.setWake(t, "./"+run, ".")
 	wrong := c
 	wrong.digest = strings.Repeat("0", 64)

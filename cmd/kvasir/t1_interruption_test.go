@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/session"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
@@ -63,9 +63,6 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 
 	t.Run("watch_timeout_sigkill", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("watch process-group timeout termination is Unix-only; Windows kills only the direct wrapper (GR-56)")
-		}
 		fx := setupT1Fixture(t, bin, stub)
 		marker := runT1WatchUntilTimeout(t, fx)
 		assertT1UnixPIDDead(t, marker.PID)
@@ -94,9 +91,7 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 		assertT1SentinelIntact(t, sentinelPath, sentinelBytes)
 
 		marker := requireT1ReadyMarker(t, fx, out)
-		if runtime.GOOS != "windows" {
-			assertT1UnixPIDDead(t, marker.PID)
-		}
+		assertT1UnixPIDDead(t, marker.PID)
 		assertT1CommonInterruptionState(t, fx, marker)
 
 		view := requireT1Blocker(t, fx, "incomplete_turn", "INCOMPLETE_TURN")
@@ -564,7 +559,7 @@ func assertT1UnixPIDDead(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !isPIDAlive(pid) {
+		if !platform.PIDAlive(pid) {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -780,7 +775,7 @@ func assertT1TimeoutBaselinePins(t *testing.T, fx t1Fixture) session.Entry {
 	if e.ActivePID <= 0 || e.ChildPID <= 0 || e.ProviderSessionID != "" {
 		t.Fatalf("baseline 2a40408 pin (T1-A01 SIGKILL gap): expected stale active/child PIDs and empty provider_id, got %+v", e)
 	}
-	if isPIDAlive(e.ActivePID) || isPIDAlive(e.ChildPID) {
+	if platform.PIDAlive(e.ActivePID) || platform.PIDAlive(e.ChildPID) {
 		t.Fatalf("expected recorded PIDs to be dead after SIGKILL (active=%d child=%d)", e.ActivePID, e.ChildPID)
 	}
 	return e

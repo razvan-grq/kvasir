@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
@@ -528,9 +528,6 @@ func TestInterruptedPIDPublicationReconcilesCapacity(t *testing.T) {
 }
 
 func TestStartupGuardProtectsCapacityBeforeChildPIDPersisted(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ExtraFiles flock inheritance is Unix-only (GR-56)")
-	}
 	repo := t.TempDir()
 	reg := mustOpenReg(t, repo)
 	dead := exec.Command("true")
@@ -546,7 +543,7 @@ func TestStartupGuardProtectsCapacityBeforeChildPIDPersisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := exec.Command("sleep", "5")
-	child.ExtraFiles = extraFilesForGuard(guard.File())
+	child.ExtraFiles = []*os.File{guard.File()}
 	if err := child.Start(); err != nil {
 		_ = guard.Close()
 		t.Fatal(err)
@@ -856,9 +853,6 @@ func buildCrashAdapter(t *testing.T, repo string, runner Runner) (*WorkerAdapter
 }
 
 func TestRebuildStartupGuardHoldsCapacityAfterWrapperKill(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("ExtraFiles flock inheritance is Unix-only (GR-56)")
-	}
 	repo := t.TempDir()
 	marker := filepath.Join(repo, "competitor")
 	if err := os.WriteFile(filepath.Join(repo, "fake-provider"), []byte("#!/bin/sh\necho launched >> "+marker+"\n"), 0o700); err != nil {
@@ -892,7 +886,7 @@ func spawnKilledRebuildWrapper(t *testing.T, repo string) int {
 		t.Fatalf("wrapper err=%v stdout=%s", err, out)
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || !pidAlive(pid) {
+	if err != nil || !platform.PIDAlive(pid) {
 		t.Fatalf("replacement child pid=%d err=%v", pid, err)
 	}
 	return pid
@@ -901,10 +895,10 @@ func spawnKilledRebuildWrapper(t *testing.T, repo string) int {
 func waitPIDExit(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for pidAlive(pid) && time.Now().Before(deadline) {
+	for platform.PIDAlive(pid) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if pidAlive(pid) {
+	if platform.PIDAlive(pid) {
 		t.Fatalf("child %d did not exit in time", pid)
 	}
 }

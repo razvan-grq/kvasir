@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -747,9 +746,6 @@ func r2TestPIDCallbackRunner(t *testing.T) {
 }
 
 func r2TestLiveSlotLockZeroPIDs(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("tryLockFile always reports true on Windows (GR-56)")
-	}
 	fx := newContFixture(t, contSetup{})
 	const slotID = "live-orphan-slot"
 	if err := fx.reg.ReserveSlot("claude", 2, slotID, "other"); err != nil {
@@ -852,9 +848,6 @@ func r2AssertRecordHygiene(t *testing.T, fx *contFixture, forbidden ...string) {
 	}
 	tempName := filepath.Base(filepath.Dir(fx.ad.primaryRepo))
 	assertNoForbiddenSubstrings(t, "continuation record", raw, append(forbidden, tempName, "Role:", "Continuation:"))
-	if runtime.GOOS == "windows" {
-		return
-	}
 	dInfo, err := os.Stat(dir)
 	if err != nil || dInfo.Mode().Perm() != 0o700 {
 		t.Fatalf("continuations dir perm = %v err=%v, want 0700", dInfo.Mode().Perm(), err)

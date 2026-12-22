@@ -79,7 +79,7 @@ Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, 
 
 ### CS-23 · Reproducible continuous integration
 
-[Step 1A](../TODO.md#step-1) added the [CI workflow](../.github/workflows/ci.yml). Both hosted jobs passed on `ae601e8`. Review the [Windows exclusions](../scripts/ci-windows.sh) before requiring checks. Follow [the repository verification rules](../AGENTS.md) for protocol changes.
+[Step 1A](../TODO.md#step-1) added the [CI workflow](../.github/workflows/ci.yml). Follow [the repository verification rules](../AGENTS.md) for protocol changes.
 
 - **Acceptance** — A contributor can reproduce each required job locally. A deliberately broken demo transition or failing regression test fails the relevant job. Routine pull request checks need no provider credentials, private fixtures or paid turns.
 - **Why wait** — Establish which checks run reproducibly from the public tree before making them required.

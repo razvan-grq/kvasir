@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -140,14 +139,13 @@ func publishedSuccess(runErr error, result wakeResult) bool {
 }
 
 // interrupted reports whether the ended context, rather than the command itself, stopped the
-// wake. A killed process has no exit code on Unix. On Windows it has code 1, which an own
-// exit at the deadline can share.
+// wake. A killed process has no exit code.
 func interrupted(runErr error) bool {
 	exit, ok := errors.AsType[*exec.ExitError](runErr)
 	if !ok {
 		return errors.Is(runErr, context.DeadlineExceeded)
 	}
-	return exit.ExitCode() == -1 || runtime.GOOS == "windows" && exit.ExitCode() == 1
+	return exit.ExitCode() == -1
 }
 
 // newWakeTimeoutError is structured so that text the killed wrapper printed, such as

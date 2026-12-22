@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -74,9 +73,6 @@ func reviewSymlinkOrSkip(t *testing.T, target, link string) {
 
 func reviewFIFOOrSkip(t *testing.T, path string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("FIFOs unavailable on windows")
-	}
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", path).CombinedOutput(); err != nil {
 		t.Skipf("mkfifo unavailable: %v %s", err, out)
 	}
@@ -84,9 +80,6 @@ func reviewFIFOOrSkip(t *testing.T, path string) {
 
 func reviewSocketOrSkip(t *testing.T, path string) net.Listener {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("unix sockets skipped on windows")
-	}
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(t.Context(), "unix", path)
 	if err != nil {
@@ -98,7 +91,7 @@ func reviewSocketOrSkip(t *testing.T, path string) net.Listener {
 
 func reviewUnreadableOrSkip(t *testing.T, path string) {
 	t.Helper()
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("permission bits do not restrict reads")
 	}
 	reviewWriteBytes(t, filepath.Dir(path), filepath.Base(path), []byte("secret-ish"))
@@ -519,9 +512,6 @@ func reviewOpenAndApprove(t *testing.T, dir, name string) (*os.Root, fs.FileInfo
 }
 
 func TestReviewInstructionRevisionsRejectsUnixSocket(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix sockets skipped on windows")
-	}
 	for _, name := range reviewInstructionFiles {
 		t.Run(name, func(t *testing.T) {
 			// Use a short directory name so the unix socket path stays under sun_path limits.
@@ -607,9 +597,6 @@ func testReviewPostLstatOutsideSymlink(t *testing.T) {
 }
 
 func testReviewPostLstatUnixSocket(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix sockets skipped on windows")
-	}
 	dir, err := os.MkdirTemp("", "kv")
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +693,7 @@ func TestReviewInstructionRevisionsNoMutationAndReadOnlyDir(t *testing.T) {
 		t.Fatalf("worktree mutated:\nbefore=%v\nafter =%v", before, after)
 	}
 
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+	if os.Geteuid() != 0 {
 		if err := os.Chmod(dir, 0o500); err != nil {
 			t.Fatal(err)
 		}

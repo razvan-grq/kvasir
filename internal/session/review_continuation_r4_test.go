@@ -10,7 +10,7 @@ package session
 // assertContainsAll, assertNoForbiddenSubstrings, listExecutionIDs,
 // mustReadAttempt, newUUIDv4, and hookRunner from continuation_test.go,
 // execution_test.go, and session_test.go. Avoids chmod-based denials so tests
-// behave identically on macOS, Linux as root, and Windows.
+// behave identically on macOS and Linux as root.
 
 import (
 	"context"

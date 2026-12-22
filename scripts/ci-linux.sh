@@ -19,7 +19,6 @@ go vet ./cmd/... ./internal/... ./cmd/kvasir/testdata/t1stub
 go tool -modfile=tools/go.mod golangci-lint run ./cmd/... ./internal/... ./cmd/kvasir/testdata/t1stub
 go tool -modfile=tools/go.mod govulncheck ./cmd/... ./internal/...
 CGO_ENABLED=0 go build -o "$out/kvasir" ./cmd/kvasir
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/... ./internal/...
 
 TMPDIR="$out" "$out/kvasir" demo
 sh scripts/test-agent-links.sh

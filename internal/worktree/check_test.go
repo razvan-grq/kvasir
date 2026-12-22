@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -195,9 +194,6 @@ func TestRunCheckStreamsAndExit(t *testing.T) {
 }
 
 func TestRunCheckSignaled(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("windows reports a killed process as exit 1")
-	}
 	argv := checkArgv(t, "kill")
 	got, err := worktree.RunCheck(t.Context(), t.TempDir(), argv, time.Minute)
 	if err != nil {
@@ -280,7 +276,6 @@ func TestRunCheckIncompleteCapture(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			pidFile, survivor := filepath.Join(dir, "pid"), filepath.Join(dir, "survivor")
-			t.Cleanup(func() { killFromFile(pidFile) })
 			argv := checkArgv(t, "leak", pidFile, survivor, exit)
 			start := time.Now()
 			got, err := worktree.RunCheck(t.Context(), dir, argv, time.Minute)
@@ -288,31 +283,11 @@ func TestRunCheckIncompleteCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertCheck(t, got, argv, "error", -1)
-			if runtime.GOOS == "windows" {
-				return // only the direct child is killed there
-			}
 			time.Sleep(time.Until(start.Add(9 * time.Second)))
 			if _, err := os.Stat(survivor); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("descendant outlived the process-group kill: %v", err)
 			}
 		})
-	}
-}
-
-// killFromFile stops a descendant that survived, so it cannot hold the test
-// directory or binary open on Windows.
-func killFromFile(path string) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	pid, err := strconv.Atoi(string(data))
-	if err != nil {
-		return
-	}
-	if p, err := os.FindProcess(pid); err == nil && runtime.GOOS == "windows" {
-		_ = p.Kill()
-		_, _ = p.Wait()
 	}
 }
 

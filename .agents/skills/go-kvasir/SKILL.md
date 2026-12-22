@@ -42,7 +42,7 @@ cmd/kvasir          (Explicit constructor wiring, flag parsing, human/JSON forma
 Before adding a helper, type, or dependency, walk the 7-rung necessity ladder (`spf13`):
 1. Does it need to exist at all? -> 2. Is it already in **Go `1.27` stdlib**? -> 3. Can the Go toolchain solve it? -> 4. Does our existing module graph cover it? -> 5. Is 5–15 lines of stdlib clearer? -> 6. Smallest zero-CGO dependency (`AGENTS.md` §5 cap) -> 7. Explicit justification.
 
-- **Allowed runtime dependencies (`AGENTS.md` §5):** Go `1.27` stdlib + **1** pure-Go MIT TOML parser (`github.com/pelletier/go-toml/v2` or `github.com/BurntSushi/toml`) + `golang.org/x/sys` (`unix.Flock` / `windows.LockFileEx`). Stdlib `flag` + subcommand dispatch in `cmd/kvasir` (no Cobra/Viper/DI frameworks; no `pgregory.net/rapid`).
+- **Allowed runtime dependencies (`AGENTS.md` §5):** Go `1.27` stdlib + **1** pure-Go MIT TOML parser (`github.com/pelletier/go-toml/v2` or `github.com/BurntSushi/toml`). Stdlib `flag` + subcommand dispatch in `cmd/kvasir` (no Cobra/Viper/DI frameworks; no `pgregory.net/rapid`).
 - **Verify APIs live before coding:** Run `go doc <pkg>.<Symbol>` (or `gopls` MCP `go_package_api` if configured) rather than guessing signatures. Keep `go 1.27` in root `go.mod` (`go test` vets `stdversion` automatically).
 - **Isolate dev tools from root `go.mod`:** Pin `golangci-lint` v2 and `govulncheck` in a separate `tools/go.mod` (`go tool -modfile=tools/go.mod ...`) or release binary so linter dependencies never pollute root `go.mod` / `go.sum`.
 

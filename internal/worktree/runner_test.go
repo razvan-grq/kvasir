@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +14,6 @@ import (
 )
 
 func TestExecRunnerOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
-	}
 	const truncated = "\n[integration output truncated]\n"
 	for _, tc := range []struct {
 		name, script, want string

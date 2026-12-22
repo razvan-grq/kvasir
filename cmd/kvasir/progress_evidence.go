@@ -7,14 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/session"
 )
 
@@ -51,30 +50,14 @@ func findOwnerSession(entries []session.Entry, fam model.FamilyID, stm model.Sti
 }
 
 func entryIsLive(e session.Entry) bool {
-	return isPIDAlive(e.ActivePID) || isPIDAlive(e.ChildPID)
+	return platform.PIDAlive(e.ActivePID) || platform.PIDAlive(e.ChildPID)
 }
 
 func liveOrZero(pid int) int {
-	if isPIDAlive(pid) {
+	if platform.PIDAlive(pid) {
 		return pid
 	}
 	return 0
-}
-
-func isPIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = proc.Release() }()
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	sigErr := proc.Signal(syscall.Signal(0))
-	return sigErr == nil || errors.Is(sigErr, os.ErrPermission) || errors.Is(sigErr, syscall.EPERM)
 }
 
 func findLatestWorkerDiagnostic(

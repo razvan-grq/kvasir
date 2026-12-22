@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -319,7 +318,7 @@ func TestE1FIFOAndHugeFilesDoNotStallReads(t *testing.T) {
 	e1Refused(t, "huge", huge, execution.ErrInvalidCheckReceipt)
 
 	mkfifo, err := exec.LookPath("mkfifo")
-	if runtime.GOOS == "windows" || err != nil {
+	if err != nil {
 		t.Skip("mkfifo unavailable")
 	}
 	repo := evNewRepo(t)
@@ -464,7 +463,7 @@ func TestE1SuccessfulReadsHaveNoSideEffects(t *testing.T) {
 		e1Put(t, repo, evValidDiskJSON())
 		mustWrite(t, os.Chmod(evPath(repo, evTestID), mode&0o444))
 		mustWrite(t, os.Chmod(evDir(repo), mode))
-		t.Cleanup(func() { // Windows cannot delete read-only files
+		t.Cleanup(func() {
 			_ = os.Chmod(evDir(repo), 0o700)
 			_ = os.Chmod(evPath(repo, evTestID), 0o600)
 		})

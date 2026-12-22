@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -295,9 +294,6 @@ func TestListAttemptsRejectsRecordAndTempSymlinks(t *testing.T) {
 func TestListAttemptsRejectsUnexpectedNamesSafely(t *testing.T) {
 	// Win32 rejects ESC in filenames. Use the single-code-point CSI there.
 	csi := "\x1b["
-	if runtime.GOOS == "windows" {
-		csi = "\u009b"
-	}
 	badNames := []string{
 		"evil" + csi + "31m" + listSecret + ".txt",
 		listUUID2 + "-a0.start.json",

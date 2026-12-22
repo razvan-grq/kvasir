@@ -15,6 +15,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/execution"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
@@ -298,7 +299,7 @@ func TestHungProviderProcessIsKilled(t *testing.T) {
 	if err == nil || errors.Is(err, ErrIncompleteTurn) {
 		t.Fatalf("HandleWake = %v, want the killed process error", err)
 	}
-	if len(pr.pids) != 1 || pidAlive(pr.pids[0]) {
+	if len(pr.pids) != 1 || platform.PIDAlive(pr.pids[0]) {
 		t.Fatalf("provider pids %v: want one, reaped", pr.pids)
 	}
 	d, _ := readLatestDiag(t, reg)

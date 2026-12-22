@@ -165,14 +165,10 @@ func isRunningBinary(repo, name string) bool {
 }
 
 // launcherPath returns name as seen from dir. It does not use filepath.Join,
-// which would clean "link/.." and so could name a different file. It returns
-// "" for Windows paths such as \x and C:x, which are not relative to dir.
+// which would clean "link/.." and so could name a different file.
 func launcherPath(dir, name string) string {
 	if filepath.IsAbs(name) {
 		return name
-	}
-	if filepath.VolumeName(name) != "" || (name != "" && os.IsPathSeparator(name[0])) {
-		return ""
 	}
 	return dir + string(filepath.Separator) + name
 }

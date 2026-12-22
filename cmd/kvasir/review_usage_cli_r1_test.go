@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -69,9 +68,6 @@ func reviewR1Cases() []reviewR1Case {
 		{"unexpected_name_with_escape", func(t *testing.T, _, execDir, _ string) {
 			// Win32 rejects ESC in filenames. Use the single-code-point CSI there.
 			csi := "\x1b["
-			if runtime.GOOS == "windows" {
-				csi = "\u009b"
-			}
 			reviewR1Write(t, filepath.Join(execDir, "notes-"+csi+"31m"+reviewR1Secret+".json"), reviewR1Secret)
 		}},
 		{"uppercase_uuid_name", func(t *testing.T, _, execDir, _ string) {

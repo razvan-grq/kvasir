@@ -14,7 +14,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -553,10 +552,8 @@ func r1TestRecordModesAndNoLeaks(t *testing.T) {
 		"sid-secret", "CANARY_PAYLOAD_XYZ", "CANARY_STDERR_SECRET",
 		"Role:", "Continuation:", filepath.Base(filepath.Dir(fx.ad.primaryRepo)),
 	})
-	if runtime.GOOS != "windows" {
-		r1AssertMode(t, filepath.Join(fx.ad.primaryRepo, ".kvasir", "continuations"), 0o700)
-		r1AssertMode(t, filepath.Join(fx.ad.primaryRepo, ".kvasir", "continuations", fx.records(t)[0]), 0o600)
-	}
+	r1AssertMode(t, filepath.Join(fx.ad.primaryRepo, ".kvasir", "continuations"), 0o700)
+	r1AssertMode(t, filepath.Join(fx.ad.primaryRepo, ".kvasir", "continuations", fx.records(t)[0]), 0o600)
 }
 
 func r1AssertMode(t *testing.T, path string, want os.FileMode) {

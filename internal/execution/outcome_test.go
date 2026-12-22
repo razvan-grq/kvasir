@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -404,7 +403,7 @@ func testOutcomeSymlinkFinalPath(t *testing.T) {
 }
 
 func testOutcomeReadOnlyExecDir(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("POSIX non-root permission enforcement required")
 	}
 	repo := newRepoWithKvasir(t)
@@ -421,9 +420,6 @@ func testOutcomeReadOnlyExecDir(t *testing.T) {
 }
 
 func testOutcomeTightensLooseDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits are not meaningful on Windows")
-	}
 	repo := newRepoWithKvasir(t)
 	writeSampleStart(t, repo)
 	execDir := filepath.Join(repo, ".kvasir", "executions")

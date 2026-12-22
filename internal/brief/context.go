@@ -506,10 +506,10 @@ func (s *Store) withStmLock(stm model.StimulusID, fn func() error) error {
 		return err
 	}
 	defer func() {
-		_ = unlockFile(lf)
+		_ = platform.Unlock(lf)
 		_ = lf.Close()
 	}()
-	if err := lockFile(lf); err != nil {
+	if err := platform.Lock(lf); err != nil {
 		return err
 	}
 	return fn()

@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -677,9 +676,6 @@ func r3TestDirAtRecordNameRefused(t *testing.T) {
 }
 
 func r3TestUnixPermsAndNoTmp(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits")
-	}
 	fx := newContFixture(t, contSetup{})
 	fx.runner.onRun = func(int, []string, string, []string) ExecResult {
 		fx.mutate(func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffDelivered })

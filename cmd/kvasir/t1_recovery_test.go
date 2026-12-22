@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -747,9 +746,6 @@ func buildT1FakeGoBinary(t *testing.T) string {
 	writeT1File(t, filepath.Join(srcDir, "go.mod"), "module example.com/fakego\n\ngo 1.20\n")
 	writeT1File(t, filepath.Join(srcDir, "main.go"), "package main\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc main() {\n\texe, err := os.Executable()\n\tif err != nil {\n\t\tos.Exit(2)\n\t}\n\tdata, err := os.ReadFile(filepath.Join(filepath.Dir(exe), \"events.json\"))\n\tif err != nil {\n\t\t_, _ = os.Stderr.WriteString(err.Error())\n\t\tos.Exit(2)\n\t}\n\t_, _ = os.Stdout.Write(data)\n}\n")
 	name := "go"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
 	out := filepath.Join(t.TempDir(), name)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()

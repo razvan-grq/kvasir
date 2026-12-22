@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -231,9 +230,6 @@ func TestR2PublishesExactSchemaAtBoundaryValues(t *testing.T) {
 	}
 	if got := r2DecodeStrict(t, data); got != r2WantRecord(s) {
 		t.Fatalf("record = %+v, want %+v", got, r2WantRecord(s))
-	}
-	if runtime.GOOS == "windows" {
-		return
 	}
 	for path, mode := range map[string]fs.FileMode{r2ExecDir(repo): 0o700, r2FinalPath(repo, s.InvocationID, s.Attempt): 0o600} {
 		info, err := os.Lstat(path)
@@ -622,7 +618,7 @@ func TestR2NonFileAtFinalPathIsPreserved(t *testing.T) {
 }
 
 func TestR2UnwritableExecutionsLeavesNoPartial(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("requires POSIX permission enforcement as non-root")
 	}
 	repo := r2Repo(t)

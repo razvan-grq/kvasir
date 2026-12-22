@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 )
 
 // Sync flushes f to disk so its contents survive a power loss.
@@ -20,7 +19,7 @@ func Sync(f *os.File) error {
 
 // SyncDir persists directory entries after a rename, link or removal.
 func SyncDir(root *os.Root, dir string) error {
-	if runtime.GOOS == "windows" || !Durable {
+	if !Durable {
 		return nil
 	}
 	f, err := root.Open(dir)

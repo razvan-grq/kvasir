@@ -212,7 +212,7 @@ func OpenRegistry(primaryRepo string) (*Registry, error) {
 		repoPath: canonRepo,
 		root:     root,
 		pidFn:    os.Getpid,
-		aliveFn:  pidAlive,
+		aliveFn:  platform.PIDAlive,
 	}, nil
 }
 
@@ -307,7 +307,7 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 			return err
 		}
 		if slots[idx].ChildPID != 0 && r.aliveFn(slots[idx].ChildPID) {
-			_ = unlockFile(f)
+			_ = platform.Unlock(f)
 			_ = f.Close()
 			return fmt.Errorf("%w: previous child %d still alive on slot %s", ErrCapacityFull, slots[idx].ChildPID, slotID)
 		}
@@ -316,7 +316,7 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 		slots[idx].ChildPID = 0
 		slots[idx].LockFile = lockName
 		if err := r.saveJSONLocked(capacityFileName, slots); err != nil {
-			_ = unlockFile(f)
+			_ = platform.Unlock(f)
 			_ = f.Close()
 			return err
 		}
@@ -340,7 +340,7 @@ func openAndLockSlotFile(root *os.Root, lockName string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	locked, err := tryLockFile(f)
+	locked, err := platform.TryLock(f)
 	if err == nil && locked {
 		return f, nil
 	}
@@ -473,11 +473,11 @@ func probeSlotLockAlive(root *os.Root, lockName string) bool {
 		return true // fail closed if lock file cannot be probed
 	}
 	defer func() { _ = f.Close() }()
-	locked, err := tryLockFile(f)
+	locked, err := platform.TryLock(f)
 	if err != nil || !locked {
 		return true
 	}
-	_ = unlockFile(f)
+	_ = platform.Unlock(f)
 	return false
 }
 
@@ -706,10 +706,10 @@ func (r *Registry) withFileLock(fn func() error) error {
 		return err
 	}
 	defer func() {
-		_ = unlockFile(lf)
+		_ = platform.Unlock(lf)
 		_ = lf.Close()
 	}()
-	if err := lockFile(lf); err != nil {
+	if err := platform.Lock(lf); err != nil {
 		return err
 	}
 	return fn()

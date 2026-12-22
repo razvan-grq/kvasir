@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -56,7 +58,7 @@ func RunCheck(ctx context.Context, dir string, argv []string, timeout time.Durat
 	defer cancel()
 
 	c := exec.CommandContext(runCtx, argv[0], argv[1:]...)
-	configureProcessGroup(c)
+	platform.KillGroupOnCancel(c)
 	c.WaitDelay = checkWaitDelay
 	c.Dir = dir
 

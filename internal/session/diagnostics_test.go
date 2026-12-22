@@ -3,7 +3,6 @@ package session
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -58,9 +57,6 @@ func TestSanitizeDiagTextKeepsNonSecrets(t *testing.T) {
 // registry.json and capacity.json hold provider session IDs, so they and their directory are
 // owner-only, including a sessions directory created 0755 by an earlier version.
 func TestRegistryFilesAreOwnerOnly(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits are not meaningful on Windows")
-	}
 	repo := t.TempDir()
 	dir := filepath.Join(repo, ".kvasir", "sessions")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

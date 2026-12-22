@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"runtime"
 	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/platform"
@@ -173,9 +172,6 @@ func statOrCreateEvidenceDir(kvasirRoot *os.Root, create bool) (fs.FileInfo, err
 }
 
 func tightenEvidenceDirPerm(evRoot *os.Root) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
 	d, err := evRoot.Open(".")
 	if err != nil {
 		return errors.New("unable to open evidence directory")

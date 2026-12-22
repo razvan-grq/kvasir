@@ -208,9 +208,6 @@ func reviewHelperHoldWrite(rest []string) {
 }
 
 func reviewHelperSigterm() {
-	if runtime.GOOS == "windows" {
-		os.Exit(88)
-	}
 	p, err := os.FindProcess(os.Getpid())
 	if err != nil {
 		os.Exit(87)
@@ -313,9 +310,6 @@ func reviewKillPIDFile(path string) {
 	}
 	if p, err := os.FindProcess(pid); err == nil {
 		_ = p.Kill()
-		if runtime.GOOS == "windows" {
-			_, _ = p.Wait()
-		}
 	}
 }
 
@@ -397,10 +391,7 @@ func reviewAssertStream(t *testing.T, label string, gotBytes int64, gotHash stri
 func TestReviewCheckLiteralArgs(t *testing.T) {
 	args := []string{
 		"$(echo pwn)", "`id`", "$HOME", "%TEMP%",
-		"; exit 9", "&& true", "| cat", "*", "a\nb\r\n", "-flag", "", "--",
-	}
-	if runtime.GOOS != "windows" { // Windows arguments are UTF-16 and cannot carry these bytes.
-		args = append(args, "\xff\x80")
+		"; exit 9", "&& true", "| cat", "*", "a\nb\r\n", "-flag", "", "--", "\xff\x80",
 	}
 	argv := reviewArgv(t, append([]string{"echo"}, args...)...)
 	got, err := worktree.RunCheck(t.Context(), t.TempDir(), argv, time.Minute)
@@ -537,7 +528,7 @@ func reviewBuildRejectCases(t *testing.T, dir string, valid []string) []reviewRe
 		t.Fatal(err)
 	}
 
-	cases := []reviewRejectCase{
+	return []reviewRejectCase{
 		{"empty dir", t.Context(), "", valid, time.Second, nil},
 		{"dot dir", t.Context(), ".", valid, time.Second, nil},
 		{"relative dir", t.Context(), filepath.Join("rel", reviewCanary), valid, time.Second, nil},
@@ -560,11 +551,8 @@ func reviewBuildRejectCases(t *testing.T, dir string, valid []string) []reviewRe
 		{"canceled before start", canceled, dir, valid, time.Second, context.Canceled},
 		{"expired before start", expired, dir, valid, time.Second, context.DeadlineExceeded},
 		{"canceled with invalid cmd", canceled, dir, []string{}, time.Second, nil},
+		{"non-executable file", t.Context(), dir, []string{nonExec}, time.Second, nil},
 	}
-	if runtime.GOOS != "windows" {
-		cases = append(cases, reviewRejectCase{"non-executable file", t.Context(), dir, []string{nonExec}, time.Second, nil})
-	}
-	return cases
 }
 
 func TestReviewCheckValidationAndBeforeStartErrors(t *testing.T) {
@@ -624,9 +612,6 @@ func TestReviewCheckCancellationDeadlinesAndProcessGroup(t *testing.T) {
 	})
 
 	t.Run("process group killed on timeout", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("windows kills direct child only")
-		}
 		dir := t.TempDir()
 		pidFile := filepath.Join(dir, "pid")
 		survivor := filepath.Join(dir, "survivor")
@@ -692,9 +677,6 @@ func TestReviewCheckIncompleteCaptureSingleStreamAndSignal(t *testing.T) {
 				t.Fatal(err)
 			}
 			reviewAssertResult(t, got, argv, "error", nil)
-			if runtime.GOOS == "windows" {
-				return
-			}
 			time.Sleep(time.Until(start.Add(6 * time.Second)))
 			if _, err := os.Stat(survivor); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("descendant survived incomplete-capture kill: %v", err)
@@ -703,9 +685,6 @@ func TestReviewCheckIncompleteCaptureSingleStreamAndSignal(t *testing.T) {
 	}
 
 	t.Run("terminated by SIGTERM", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("windows reports terminated process as exit code")
-		}
 		argv := reviewArgv(t, "sigterm")
 		got, err := worktree.RunCheck(t.Context(), t.TempDir(), argv, time.Minute)
 		if err != nil {
@@ -761,9 +740,7 @@ func TestReviewCheckJSONSchemaAndNoLeakage(t *testing.T) {
 	reviewAssertJSONOutcome(t, "passed", dir, reviewArgv(t, "emit-secret", reviewCanary, "0"), time.Minute, "passed", new(0), wantKeys)
 	reviewAssertJSONOutcome(t, "failed", dir, reviewArgv(t, "emit-secret", reviewCanary, "5"), time.Minute, "failed", new(5), wantKeys)
 	reviewAssertJSONOutcome(t, "timed_out", dir, reviewArgv(t, "sleep", filepath.Join(dir, "r-"+reviewCanary), "60000"), 250*time.Millisecond, "timed_out", nil, wantKeys)
-	if runtime.GOOS != "windows" {
-		reviewAssertJSONOutcome(t, "error", dir, reviewArgv(t, "sigterm"), time.Minute, "error", nil, wantKeys)
-	}
+	reviewAssertJSONOutcome(t, "error", dir, reviewArgv(t, "sigterm"), time.Minute, "error", nil, wantKeys)
 
 	console, err := os.ReadFile(capture.Name())
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 // Default timing and concurrency bounds for the watcher dispatcher.
@@ -170,7 +171,7 @@ func (n ExecNotifier) exec(ctx context.Context, cmd []string, extraEnv ...string
 		return nil
 	}
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
-	configureProcessGroup(c)
+	platform.KillGroupOnCancel(c)
 	c.WaitDelay = defaultWaitDelay
 	if n.Dir != "" {
 		c.Dir = n.Dir
@@ -336,7 +337,6 @@ type Watcher struct {
 	states        map[string]*wakeState
 	inFlightTotal int
 	inFlightFam   map[model.FamilyID]int
-	warnedOS      bool
 }
 
 // New returns a Watcher polling store every interval (defaults to DefaultPollInterval).
@@ -396,10 +396,6 @@ func (w *Watcher) Run(ctx context.Context) error {
 		cancel()
 		w.Wait()
 	}()
-	if msg := platformWatchWarning(); msg != "" && !w.warnedOS {
-		w.warnedOS = true
-		w.logf("%s\n", msg)
-	}
 	var health tickHealth
 	if err := w.Tick(runCtx); runCtx.Err() == nil {
 		if err != nil && bus.ExitCodeOf(err) != bus.ExitLockBusy {

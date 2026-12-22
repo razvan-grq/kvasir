@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -263,9 +262,6 @@ func r3Publish(t *testing.T, repo string, s execution.Start, o execution.Outcome
 
 func r3AssertModes(t *testing.T, repo, id string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		return
-	}
 	for path, want := range map[string]fs.FileMode{
 		r3ExecDir(repo): 0o700, r3StartPath(repo, id, 1): 0o600, r3OutcomePath(repo, id, 1): 0o600,
 	} {
@@ -604,9 +600,6 @@ func TestR3ReaderRejectsMalformedOutcomeRecords(t *testing.T) {
 func r3Symlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skipf("symlinks unavailable: %v", err)
-		}
 		t.Fatal(err)
 	}
 }

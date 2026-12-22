@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -57,9 +56,6 @@ func symlinkOrSkip(t *testing.T, target, link string) {
 
 func fifoOrSkip(t *testing.T, path string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("no FIFOs on windows")
-	}
 	if out, err := exec.CommandContext(t.Context(), "mkfifo", path).CombinedOutput(); err != nil {
 		t.Skipf("mkfifo unavailable: %v %s", err, out)
 	}
@@ -178,7 +174,7 @@ var unsafeInstructions = map[string]func(t *testing.T, path, outside string){
 		writeInstruction(t, filepath.Dir(path), filepath.Base(path), strings.Repeat("a", maxInstructionBytes+1))
 	},
 	"unreadable": func(t *testing.T, path, _ string) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		if os.Geteuid() == 0 {
 			t.Skip("permission bits do not block reads")
 		}
 		writeInstruction(t, filepath.Dir(path), filepath.Base(path), "abc")

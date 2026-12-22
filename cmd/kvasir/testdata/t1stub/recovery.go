@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -972,9 +971,6 @@ func verifyFindingsForResult(testOut string, testErr error) []brief.FindingNote 
 func samePath(a, b string) bool {
 	na := normalizePath(a)
 	nb := normalizePath(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(na, nb)
-	}
 	return na == nb
 }
 

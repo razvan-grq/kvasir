@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,9 +160,6 @@ func TestWriteStartPersistsSchemaAndPermissions(t *testing.T) {
 
 func assertPrivateModes(t *testing.T, repo, filePath string) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		return
-	}
 	assertMode(t, filepath.Join(repo, ".kvasir", "executions"), 0o700)
 	assertMode(t, filePath, 0o600)
 }
@@ -396,9 +392,6 @@ func checkVisibleStartFiles(repo string, count int) error {
 }
 
 func TestWriteStartTightensLoosePreexistingDirPerm(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits are not meaningful on Windows")
-	}
 	repo := newRepoWithKvasir(t)
 	execDir := filepath.Join(repo, ".kvasir", "executions")
 	if err := os.Mkdir(execDir, 0o755); err != nil {
@@ -575,7 +568,7 @@ func assertEmptyDir(t *testing.T, dir string) {
 }
 
 func TestWriteStartReadOnlyExecutionsDir(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("POSIX non-root permission enforcement required")
 	}
 	repo := newRepoWithKvasir(t)

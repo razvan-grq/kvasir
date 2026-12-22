@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -63,12 +62,7 @@ func listExecutionIDs(t *testing.T, repo string) []string {
 
 func exitCodeErr(t *testing.T, code int) error {
 	t.Helper()
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(t.Context(), "cmd", "/c", fmt.Sprintf("exit %d", code))
-	} else {
-		cmd = exec.CommandContext(t.Context(), "sh", "-c", fmt.Sprintf("exit %d", code))
-	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", fmt.Sprintf("exit %d", code))
 	err := cmd.Run()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != code {
@@ -79,9 +73,6 @@ func exitCodeErr(t *testing.T, code int) error {
 
 func signalExitErr(t *testing.T) error {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX signal exit codes not meaningful on Windows")
-	}
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", "kill -TERM $$")
 	err := cmd.Run()
 	var exitErr *exec.ExitError

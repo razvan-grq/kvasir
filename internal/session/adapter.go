@@ -699,7 +699,7 @@ func (a *WorkerAdapter) runGuarded(
 	defer childCancel()
 	var persistErr error
 	onStart := a.makeChildPIDCallback(entry, &persistErr, childCancel)
-	res := gr.RunWithGuard(childCtx, bin, args, dir, extraEnv, extraFilesForGuard(guard.File()), onStart)
+	res := gr.RunWithGuard(childCtx, bin, args, dir, extraEnv, []*os.File{guard.File()}, onStart)
 	if persistErr != nil {
 		res.Err = persistErr
 	}

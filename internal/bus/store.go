@@ -142,7 +142,7 @@ func (s *store) acquireLock(ctx context.Context, name string, wait time.Duration
 }
 
 func (s *store) lockFile(ctx context.Context, f *os.File, name string, wait time.Duration, notify LockWaitNotifier) (*os.File, error) {
-	ok, err := tryFlock(f)
+	ok, err := platform.TryLock(f)
 	if err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("lock %s: %w", name, err)
@@ -171,7 +171,7 @@ func (s *store) pollLock(ctx context.Context, f *os.File, name string, wait time
 			return nil, errLockBusy("KV-03", "timed out after %s waiting for %s", wait, name)
 		}
 		<-ticker.C
-		ok, err := tryFlock(f)
+		ok, err := platform.TryLock(f)
 		if err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("lock %s: %w", name, err)
@@ -186,7 +186,7 @@ func releaseLock(f *os.File) {
 	if f == nil {
 		return
 	}
-	_ = unlockFlock(f)
+	_ = platform.Unlock(f)
 	_ = f.Close()
 }
 

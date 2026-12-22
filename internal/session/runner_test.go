@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -180,7 +182,7 @@ func TestOSRunnerReturnsWhileDescendantHoldsOutput(t *testing.T) {
 			if got := string(run.res.Stderr); got != "err\n" {
 				t.Errorf("stderr = %q, want %q", got, "err\n")
 			}
-			if pidAlive(run.pid) {
+			if platform.PIDAlive(run.pid) {
 				t.Errorf("provider %d was not reaped", run.pid)
 			}
 			run.release()
@@ -189,7 +191,7 @@ func TestOSRunnerReturnsWhileDescendantHoldsOutput(t *testing.T) {
 }
 
 // assertProviderStatus wants the provider's own exit code, or any unsuccessful exit after a
-// cancellation: Unix reports the signal and Windows an exit code.
+// cancellation.
 func assertProviderStatus(t *testing.T, res ExecResult, end string) {
 	t.Helper()
 	if !res.Started {

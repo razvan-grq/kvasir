@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -314,10 +313,8 @@ func TestWriteAndReadCheckReceiptRoundTripAndDiskSchema(t *testing.T) {
 			if env.SchemaVersion != 1 {
 				t.Fatalf("schema_version = %d, want 1", env.SchemaVersion)
 			}
-			if runtime.GOOS != "windows" {
-				assertPrivatePerm(t, evDir(repo), 0o700)
-				assertPrivatePerm(t, evPath(repo, want.ID), 0o600)
-			}
+			assertPrivatePerm(t, evDir(repo), 0o700)
+			assertPrivatePerm(t, evPath(repo, want.ID), 0o600)
 
 			got, err := execution.ReadCheckReceipt(repo, want.ID)
 			if err != nil {
@@ -342,9 +339,6 @@ func assertPrivatePerm(t *testing.T, path string, want fs.FileMode) {
 }
 
 func TestWriteCheckReceiptTightensPreexistingDirWithoutReadMutation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX permission bits only")
-	}
 	repo := evNewRepo(t)
 	if err := os.Mkdir(evDir(repo), 0o755); err != nil {
 		t.Fatal(err)
@@ -833,7 +827,7 @@ func TestCheckReceiptCoexistsWithListAttempts(t *testing.T) {
 }
 
 func TestWriteCheckReceiptUnwritableDirLeavesNoPartial(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+	if os.Geteuid() == 0 {
 		t.Skip("requires POSIX permission enforcement as non-root")
 	}
 	repo := evNewRepo(t)

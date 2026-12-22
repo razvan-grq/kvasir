@@ -168,8 +168,6 @@ func recordDirEntry(entry fs.DirEntry, seen map[attemptKey]seenFlags) error {
 	}
 	name := entry.Name()
 	if isTempPublicationFile(name) {
-		// ReadDir always reports the type, so do not open the file again. Windows
-		// denies access to it while a concurrent publication is deleting it.
 		return nil
 	}
 	key, isStart, ok := parseAttemptFileName(name)

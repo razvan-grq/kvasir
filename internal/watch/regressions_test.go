@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -149,9 +148,6 @@ func TestHistoricalSettledReviewSkipped(t *testing.T) {
 }
 
 func TestRealExecNotifierTimeoutKillsSubprocess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell timeout script test is Unix-only (see GR-56)")
-	}
 	dir := t.TempDir()
 	script := filepath.Join(dir, "hang.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {

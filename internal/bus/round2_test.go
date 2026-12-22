@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 func claimFixture(t *testing.T, b *Bus, id model.HandoffID) model.Handoff {
@@ -153,7 +154,7 @@ func (g lockProbe) unlocked(op string) {
 		g.t.Fatal(err)
 	}
 	defer releaseLock(f)
-	if ok, err := tryFlock(f); !ok || err != nil {
+	if ok, err := platform.TryLock(f); !ok || err != nil {
 		g.t.Fatalf("%s holds bus.lock: %v", op, err)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +15,6 @@ import (
 )
 
 func TestWakeResultOverridesOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
-	}
 	job := dispatchJob{ev: WakeEvent{Type: WakeReady}}
 	for _, rule := range []string{"INCOMPLETE_TURN", "INTERNAL"} {
 		script := fmt.Sprintf(`if test -n "$KVASIR_WAKE_RESULT_FILE"; then echo '{"rule":"%s","exit":%d}' > "$KVASIR_WAKE_RESULT_FILE"; fi
@@ -33,9 +29,6 @@ func TestWakeResultOverridesOutput(t *testing.T) {
 }
 
 func TestLaunchCodeStructuredFailures(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
-	}
 	for _, tc := range []struct {
 		rule string
 		exit int
@@ -103,9 +96,6 @@ func TestWakeTimeoutSparesCompletedCommand(t *testing.T) {
 }
 
 func TestNotifierKeepsShortOutputsTogether(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
-	}
 	f, err := os.CreateTemp(t.TempDir(), "output")
 	if err != nil {
 		t.Fatal(err)

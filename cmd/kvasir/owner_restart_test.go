@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
@@ -31,7 +31,6 @@ const (
 
 	// Each bound outlasts the one before it, so every process ends on its own before
 	// anything above it gives up: integration run, stand-in command (100s), wake, waits.
-	// Windows needs this because a wake timeout there kills only the wake-worker (GR-56).
 	ownerIntegrationTimeoutS = "90"
 	ownerWakeTimeout         = 120 * time.Second
 	ownerWait                = 150 * time.Second
@@ -295,7 +294,7 @@ func releaseOwnerAtDrain(ctx context.Context, fx ownerFixture, logPath string, t
 	var alive []int
 	for _, turn := range turns {
 		for _, pid := range []int{turn.PID, turn.PPID} {
-			if isPIDAlive(pid) {
+			if platform.PIDAlive(pid) {
 				alive = append(alive, pid)
 			}
 		}
@@ -320,8 +319,7 @@ func assertOwnerTurnsJoined(t *testing.T, fx ownerFixture, turns []ownerTurn, at
 		if _, err := os.Stat(filepath.Join(fx.dir, fmt.Sprintf("finished-%d", turn.PID))); err != nil {
 			t.Errorf("stop returned before the %s provider finished: %v", turn.Wake, err)
 		}
-		// Windows can keep a finished process's PID open.
-		if runtime.GOOS != "windows" && (isPIDAlive(turn.PID) || isPIDAlive(turn.PPID)) {
+		if platform.PIDAlive(turn.PID) || platform.PIDAlive(turn.PPID) {
 			t.Errorf("stop returned with live %s processes: %+v", turn.Wake, turn)
 		}
 	}
@@ -783,8 +781,7 @@ type ownerWatch struct {
 }
 
 // ownerDrainNotifier runs wakes like `kvasir watch` but lets them finish after the watcher
-// is canceled. Canceling them would leave the owner behind on Windows, where only the
-// direct wake-worker is killed. The wake timeout still applies.
+// is canceled. The wake timeout still applies.
 type ownerDrainNotifier struct{ watch.ExecNotifier }
 
 func (n ownerDrainNotifier) WakeEvent(ctx context.Context, ev watch.WakeEvent, cmd []string) error {
@@ -817,7 +814,7 @@ func TestOwnerWatchHelper(t *testing.T) {
 		cancel()
 		_, _ = fmt.Fprintln(os.Stderr, ownerDrainingLog)
 	}()
-	// Match the CLI interval. At 50 ms a slow Windows tick can leave another
+	// Match the CLI interval. At 50 ms a slow tick can leave another
 	// tick queued, starving the owner and fence commands of bus.lock.
 	w := watch.New(b, ownerDrainNotifier{watch.ExecNotifier{Dir: repo}}, watch.DefaultPollInterval,
 		watch.WithRetryBackoff(200*time.Millisecond), watch.WithWakeTimeout(ownerWakeTimeout))
