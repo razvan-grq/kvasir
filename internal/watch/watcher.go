@@ -580,6 +580,14 @@ func (w *Watcher) collectOwnerWakes(
 	hByID map[model.HandoffID]model.Handoff,
 ) []dispatchJob {
 	var jobs []dispatchJob
+	// Landings go first. A settle ahead of them would test on a target that is about to move.
+	for i := range snap.Stimuli {
+		stm := &snap.Stimuli[i]
+		if stm.Status != model.StimulusActive {
+			continue
+		}
+		jobs = append(jobs, buildOwnerLandJobs(snap, *stm, cfg)...)
+	}
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
 		stm, ok := stmByID[h.Stm]
@@ -589,13 +597,6 @@ func (w *Watcher) collectOwnerWakes(
 		if job, ok := buildOwnerHandoffJob(stm, *h, hByID, cfg); ok {
 			jobs = append(jobs, job)
 		}
-	}
-	for i := range snap.Stimuli {
-		stm := &snap.Stimuli[i]
-		if stm.Status != model.StimulusActive {
-			continue
-		}
-		jobs = append(jobs, buildOwnerLandJobs(snap, *stm, cfg)...)
 	}
 	return jobs
 }

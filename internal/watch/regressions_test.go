@@ -45,6 +45,19 @@ func TestReconcileStillReadyAfterClaimedPeerSettles(t *testing.T) {
 	t.Fatal("GR-46: no wake for still-ready A after B settled")
 }
 
+func TestOwnerLandsBeforeSettlingMoreWork(t *testing.T) {
+	fs, fn, w := reconcileFixture()
+	fs.snap.Handoffs[0].Status = model.HandoffDelivered
+	fs.snap.Stimuli = append(fs.snap.Stimuli, model.Stimulus{ID: "S2", Owner: "claude", Status: model.StimulusActive, TestedCommit: "new"})
+	fs.snap.Handoffs = append(fs.snap.Handoffs, model.Handoff{ID: "B", Stm: "S2", Kind: model.KindImplement, Status: model.HandoffSettled, Capability: "core"})
+	if err := w.TickOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fn.events) != 1 || fn.events[0].Type != watch.WakeLandReady {
+		t.Fatalf("one free slot went to %+v, want land_ready for S2", fn.events)
+	}
+}
+
 func TestReconcileLandAndSettleAfterHeadAdvances(t *testing.T) {
 	fs, fn, w := reconcileFixture()
 	old := model.CommitHash("old")
