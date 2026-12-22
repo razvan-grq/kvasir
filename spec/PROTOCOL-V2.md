@@ -158,6 +158,7 @@ The bus `MUST` refuse any verb call whose current state, actor, or guards do not
 | **Every Event** | `seq: uint64`, `ts_ns: int64`, `verb: string`, `stm: string \| null`, `handoff_id: string \| null`, `kind: HandoffKind \| null`, `capability: string \| null`, `actor: string`, `from_status: string \| null`, `to_status: string \| null`, `round: int \| null`, `claim_epoch: uint64 \| null`, `reoffer_count: int \| null`, `mode: Mode`, `stm_wip: int \| null`, `family_wip: map<string,int>` |
 | **Binary changes** | On `deliver` and corresponding `settle`, `has_binary: bool` records a binary change reported by Git numstat. The bus `MUST` set it to true for any binary change, forcing verification of an implementation under KV-07. Absence defaults to false. |
 | **Rework following failed settle** | `rework_base: string` records the pinned integration commit. Its presence requires a prior failed settle on this delivery. |
+| **Settle base** | `settle_base: string` on `settle` records the commit `S` that the delivery was merged onto (`KV-19`). A settle completed by crash recovery omits it. |
 | **Human reset** | `clock_shift_ns: int64` records the nonnegative shift under `KV-16`. It cannot exceed `ts_ns`. The following timestamp is at least `ts_ns - clock_shift_ns`. |
 | **`claim`** | `claim_rank: int` (index of `actor` in `ranked(h.capability, h.kind) \ h.exclude_families`) |
 | **`resume`** | `halt_confirmed: bool`, `reason: string` |

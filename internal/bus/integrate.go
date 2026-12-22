@@ -51,7 +51,15 @@ func (m checkedMerge) recordIn(ev *model.Event) {
 //  3. Release bus.lock; merge & run integration_cmd (+ holdout_cmd if risk_paths) under merge.lock.
 //  4. Re-acquire bus.lock, re-check E_0, B_0, H_0, mode, status & active reviews, persist pending_head, commit.
 func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.FamilyID) (model.Handoff, error) {
+	h, _, err := b.SettleWithBase(ctx, id, actor)
+	return h, err
+}
+
+// SettleWithBase also returns the commit the delivery was merged onto. After a failure
+// failed_settle_head names the integration head instead, which only guards against a repeat.
+func (b *Bus) SettleWithBase(ctx context.Context, id model.HandoffID, actor model.FamilyID) (model.Handoff, model.CommitHash, error) {
 	var out model.Handoff
+	var base model.CommitHash
 	err := b.withMergeLock(ctx, func() error {
 		snap, err := b.settlePhase1(ctx, id, actor)
 		if err != nil {
@@ -66,7 +74,7 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		if err != nil {
 			return err
 		}
-		out = cur.h
+		out, base = cur.h, snap.base
 		if merge.passed {
 			for _, h := range settledFamily(cur.h, cur.all) {
 				b.pruneEpochs(ctx, h, merge.commit)
@@ -74,7 +82,7 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		}
 		return nil
 	})
-	return out, err
+	return out, base, err
 }
 
 func (b *Bus) loadSettleState(ctx context.Context, id model.HandoffID, includeDLQ bool) (settleState, error) {
@@ -330,6 +338,7 @@ func (b *Bus) commitSettle(cur *settleState, snap settleSnapshot, merge checkedM
 	populateDeliveryEvent(&ev, &cur.h)
 	merge.recordIn(&ev)
 	ev.EvidenceStale = new(snap.evidenceStale)
+	ev.SettleBase = snap.base
 	ev.FirstPass = new(merge.passed && cur.h.Round == 1)
 	txn := newTxn()
 	if err := txn.putHandoff(cur.h); err != nil {

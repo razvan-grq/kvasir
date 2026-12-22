@@ -2,7 +2,10 @@ package bus_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -86,11 +89,20 @@ func TestFailedFirstSettleReworksOnCurrentTarget(t *testing.T) {
 	deliverOn(t, b, git, "H-1", "c0", "c1")
 	moveTarget(t, git, "c0", "other")
 	runner.err = errors.New("clashes with other")
-	if h, err := b.Settle(ctx, "H-1", "claude"); err != nil || h.FailedSettleHead == nil || *h.FailedSettleHead != "c0" {
-		t.Fatalf("failed settle: %+v, %v", h.FailedSettleHead, err)
+	h, base, err := b.SettleWithBase(ctx, "H-1", "claude")
+	if err != nil || base != "other" || h.FailedSettleHead == nil || *h.FailedSettleHead != "c0" {
+		t.Fatalf("failed settle on %s: %+v, %v", base, h.FailedSettleHead, err)
 	}
-	if h, err := b.Rework(ctx, "H-1", "claude"); err != nil || h.BaseCommit != "other" {
-		t.Fatalf("rework base %s, want the target that failed: %v", h.BaseCommit, err)
+	moveTarget(t, git, "other", "later")
+	if _, err := b.Settle(ctx, "H-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+		t.Fatalf("repeat without rework = %v, want a conflict", err)
+	}
+	if h, err := b.Rework(ctx, "H-1", "claude"); err != nil || h.BaseCommit != "later" {
+		t.Fatalf("rework base %s, want the current target: %v", h.BaseCommit, err)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	if err != nil || strings.Count(string(log), `"settle_base":"other"`) != 1 {
+		t.Fatalf("log does not name the base that failed: %v\n%s", err, log)
 	}
 	assertValidTrace(t, dir)
 }

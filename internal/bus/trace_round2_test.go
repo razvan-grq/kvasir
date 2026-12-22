@@ -102,7 +102,7 @@ func TestTraceRejectsNullExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"clock_shift_ns":null`, `"rework_base":null`, `"rework_base":""`} {
+	for _, field := range []string{`"clock_shift_ns":null`, `"rework_base":null`, `"rework_base":""`, `"settle_base":"c0"`} {
 		bad := bytes.Replace(data, []byte("{"), []byte("{"+field+","), 1)
 		if err := ValidateTrace(bytes.NewReader(bad)); err == nil {
 			t.Errorf("accepted %s", field)

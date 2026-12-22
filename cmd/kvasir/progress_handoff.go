@@ -544,7 +544,7 @@ func classifyDeliveredWithActiveReview(env *inspectEnv, activeRev model.Handoff,
 func markFailedSettle(stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
 	hp.State = stateBlocked
 	hp.Blocker = "failed_settle"
-	hp.Reason = fmt.Sprintf("prior settle of %s r%d failed at integration head %s", h.ID, h.Round, *h.FailedSettleHead)
+	hp.Reason = fmt.Sprintf("prior settle of %s r%d failed while the integration head was %s", h.ID, h.Round, *h.FailedSettleHead)
 	if h.Round < h.MaxRounds {
 		hp.NextAction = fmt.Sprintf("Publish round %d rework brief if needed and run: kvasir rework --id %s --actor %s",
 			h.Round+1, h.ID, stm.Owner)

@@ -183,6 +183,7 @@ type Event struct {
 	Evidence           *Evidence    `json:"evidence,omitzero"`
 	Verdict            *Verdict     `json:"verdict,omitzero"`
 	EvidenceStale      *bool        `json:"evidence_stale,omitzero"`
+	SettleBase         CommitHash   `json:"settle_base,omitzero"` // settle only
 	SetupMs            *int64       `json:"setup_ms,omitzero"`
 	WallMs             *int64       `json:"wall_ms,omitzero"`
 	TokensIn           *int64       `json:"tokens_in,omitzero"`
@@ -274,7 +275,8 @@ type deliveryEventWire struct {
 
 type settleEventWire struct {
 	EventHeader
-	EvidenceStale bool `json:"evidence_stale"`
+	EvidenceStale bool       `json:"evidence_stale"`
+	SettleBase    CommitHash `json:"settle_base,omitzero"`
 	deliveryFields
 }
 
@@ -323,6 +325,7 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		return json.Marshal(settleEventWire{
 			EventHeader:    hdr,
 			EvidenceStale:  derefBool(e.EvidenceStale),
+			SettleBase:     e.SettleBase,
 			deliveryFields: e.deliveryWire(),
 		})
 	case VerbDeliver, VerbLand:

@@ -398,6 +398,9 @@ func checkExtensionKeys(m map[string]jsontext.Value, verb model.Verb) error {
 	if v, ok := m["rework_base"]; ok && (v.Kind() != '"' || len(v) <= 2) {
 		return errors.New("rework_base must be a non-empty string")
 	}
+	if v, ok := m["settle_base"]; ok && (verb != model.VerbSettle || v.Kind() != '"' || len(v) <= 2) {
+		return errors.New("settle_base must be a non-empty string on settle")
+	}
 	return checkBinaryField(m, verb)
 }
 

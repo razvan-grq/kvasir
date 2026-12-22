@@ -314,12 +314,12 @@ func cmdSettle(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	h, err := b.Settle(ctx, model.HandoffID(id), model.FamilyID(actor))
+	h, base, err := b.SettleWithBase(ctx, model.HandoffID(id), model.FamilyID(actor))
 	if err != nil {
 		return p.fail(err, "")
 	}
 	if h.Status == model.HandoffDelivered && h.FailedSettleHead != nil {
-		return p.integrationFailure(h, fmt.Sprintf("integration failed at head %s. %s was not settled (status %s).", *h.FailedSettleHead, h.ID, h.Status))
+		return p.integrationFailure(h, fmt.Sprintf("integration failed at head %s. %s was not settled (status %s).", base, h.ID, h.Status))
 	}
 	return p.ok(h, fmt.Sprintf("settle %s -> %s", h.ID, h.Status), "kvasir status")
 }
