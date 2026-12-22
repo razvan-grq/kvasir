@@ -85,7 +85,7 @@ Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. O
 
 Include the following review policy in the owner instructions.
 
-- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. Require Claude verification on each delivery, excluding Gemini and Codex from the verify handoff.
+- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. When `kvasir --json status` shows `requires_verify` as true for a delivery, delegate a Claude verification and exclude Gemini and Codex from it. Otherwise settle it. The gate requires a review for changes under `risk_paths`, over 400 lines or 8 files, binary files, rework rounds and recorded findings that reach the threshold. KV-07 has the full list.
 - A rejection normally goes back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
 - Use a formal tiebreak only to resolve a specific dispute after Claude's review settles. Target the original implement handoff, exclude Gemini and Claude, and use a fresh Codex session. Its settled verdict governs under KV-18. It cannot provide two independent approvals. The owner and tiebreaker share a model family and recorded decisions.
 - Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after settlement even on exit 0. A recorded `failed_settle_head` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
@@ -101,7 +101,7 @@ export KVASIR_ACTIVE_STM=STM-1,STM-2,STM-3,STM-4
 
 The launcher accepts one to four distinct IDs without spaces or wildcards. Open each stimulus as Codex, publish its own source and brief, and delegate its implementation before starting the watcher. Use globally unique handoff IDs and draft names. Give the owner a separate assignment and review scope for each stimulus. Keep the write scopes disjoint, including review files. If one task needs an API or fixture from another, land the prerequisite first.
 
-The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Each stimulus has its own integration branch. Kvasir serializes settlements and landings. When the target advances, Kvasir merges the updated target into the next branch and checks the combined tree before advancing the target again. Inspect each stimulus separately and confirm every expected change survives in the final target.
+The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Each stimulus has its own integration branch. Kvasir serializes settlements and landings. The first settlement of a stimulus merges it into the current target and tests the result. Landing repeats the tests only if the target has moved since, so the watcher wakes the owner to land before it settles more work. Inspect each stimulus separately and confirm every expected change survives in the final target.
 
 ## Mixed implementation and review
 

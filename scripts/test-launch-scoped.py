@@ -223,9 +223,12 @@ func TestSandboxTemp(t *testing.T) {
     cfg = (src / "docs/examples/self-hosted/kvasir.toml").read_text()
     if len(stimuli) > 1:
         cfg = cfg.replace("max_active_stimuli = 1", "max_active_stimuli = 4")
+    # The rehearsal covers the review route, so every slice needs one.
+    assert "threshold = 40" in cfg
+    cfg = cfg.replace("threshold = 40", "threshold = 0")
     if rework:
         cfg = cfg.replace('implement = ["gemini"]', 'implement = ["claude"]')
-        cfg = cfg.replace('verify = ["claude"]', 'verify = ["gemini"]')
+        cfg = cfg.replace('verify = ["claude", "codex"]', 'verify = ["gemini", "codex"]')
         cfg = cfg.replace('claude-opus-5-6', 'claude-sonnet-5-6')
     Path("kvasir.toml").write_text(cfg.replace("./cmd/... ./internal/...", "./..."))
     call("git", "add", *stimuli, "temp_test.go", "go.mod", "kvasir.toml")
@@ -296,7 +299,8 @@ def check_batch(state):
         assert "return true" in call("git", "show", f"candidate:{stm}/foo.go")
         assert "TestT1Control" in call("git", "show", f"candidate:{stm}/foo_test.go")
     gates = Path(".kvasir/gates").read_text().splitlines()
-    assert gates.count("review_settled") == 4 and gates.count("land_ready") == 3, gates
+    # Landings go before further settles, so at most a wake already under way causes a retest.
+    assert gates.count("review_settled") == 4 and gates.count("land_ready") <= 1, gates
     events = [json.loads(line) for line in Path(".kvasir/events.jsonl").read_text().splitlines()]
     for family, limit in (("gemini", 2), ("claude", 1)):
         active = peak = 0
@@ -306,7 +310,7 @@ def check_batch(state):
                 peak = max(active, peak)
         assert peak == limit and active == 0, (family, peak, active)
     print(kv("doctor"))
-    print("PASS: four stimuli, two concurrent implementations, four reviews, three target retests")
+    print("PASS: four stimuli, two concurrent implementations, four reviews,", gates.count("land_ready"), "target retests")
 
 
 def rehearse_interruption(run):

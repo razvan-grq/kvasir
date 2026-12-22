@@ -6,7 +6,8 @@ test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
 bin="$KVASIR_REPO/../bin"
 "$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 ./cmd/... ./internal/...
 ''']
-risk_paths = []
+# Changes here always need a review. Other small first-round changes settle without one.
+risk_paths = ["internal/bus/**", "internal/model/**", "internal/worktree/**", "spec/**"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 
@@ -31,7 +32,7 @@ drain_trigger_reoffers = 6
 [gate]
 leak_num = 1
 leak_den = 2
-threshold = 0
+threshold = 40
 max_unverified_loc = 400
 max_unverified_files = 8
 weights = { low = 10, medium = 40, high = 100 }
@@ -63,7 +64,8 @@ wake_tier = 3
 
 [roles]
 implement = ["gemini"]
-verify = ["claude"]
+# Risk paths need two listed verifiers. The owner excludes codex from each review.
+verify = ["claude", "codex"]
 # Optional, explicitly delegated after verify. Its settled verdict governs.
 tiebreak = ["codex"]
 
