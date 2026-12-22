@@ -819,7 +819,9 @@ func TestOwnerWatchHelper(t *testing.T) {
 		cancel()
 		_, _ = fmt.Fprintln(os.Stderr, ownerDrainingLog)
 	}()
-	w := watch.New(b, ownerDrainNotifier{watch.ExecNotifier{Dir: repo}}, 50*time.Millisecond,
+	// Match the CLI interval. At 50 ms a slow Windows tick can leave another
+	// tick queued, starving the owner and fence commands of bus.lock.
+	w := watch.New(b, ownerDrainNotifier{watch.ExecNotifier{Dir: repo}}, watch.DefaultPollInterval,
 		watch.WithRetryBackoff(200*time.Millisecond), watch.WithWakeTimeout(ownerWakeTimeout))
 	if err := w.Run(ctx); err != nil {
 		t.Fatal(err)
