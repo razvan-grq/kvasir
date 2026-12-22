@@ -12,7 +12,6 @@ go build -o "$out/kvasir.exe" ./cmd/kvasir
 "$out/kvasir.exe" version
 TMP="$out" TEMP="$out" TMPDIR="$out" "$out/kvasir.exe" demo
 
-# internal/session/regressions_test.go uses syscall.Kill even at compile time.
 go test -count=1 ./internal/model ./internal/bus ./internal/brief ./internal/execution
 # These three notifier fixtures execute /bin/sh scripts.
 go test -count=1 ./internal/watch -skip '^TestExecNotifier(LongStderrHoldsOwnerWake|UnconfirmedOwnerRuleRetries|JSONEnvelopeParsing)$'
@@ -30,5 +29,7 @@ skip+='|StatusAndWakeMissingLauncherBlocker|StatusAndWakeIncompleteOwnerDecision
 skip+='|DemoIsolation|StatusIsStrictlyReadOnlyAndPreservesJSONContract'
 # Go on Windows checks TMP before TEMP. The demo directory test overrides TEMP.
 unset TMP
+# Exercise native pipe inheritance and cancellation. Other session fixtures use Unix tools.
+go test -count=1 ./internal/session -run '^Test(OSRunnerReturnsWhileDescendantHoldsOutput|HungProviderProcessIsKilled)$'
 # The T1 process-group case skips itself: Windows kills only the direct wrapper process.
 go test -count=1 ./cmd/... -skip "^Test(${skip})$"

@@ -810,7 +810,11 @@ func (rebuildCrashRunner) RunWithGuard(ctx context.Context, _ string, args []str
 	}
 	return (OSRunner{}).RunWithGuard(ctx, "/bin/sleep", []string{"2"}, dir, env, files, func(pid int) {
 		_, _ = os.Stdout.WriteString(strconv.Itoa(pid) + "\n")
-		if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+		self, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			panic(err)
+		}
+		if err := self.Kill(); err != nil {
 			panic(err)
 		}
 	})
