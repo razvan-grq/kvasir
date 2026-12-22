@@ -230,16 +230,19 @@ func extractJSONField(raw []byte, keys ...string) string {
 	return ""
 }
 
-// BuildOwnerPrompt formats an owner wake prompt (owner NEVER calls claim).
-func BuildOwnerPrompt(stm model.Stimulus, wakeType, contextDir, reason string) string {
+// BuildOwnerPrompt formats an owner wake prompt (owner NEVER calls claim). landState comes
+// from the live integration head, because a recorded failed land can already be corrected.
+func BuildOwnerPrompt(stm model.Stimulus, landState model.LandState, wakeType, contextDir, reason string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: stimulus owner (%s) for %s.\n", stm.Owner, stm.ID)
 	fmt.Fprintf(&b, "Wake: %s — %s\n", wakeType, reason)
 	fmt.Fprintf(&b, "Context dir (KVASIR_CONTEXT_DIR): %s\n", contextDir)
-	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
-		fmt.Fprintf(&b, "Action required: prior land failed at %s. Inspect before re-attempting; do not retry blindly.\n", *stm.FailedLandCommit)
+	actions := "delegate, rework, settle, land, or escalate"
+	if landState == model.LandFailed {
+		fmt.Fprintf(&b, "Action required: land failed at %s, which is still the integration head. Do not retry land at this head. Inspect the failed merge, then settle a corrective slice (delegate one if none is in progress) or escalate.\n", *stm.FailedLandCommit)
+		actions = "delegate, rework, settle, or escalate"
 	}
-	b.WriteString("Do NOT call `kvasir claim`. Recheck live state via `kvasir status`, then delegate, rework, settle, land, or escalate.\n")
+	fmt.Fprintf(&b, "Do NOT call `kvasir claim`. Recheck live state via `kvasir status`, then %s.\n", actions)
 	return b.String()
 }
 

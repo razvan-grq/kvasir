@@ -116,9 +116,13 @@ type Snapshot struct {
 	Bus      model.Bus
 	Stimuli  []model.Stimulus
 	Handoffs []model.Handoff
+
+	// IntegrationHeads holds live ref reads, not bus state (see ObserveIntegrationHeads).
+	IntegrationHeads map[model.StimulusID]model.IntegrationHead `json:"-"`
 }
 
-// Status reads a consistent snapshot of the bus state under bus.lock (after pending_head recovery).
+// Status reads a consistent snapshot of the bus state under bus.lock (after pending_head
+// recovery), then observes integration refs after releasing the lock.
 func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 	var snap Snapshot
 	err := b.withBusLock(ctx, func() error {
@@ -126,6 +130,9 @@ func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 		snap, err = b.store.snapshot()
 		return err
 	})
+	if err == nil && b.git != nil {
+		snap.ObserveIntegrationHeads(ctx, b.git)
+	}
 	return snap, err
 }
 

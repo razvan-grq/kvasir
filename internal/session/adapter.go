@@ -127,7 +127,22 @@ func (a *WorkerAdapter) HandleWake(ctx context.Context, ev watch.WakeEvent) erro
 	if ev.Type == watch.WakeReady {
 		return a.handleReadyWake(ctx, ev)
 	}
-	return a.handleOwnerWake(ctx, ev)
+	return a.handleOwnerWake(ctx, withTestedHead(ev))
+}
+
+// withTestedHead fills a missing tested head on a land_ready wake from the environment that
+// the watcher set for this process. An explicit head wins, and an environment that describes
+// any other wake is ignored. Without a head the wake is judged on live state alone.
+func withTestedHead(ev watch.WakeEvent) watch.WakeEvent {
+	if ev.Type != watch.WakeLandReady || ev.TestedCommit != "" {
+		return ev
+	}
+	if os.Getenv("KVASIR_WAKE_TYPE") == string(ev.Type) &&
+		os.Getenv("KVASIR_FAMILY") == string(ev.Family) &&
+		os.Getenv("KVASIR_STM") == string(ev.Stm) {
+		ev.TestedCommit = model.CommitHash(os.Getenv(watch.EnvTestedCommit))
+	}
+	return ev
 }
 
 func (a *WorkerAdapter) reserveFamilySlot(cfg model.Config, family model.FamilyID, tag string) (string, error) {
@@ -157,7 +172,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	}
 	// Validate exact actionable owner decision (mode, stimulus, handoff, head) before reserving capacity.
 	if _, ok := resolveOwnerDecision(snap, ev, ctxDir); !ok {
-		return nil // stale wake hint — discard
+		return landHeadReadError(snap, ev) // nil for a stale wake hint — discard
 	}
 	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
@@ -191,7 +206,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	prompt, ok := resolveOwnerDecision(freshSnap, ev, ctxDir)
 	if !ok {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
-		return nil
+		return landHeadReadError(freshSnap, ev)
 	}
 	decision := captureOwnerDecision(freshSnap, ev)
 	_, _, err = a.invokeWithRebuildTracked(ctx, entry, a.primaryRepo, ctxDir, ev, prompt, nil, decision)
@@ -735,13 +750,22 @@ func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) 
 	if !ok || stm.Status != model.StimulusActive || stm.Owner != ev.Family {
 		return "", false
 	}
+	reason, ok := ownerWakeReason(snap, stm, ev)
+	if !ok {
+		return "", false
+	}
+	return BuildOwnerPrompt(stm, snap.LandState(stm), string(ev.Type), ctxDir, reason), true
+}
+
+// ownerWakeReason describes the decision ev asks for, or reports that it is no longer live.
+func ownerWakeReason(snap bus.Snapshot, stm model.Stimulus, ev watch.WakeEvent) (string, bool) {
 	switch ev.Type {
 	case "":
-		return BuildOwnerPrompt(stm, "", ctxDir, ev.Reason), true
+		return ev.Reason, true
 	case watch.WakeLandReady, watch.WakeFailedLand:
-		return resolveOwnerLandDecision(stm, snap.Handoffs, ev, ctxDir)
+		return resolveOwnerLandDecision(snap, stm, ev)
 	case watch.WakeDelivered, watch.WakeFailedSettle, watch.WakeDLQ, watch.WakeReviewSettled:
-		return resolveOwnerHandoffDecision(stm, snap.Handoffs, ev, ctxDir)
+		return resolveOwnerHandoffDecision(stm, snap.Handoffs, ev)
 	case watch.WakeReady, watch.WakeHalt, watch.WakeEscalated:
 		return "", false
 	default:
@@ -749,40 +773,66 @@ func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) 
 	}
 }
 
-func resolveOwnerLandDecision(stm model.Stimulus, handoffs []model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
-	if !ownerReadyToLand(stm, handoffs) {
+func resolveOwnerLandDecision(snap bus.Snapshot, stm model.Stimulus, ev watch.WakeEvent) (string, bool) {
+	if !landWakeCurrent(snap, stm, ev) {
 		return "", false
 	}
-	failedMatch := stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit
+	state := snap.LandState(stm)
 	if ev.Type == watch.WakeFailedLand {
-		if !failedMatch || (ev.FailedLandCommit != "" && *stm.FailedLandCommit != ev.FailedLandCommit) {
+		if state != model.LandFailed {
 			return "", false
 		}
-		return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit)), true
+		return fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit), true
 	}
-	if failedMatch {
-		return "", false
-	}
-	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("ready to land %s", stm.ID)), true
+	return fmt.Sprintf("ready to land %s", stm.ID), state == model.LandEligible
 }
 
-func resolveOwnerHandoffDecision(stm model.Stimulus, handoffs []model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+// landWakeCurrent reports whether stm could land and still records the commit that ev names.
+// A wake that names no commit matches any.
+func landWakeCurrent(snap bus.Snapshot, stm model.Stimulus, ev watch.WakeEvent) bool {
+	if !model.ReadyToLand(stm.ID, snap.Handoffs) {
+		return false
+	}
+	if ev.Type == watch.WakeFailedLand {
+		return stm.FailedLandCommit != nil && (ev.FailedLandCommit == "" || ev.FailedLandCommit == *stm.FailedLandCommit)
+	}
+	return ev.TestedCommit == "" || ev.TestedCommit == stm.TestedCommit
+}
+
+// landHeadReadError separates an unreadable integration head from a stale land wake. A stale
+// wake ends quietly, which would drop a decision that the owner still has to make.
+func landHeadReadError(snap bus.Snapshot, ev watch.WakeEvent) error {
+	if ev.Type != watch.WakeLandReady && ev.Type != watch.WakeFailedLand {
+		return nil
+	}
+	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
+	if !ok || stm.Status != model.StimulusActive || stm.Owner != ev.Family ||
+		!isActionableOwnerMode(snap.Bus.Mode) || !landWakeCurrent(snap, stm, ev) {
+		return nil
+	}
+	if err := snap.IntegrationHead(stm).Err; err != nil {
+		return fmt.Errorf("read integration head of %s: %w", stm.ID, err)
+	}
+	return nil
+}
+
+func resolveOwnerHandoffDecision(stm model.Stimulus, handoffs []model.Handoff, ev watch.WakeEvent) (string, bool) {
 	h, ok := findHandoffForStm(handoffs, stm.ID, ev.HandoffID)
 	if !ok || !handoffTupleMatches(h, ev) {
 		return "", false
 	}
 	switch ev.Type {
 	case watch.WakeDelivered:
-		return resolveDeliveredDecision(stm, h, ev, ctxDir)
+		return resolveDeliveredDecision(stm, h)
 	case watch.WakeFailedSettle:
-		return resolveFailedSettleDecision(stm, h, ev, ctxDir)
+		return resolveFailedSettleDecision(stm, h, ev)
 	case watch.WakeDLQ:
 		if h.Status != model.HandoffDLQ {
 			return "", false
 		}
-		return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("dlq %s", h.ID)), true
+		return fmt.Sprintf("dlq %s", h.ID), true
 	case watch.WakeReviewSettled:
-		return resolveOwnerReviewDecision(stm, handoffs, h, ev, ctxDir)
+		return resolveOwnerReviewDecision(stm, handoffs, h)
 	case watch.WakeReady, watch.WakeLandReady, watch.WakeFailedLand, watch.WakeHalt, watch.WakeEscalated:
 		return "", false
 	default:
@@ -797,24 +847,24 @@ func handoffTupleMatches(h model.Handoff, ev watch.WakeEvent) bool {
 	return ev.Epoch == 0 || h.ClaimEpoch == ev.Epoch
 }
 
-func resolveDeliveredDecision(stm model.Stimulus, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+func resolveDeliveredDecision(stm model.Stimulus, h model.Handoff) (string, bool) {
 	if h.Status != model.HandoffDelivered || (h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit) {
 		return "", false
 	}
-	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("delivered %s", h.ID)), true
+	return fmt.Sprintf("delivered %s", h.ID), true
 }
 
-func resolveFailedSettleDecision(stm model.Stimulus, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+func resolveFailedSettleDecision(stm model.Stimulus, h model.Handoff, ev watch.WakeEvent) (string, bool) {
 	if h.Status != model.HandoffDelivered || h.FailedSettleHead == nil || *h.FailedSettleHead != stm.TestedCommit {
 		return "", false
 	}
 	if ev.FailedHead != "" && *h.FailedSettleHead != ev.FailedHead {
 		return "", false
 	}
-	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead)), true
+	return fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead), true
 }
 
-func resolveOwnerReviewDecision(stm model.Stimulus, handoffs []model.Handoff, h model.Handoff, ev watch.WakeEvent, ctxDir string) (string, bool) {
+func resolveOwnerReviewDecision(stm model.Stimulus, handoffs []model.Handoff, h model.Handoff) (string, bool) {
 	if h.Status != model.HandoffSettled || h.Kind == model.KindImplement || h.ParentID == nil {
 		return "", false
 	}
@@ -822,24 +872,7 @@ func resolveOwnerReviewDecision(stm model.Stimulus, handoffs []model.Handoff, h 
 	if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
 		return "", false
 	}
-	return BuildOwnerPrompt(stm, string(ev.Type), ctxDir, fmt.Sprintf("review settled %s", h.ID)), true
-}
-
-func ownerReadyToLand(stm model.Stimulus, list []model.Handoff) bool {
-	hasSettledImpl := false
-	for i := range list {
-		h := &list[i]
-		if h.Stm != stm.ID {
-			continue
-		}
-		if h.Status.IsActive() {
-			return false
-		}
-		if h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
-			hasSettledImpl = true
-		}
-	}
-	return hasSettledImpl
+	return fmt.Sprintf("review settled %s", h.ID), true
 }
 
 func findHandoffForStm(list []model.Handoff, stm model.StimulusID, id model.HandoffID) (model.Handoff, bool) {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -31,8 +32,7 @@ func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision 
 	}
 	d := &ownerDecision{wake: ev}
 	if ev.Type == watch.WakeLandReady || ev.Type == watch.WakeFailedLand {
-		d.testedCommit = stm.TestedCommit
-		return d
+		return d.captureLand(stm)
 	}
 	h, ok := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
 	if !ok {
@@ -48,6 +48,14 @@ func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision 
 	d.testedCommit = stm.TestedCommit
 	if ev.Type == watch.WakeDelivered && deliveryAwaitsReviewWake(h, snap.Handoffs) {
 		return nil
+	}
+	return d
+}
+
+func (d *ownerDecision) captureLand(stm model.Stimulus) *ownerDecision {
+	d.testedCommit = stm.TestedCommit
+	if d.wake.Type == watch.WakeFailedLand {
+		d.wake.FailedLandCommit = *stm.FailedLandCommit
 	}
 	return d
 }
@@ -112,7 +120,7 @@ func (d ownerDecision) String() string {
 			ev.Stm, ev.Family, ev.HandoffID, ev.Round, ev.Epoch, verdictLabel(d.verdict), d.parentID, ev.Round, d.reviewedCommit)
 	}
 	if ev.HandoffID == "" {
-		return fmt.Sprintf("%s owner=%s wake=%s head=%s", ev.Stm, ev.Family, ev.Type, d.testedCommit)
+		return fmt.Sprintf("%s owner=%s wake=%s head=%s", ev.Stm, ev.Family, ev.Type, cmp.Or(ev.FailedLandCommit, d.testedCommit))
 	}
 	return fmt.Sprintf("%s owner=%s wake=%s handoff=%s/r%d/e%d", ev.Stm, ev.Family, ev.Type, ev.HandoffID, ev.Round, ev.Epoch)
 }
@@ -124,6 +132,9 @@ func (a *WorkerAdapter) evaluateOwnerAfterExit(ctx context.Context, target owner
 		return "owner_post_check_failed", fmt.Errorf("%w: %s (%w)", ErrOwnerPostCheckFailed, target, err)
 	}
 	if _, ok := resolveOwnerDecision(snap, target.wake, ""); !ok {
+		if err := landHeadReadError(snap, target.wake); err != nil {
+			return "owner_post_check_failed", fmt.Errorf("%w: %s (%w)", ErrOwnerPostCheckFailed, target, err)
+		}
 		return "owner_exit_ok", nil
 	}
 	current := captureOwnerDecision(snap, target.wake)

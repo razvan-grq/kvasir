@@ -207,7 +207,8 @@ REPORTED STATES
   waiting   Work is queued on a healthy boundary with a runnable wake_cmd and no failure record.
   blocked   Evidence shows work cannot advance automatically (missing_launcher, incomplete_owner_decision,
             incomplete_turn, context_missing, failed_settle, failed_land, target_branch_checked_out,
-            handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident, or invalid_config).
+            integration_head_unverified, handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident,
+            or invalid_config).
   unknown   A handoff is claimed with an unexpired lease, no live tracked session PID, and no failure
             diagnostic (e.g. manual claim or untracked runner), or post-turn check failed.
   settled   All stimuli have landed on target_branch (or handoff reached terminal settled state).
@@ -264,6 +265,9 @@ func buildStatusView(ctx context.Context, repoDir string, trace []byte, ga *work
 	}
 	if targetHolders == nil {
 		targetHolders = []string{}
+	}
+	if ga != nil {
+		snap.ObserveIntegrationHeads(ctx, ga)
 	}
 	evSum := readEventsSummary(trace)
 	sessions, diags := readSessionsReadOnly(cleanRepo)
@@ -567,35 +571,19 @@ func populateLandReadyStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulus
 		sp.NextAction = "Monitor live owner land session with: kvasir session list"
 		return nil
 	}
-	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
-		sp.State = stateBlocked
-		sp.Blocker = "failed_land"
-		sp.NextAction = fmt.Sprintf("Delegate a corrective slice or escalate with: kvasir escalate --stm %s --actor %s", stm.ID, stm.Owner)
-		return &blockerDetail{
-			Kind:       "failed_land",
-			Code:       "KV-19",
-			Family:     stm.Owner,
-			Role:       string(session.RoleOwner),
-			Stm:        stm.ID,
-			Summary:    fmt.Sprintf("prior land of %s failed at integration commit %s", stm.ID, *stm.FailedLandCommit),
-			NextAction: sp.NextAction,
-		}
+	switch env.snap.LandState(stm) {
+	case model.LandFailed:
+		return blockFailedLand(env, stm, sp)
+	case model.LandHeadUnverified:
+		return blockUnverifiedHead(env, stm, sp)
+	case model.LandEligible:
 	}
 	if len(env.targetHolders) > 0 {
 		holder := env.targetHolders[0]
-		sp.State = stateBlocked
-		sp.Blocker = "target_branch_checked_out"
-		sp.NextAction = fmt.Sprintf("Detach target branch %s in %s (git -C %s checkout --detach) then run: kvasir land --stm %s --actor %s",
-			env.snap.Bus.TargetBranch, holder, shellQuotePath(holder), stm.ID, stm.Owner)
-		return &blockerDetail{
-			Kind:       "target_branch_checked_out",
-			Code:       "KV-19",
-			Family:     stm.Owner,
-			Role:       string(session.RoleOwner),
-			Stm:        stm.ID,
-			Summary:    fmt.Sprintf("target branch %s is checked out in worktree %s", env.snap.Bus.TargetBranch, holder),
-			NextAction: sp.NextAction,
-		}
+		return blockLand(stm, sp, "target_branch_checked_out",
+			fmt.Sprintf("target branch %s is checked out in worktree %s", env.snap.Bus.TargetBranch, holder),
+			fmt.Sprintf("Detach target branch %s in %s (git -C %s checkout --detach) then run: kvasir land --stm %s --actor %s",
+				env.snap.Bus.TargetBranch, holder, shellQuotePath(holder), stm.ID, stm.Owner))
 	}
 	sp.NextAction = fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
 	if b := landOwnerBlocker(env, stm, sp.NextAction); b != nil {
@@ -606,6 +594,42 @@ func populateLandReadyStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulus
 	}
 	sp.State = stateWaiting
 	return nil
+}
+
+func blockFailedLand(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
+	failed := *stm.FailedLandCommit
+	return blockLand(stm, sp, "failed_land",
+		fmt.Sprintf("prior land of %s failed at integration commit %s", stm.ID, failed),
+		fmt.Sprintf("Do not retry land at %s. Inspect what the failed merge added with: git -C %s diff %s..%s. Delegate a corrective slice or escalate with: kvasir escalate --stm %s --actor %s",
+			failed, shellQuotePath(env.repoDir), stm.TestedCommit, failed, stm.ID, stm.Owner))
+}
+
+// blockUnverifiedHead covers a missing, unreadable or unrecorded integration head. A settle or
+// land that finishes between the bus and ref reads can cause it once, so ask for a second look.
+func blockUnverifiedHead(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
+	head := env.snap.IntegrationHead(stm)
+	summary := fmt.Sprintf("integration head %s of %s is neither its tested commit nor a current failed land", head.Commit, stm.ID)
+	if head.Err != nil {
+		summary = fmt.Sprintf("integration head of %s cannot be read: %v", stm.ID, head.Err)
+	}
+	return blockLand(stm, sp, "integration_head_unverified", summary,
+		fmt.Sprintf("Do not land. Repeat kvasir status, and if this persists inspect: git -C %s log -1 refs/heads/%s",
+			shellQuotePath(env.repoDir), sp.IntegrationBranch))
+}
+
+func blockLand(stm model.Stimulus, sp *stimulusProgress, kind, summary, next string) *blockerDetail {
+	sp.State = stateBlocked
+	sp.Blocker = kind
+	sp.NextAction = next
+	return &blockerDetail{
+		Kind:       kind,
+		Code:       "KV-19",
+		Family:     stm.Owner,
+		Role:       string(session.RoleOwner),
+		Stm:        stm.ID,
+		Summary:    summary,
+		NextAction: next,
+	}
 }
 
 func landOwnerBlocker(env *inspectEnv, stm model.Stimulus, next string) *blockerDetail {

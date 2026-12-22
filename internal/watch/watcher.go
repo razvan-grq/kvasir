@@ -57,6 +57,9 @@ const (
 	WakeEscalated     WakeType = "escalated"
 )
 
+// EnvTestedCommit carries the tested head a wake was built from.
+const EnvTestedCommit = "KVASIR_TESTED_COMMIT"
+
 // WakeEvent carries legacy human reason text plus separate machine-readable fields.
 type WakeEvent struct {
 	Reoffers         int
@@ -101,11 +104,17 @@ func (e WakeEvent) EnvVars() []string {
 	if e.Epoch > 0 {
 		vars = append(vars, "KVASIR_EPOCH="+strconv.FormatUint(uint64(e.Epoch), 10))
 	}
-	if e.FailedHead != "" {
-		vars = append(vars, "KVASIR_FAILED_HEAD="+string(e.FailedHead))
-	}
-	if e.FailedLandCommit != "" {
-		vars = append(vars, "KVASIR_FAILED_LAND_COMMIT="+string(e.FailedLandCommit))
+	for _, head := range []struct {
+		name   string
+		commit model.CommitHash
+	}{
+		{EnvTestedCommit, e.TestedCommit},
+		{"KVASIR_FAILED_HEAD", e.FailedHead},
+		{"KVASIR_FAILED_LAND_COMMIT", e.FailedLandCommit},
+	} {
+		if head.commit != "" {
+			vars = append(vars, head.name+"="+string(head.commit))
+		}
 	}
 	return vars
 }
@@ -226,6 +235,7 @@ type wakeState struct {
 }
 
 type dispatchJob struct {
+	held     bool // Keep the key's state without dispatching.
 	ev       WakeEvent
 	cmd      []string
 	isAlert  bool
@@ -589,22 +599,36 @@ func (w *Watcher) collectOwnerWakes(
 		if stm.Status != model.StimulusActive {
 			continue
 		}
-		if job, ok := buildOwnerLandJob(*stm, snap.Handoffs, cfg); ok {
-			jobs = append(jobs, job)
-		}
+		jobs = append(jobs, buildOwnerLandJobs(snap, *stm, cfg)...)
 	}
 	return jobs
 }
 
-// buildOwnerLandJob compares FailedLandCommit against current TestedCommit so a new
-// corrective settled commit re-enables WakeLandReady instead of staying hidden.
-func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.Config) (dispatchJob, bool) {
-	if !readyToLand(stm, handoffs) {
-		return dispatchJob{}, false
+// buildOwnerLandJobs follows the live integration head, so a red land asks for a correction
+// and a settled correction re-enables WakeLandReady. While the head is unverified neither
+// wake is sent, but both keys stay live so that an earlier hold is not cleared and replayed.
+func buildOwnerLandJobs(snap bus.Snapshot, stm model.Stimulus, cfg model.Config) []dispatchJob {
+	if !model.ReadyToLand(stm.ID, snap.Handoffs) {
+		return nil
 	}
 	cmd := cfg.Families[stm.Owner].WakeCmd
-	if stm.FailedLandCommit != nil && *stm.FailedLandCommit == stm.TestedCommit {
-		return dispatchJob{
+	state := snap.LandState(stm)
+	var jobs []dispatchJob
+	if state != model.LandFailed {
+		jobs = append(jobs, dispatchJob{
+			ev: WakeEvent{
+				Type: WakeLandReady, TestedCommit: stm.TestedCommit,
+				Family: stm.Owner,
+				Stm:    stm.ID,
+				Reason: fmt.Sprintf("ready to land %s", stm.ID),
+				Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
+			},
+			cmd:  cmd,
+			held: state != model.LandEligible,
+		})
+	}
+	if state != model.LandEligible && stm.FailedLandCommit != nil {
+		jobs = append(jobs, dispatchJob{
 			ev: WakeEvent{
 				Type: WakeFailedLand, TestedCommit: stm.TestedCommit,
 				Family:           stm.Owner,
@@ -613,19 +637,11 @@ func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.C
 				Reason:           fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit),
 				Key:              fmt.Sprintf("failed_land:%s:%s", stm.ID, *stm.FailedLandCommit),
 			},
-			cmd: cmd,
-		}, true
+			cmd:  cmd,
+			held: state != model.LandFailed,
+		})
 	}
-	return dispatchJob{
-		ev: WakeEvent{
-			Type: WakeLandReady, TestedCommit: stm.TestedCommit,
-			Family: stm.Owner,
-			Stm:    stm.ID,
-			Reason: fmt.Sprintf("ready to land %s", stm.ID),
-			Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
-		},
-		cmd: cmd,
-	}, true
+	return jobs
 }
 
 func buildOwnerHandoffJob(
@@ -706,7 +722,7 @@ func buildSettledReviewOwnerJob(
 }
 
 func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatchJob, now int64) {
-	if len(job.cmd) == 0 {
+	if job.held || len(job.cmd) == 0 {
 		return
 	}
 	w.mu.Lock()
@@ -1066,23 +1082,6 @@ func claimedCountByFamily(list []model.Handoff) map[model.FamilyID]int {
 		}
 	}
 	return m
-}
-
-func readyToLand(stm model.Stimulus, list []model.Handoff) bool {
-	hasSettledImpl := false
-	for i := range list {
-		h := &list[i]
-		if h.Stm != stm.ID {
-			continue
-		}
-		if h.Status.IsActive() {
-			return false
-		}
-		if h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
-			hasSettledImpl = true
-		}
-	}
-	return hasSettledImpl
 }
 
 var outputMu sync.Mutex

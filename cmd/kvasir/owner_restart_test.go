@@ -390,42 +390,40 @@ func ownerRedLand() ownerFailure {
 			"delegate", "--stm", t1StmID, "--id", ownerFixID, "--dedupe", "owner-fix", "--kind", "implement",
 			"--cap", "core", "--exclude", "claude,codex", "--write", "foo.go", "--actor", "claude",
 		},
-		repeatExit:   bus.ExitOK, // The dedupe key returns the existing handoff.
-		fixID:        ownerFixID,
-		firstKey:     ownerLandKey,
-		heldKey:      ownerLandKey,
+		repeatExit: bus.ExitOK, // The dedupe key returns the existing handoff.
+		fixID:      ownerFixID,
+		firstKey: func(st ownerState) string {
+			return fmt.Sprintf("land:%s:%s", t1StmID, st.Stimulus.TestedCommit)
+		},
+		heldKey: func(st ownerState) string {
+			return fmt.Sprintf("failed_land:%s:%s", t1StmID, st.Integration)
+		},
 		assertFailed: assertRedLandState,
-		assertAsked:  assertRedLandWakePin,
+		assertAsked: func(t *testing.T, st ownerState, turn ownerTurn) {
+			t.Helper()
+			want := fmt.Sprintf("Wake: failed_land — failed land %s at %s\n", t1StmID, st.Integration)
+			if turn.Wake != "failed_land" || turn.FailedLand != st.Integration || !strings.Contains(turn.Prompt, want) {
+				t.Fatalf("owner was not asked about the failed land at %s: %+v", st.Integration, turn)
+			}
+			if !strings.Contains(turn.Prompt, "Do not retry land at this head") {
+				t.Fatalf("prompt lacks corrective guidance: %s", turn.Prompt)
+			}
+		},
 		assertStatus: func(t *testing.T, st ownerState, view statusView) {
 			t.Helper()
 			i := slices.IndexFunc(view.Progress.Stimuli, func(s stimulusProgress) bool { return s.ID == t1StmID })
 			if i < 0 || string(view.Progress.Stimuli[i].FailedLandCommit) != st.Integration {
 				t.Fatalf("status must name the failed land commit %s, got %+v", st.Integration, view.Progress.Stimuli)
 			}
+			i = slices.IndexFunc(view.Progress.Blockers, func(b blockerDetail) bool { return b.Kind == "failed_land" })
+			if i < 0 || !strings.Contains(view.Progress.Blockers[i].NextAction, "Delegate a corrective slice") {
+				t.Fatalf("expected an actionable failed_land blocker, got %+v", view.Progress.Blockers)
+			}
 		},
 		wantTrace: []string{
 			"open", "delegate", "claim", "deliver", "settle=green", "land=red",
 			"delegate", "claim", "deliver", "settle=green", "land=green",
 		},
-	}
-}
-
-func ownerLandKey(st ownerState) string {
-	return fmt.Sprintf("land:%s:%s", t1StmID, st.Stimulus.TestedCommit)
-}
-
-// assertRedLandWakePin pins an observed gap. A red land leaves tested_commit at the last
-// green head and records the merge in failed_land_commit (KV-19.2). The watcher and prompt
-// report failed_land only when the two match, so the owner is asked to land again without
-// being told of the failure. The bus still refuses the repeat. Change this pin on purpose
-// if a red land starts to produce a failed_land wake.
-func assertRedLandWakePin(t *testing.T, st ownerState, turn ownerTurn) {
-	t.Helper()
-	if turn.Wake != "land_ready" || turn.FailedLand != "" || !strings.Contains(turn.Prompt, "Wake: land_ready — ready to land "+t1StmID+"\n") {
-		t.Fatalf("red land wake pin changed (failed land at %s): %+v", st.Integration, turn)
-	}
-	if strings.Contains(turn.Prompt, "prior land failed") {
-		t.Fatalf("red land prompt pin changed: %s", turn.Prompt)
 	}
 }
 
