@@ -62,7 +62,10 @@ func (r *fakeRunner) Run(_ context.Context, cmd []string, _ time.Duration, disca
 	if cb != nil {
 		return cb(cmd, discard)
 	}
-	return defaultErr
+	if defaultErr != nil {
+		return fmt.Errorf("%w: %w", bus.ErrCheckFailed, defaultErr)
+	}
+	return nil
 }
 
 type fakeGit struct {

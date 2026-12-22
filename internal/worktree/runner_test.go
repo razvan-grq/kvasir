@@ -1,6 +1,7 @@
 package worktree_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
@@ -61,12 +63,33 @@ func checkRunnerExit(t *testing.T, err error, want int) {
 	}
 }
 
-func TestIntegrationChildHoldingOutput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires sh")
+func TestChildHoldingOutputKeepsSuccess(t *testing.T) {
+	for _, holdout := range []bool{false, true} {
+		err := worktree.NewExecRunner(nil).Run(t.Context(), []string{"sh", "-c", "sleep 3 & exit 0"}, 10*time.Second, holdout)
+		if err != nil {
+			t.Errorf("holdout=%v: successful command with inherited output: %v", holdout, err)
+		}
 	}
-	err := worktree.NewExecRunner(nil).Run(t.Context(), []string{"sh", "-c", "sleep 3 & exit 0"}, 10*time.Second, false)
-	if err != nil {
-		t.Fatalf("successful command with inherited output: %v", err)
+}
+
+func TestExecRunnerSeparatesFailureFromNoResult(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		cmd    []string
+		failed bool
+	}{
+		{"exit", t.Context(), []string{"sh", "-c", "exit 1"}, true},
+		{"timeout", t.Context(), []string{"sleep", "5"}, true},
+		{"missing", t.Context(), []string{"kvasir-no-such-command"}, false},
+		{"empty", t.Context(), nil, false},
+		{"canceled", canceled, []string{"sleep", "5"}, false},
+	} {
+		err := worktree.NewExecRunner(nil).Run(tc.ctx, tc.cmd, 200*time.Millisecond, false)
+		if err == nil || errors.Is(err, bus.ErrCheckFailed) != tc.failed {
+			t.Errorf("%s: ErrCheckFailed should be %v, got %v", tc.name, tc.failed, err)
+		}
 	}
 }

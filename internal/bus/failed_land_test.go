@@ -67,6 +67,38 @@ func TestStatusObservesFailedLandHead(t *testing.T) {
 	assertValidTrace(t, dir)
 }
 
+// A check that never ran proves nothing about the head, so the same settle or land can be retried.
+func TestUnrunnableCheckRecordsNoFailure(t *testing.T) {
+	b, _, git, runner, dir := openTestBus(t)
+	missing := func([]string, bool) error { return errors.New("executable file not found") }
+	refuse := func(name string, call func() error) {
+		t.Helper()
+		before := readBusDir(t, dir)
+		runner.onRun = missing
+		if err := call(); !bus.IsKind(err, bus.KindConfig) {
+			t.Fatalf("%s: want a config error, got %v", name, err)
+		}
+		if !bytes.Equal(before, readBusDir(t, dir)) {
+			t.Fatalf("%s: a check that could not run changed the bus", name)
+		}
+		runner.onRun = nil
+	}
+	deliverOnly(t, b, git, "H-1", "c1")
+	refuse("settle", func() error { _, err := b.Settle(t.Context(), "H-1", "claude"); return err })
+	if _, err := b.Settle(t.Context(), "H-1", "claude"); err != nil {
+		t.Fatalf("retry settle: %v", err)
+	}
+	git.addCommit("c0", "c_ext", bus.DiffSummary{})
+	if err := git.UpdateRef(t.Context(), "refs/heads/main", "c_ext"); err != nil {
+		t.Fatal(err)
+	}
+	refuse("land", func() error { _, err := b.Land(t.Context(), "STM-1", "claude"); return err })
+	if landed, err := b.Land(t.Context(), "STM-1", "claude"); err != nil || landed.Status != model.StimulusSettled {
+		t.Fatalf("retry land: %+v err=%v", landed, err)
+	}
+	assertValidTrace(t, dir)
+}
+
 // assertObservationReadOnly checks that ref reads change no bus file and stay out of JSON.
 func assertObservationReadOnly(t *testing.T, b *bus.Bus, dir string) {
 	t.Helper()
@@ -129,6 +161,14 @@ func TestLandStateWithoutObservationUsesTestedCommit(t *testing.T) {
 // settleSlice opens STM-1 if needed, then delivers and settles one implementation.
 func settleSlice(t *testing.T, b *bus.Bus, git *fakeGit, id model.HandoffID, commit model.CommitHash) {
 	t.Helper()
+	deliverOnly(t, b, git, id, commit)
+	if _, err := b.Settle(t.Context(), id, "claude"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deliverOnly(t *testing.T, b *bus.Bus, git *fakeGit, id model.HandoffID, commit model.CommitHash) {
+	t.Helper()
 	ctx := t.Context()
 	if id == "H-1" {
 		if _, err := b.OpenStimulus(ctx, "STM-1", "claude"); err != nil {
@@ -153,9 +193,6 @@ func settleSlice(t *testing.T, b *bus.Bus, git *fakeGit, id model.HandoffID, com
 		ID: id, Actor: "gemini", Epoch: c.ClaimEpoch, DeliveredCommit: commit,
 		Evidence: model.DefaultImplementEvidenceFloor,
 	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.Settle(ctx, id, "claude"); err != nil {
 		t.Fatal(err)
 	}
 }

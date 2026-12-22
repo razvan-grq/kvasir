@@ -180,23 +180,46 @@ func (b *Bus) computeEvidenceStale(ctx context.Context, h model.Handoff, all []m
 	return false, nil
 }
 
-func (b *Bus) runVerificationCommands(ctx context.Context, cfg model.Config, overlapsRisk bool) (bool, *bool) {
+// runVerificationCommands reports whether every configured check passed. An error
+// means a check could not run, so callers must not record a failed head.
+func (b *Bus) runVerificationCommands(ctx context.Context, cfg model.Config, overlapsRisk bool) (bool, *bool, error) {
 	if b.runner == nil {
-		return true, nil
+		return true, nil, nil
 	}
 	timeout := time.Duration(cfg.Limits.IntegrationTimeoutS) * time.Second
-	if err := b.runner.Run(ctx, cfg.IntegrationCmd, timeout, false); err != nil {
-		return false, nil
+	passed, err := checkResult(ctx, b.runner.Run(ctx, cfg.IntegrationCmd, timeout, false))
+	if err != nil {
+		return false, nil, fmt.Errorf("integration_cmd: %w", err)
 	}
-	if !overlapsRisk || b.holds == nil {
-		return true, nil
+	if !passed || !overlapsRisk || b.holds == nil {
+		return passed, nil, nil
 	}
 	holdCmd, ok := b.holds.HoldoutCmd()
 	if !ok || len(holdCmd) == 0 {
-		return true, nil
+		return true, nil, nil
 	}
-	hp := b.runner.Run(ctx, holdCmd, timeout, true) == nil
-	return hp, &hp
+	passed, err = checkResult(ctx, b.runner.Run(ctx, holdCmd, timeout, true))
+	if err != nil {
+		if ctx.Err() == nil {
+			// The cause can name the hidden command.
+			err = errConfig("KV-19", "holdout_cmd could not run, so no result was recorded")
+		}
+		return false, nil, err
+	}
+	return passed, &passed, nil
+}
+
+func checkResult(ctx context.Context, err error) (bool, error) {
+	switch {
+	case err == nil:
+		return true, nil
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.Is(err, ErrCheckFailed):
+		return false, nil
+	default:
+		return false, errConfig("KV-19", "could not run, so no result was recorded: %v", err)
+	}
 }
 
 func (b *Bus) runSettleMergeAndTests(ctx context.Context, snap settleSnapshot) (model.CommitHash, bool, *bool, runTimings, error) {
@@ -214,7 +237,10 @@ func (b *Bus) runSettleMergeAndTests(ctx context.Context, snap settleSnapshot) (
 	if res.Conflict {
 		return "", false, nil, runTimings{setupMs: max((tMerge-t0)/1e6, 0)}, nil
 	}
-	passed, hp := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+	passed, hp, err := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+	if err != nil {
+		return "", false, nil, runTimings{}, err
+	}
 	tEnd := b.clock.NowNs()
 	return res.Commit, passed, hp, runTimings{
 		setupMs: max((tMerge-t0)/1e6, 0),
@@ -569,7 +595,10 @@ func (b *Bus) runLandMergeAndTests(ctx context.Context, snap landSnapshot) (mode
 	if res.Conflict {
 		return "", landConflict, nil, runTimings{setupMs: max((tMerge-t0)/1e6, 0)}, nil
 	}
-	passed, hp := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+	passed, hp, err := b.runVerificationCommands(ctx, snap.cfg, snap.overlapsRisk)
+	if err != nil {
+		return "", landConflict, nil, runTimings{}, err
+	}
 	tEnd := b.clock.NowNs()
 	timings := runTimings{setupMs: max((tMerge-t0)/1e6, 0), wallMs: max((tEnd-tMerge)/1e6, 0)}
 	if !passed {

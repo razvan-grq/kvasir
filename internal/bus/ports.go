@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ type GitRepo interface {
 	RemoveWorktree(ctx context.Context, branch string) error
 	DeleteRef(ctx context.Context, ref string, expected model.CommitHash) error
 }
+
+// ErrCheckFailed marks a verification command that ran and failed or timed out.
+// Any other Runner error means the command never produced a result.
+var ErrCheckFailed = errors.New("check failed")
 
 // Runner executes external integration_cmd and holdout_cmd subprocesses (KV-19).
 type Runner interface {
