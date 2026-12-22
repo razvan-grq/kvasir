@@ -31,11 +31,18 @@ type traceState struct {
 //   - required §7 JSON key presence per verb
 //   - legal §4.1/§4.2 from_status -> to_status transitions
 func ValidateTrace(r io.Reader) error {
+	_, err := replayTrace(r)
+	return err
+}
+
+// replayTrace validates r and returns the state its last event leaves behind.
+// mode stays empty when the trace has no events.
+func replayTrace(r io.Reader) (*traceState, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return fmt.Errorf("read trace: %w", err)
+		return nil, fmt.Errorf("read trace: %w", err)
 	}
-	ts := traceState{
+	ts := &traceState{
 		failed:   make(map[model.HandoffID]bool),
 		nextSeq:  1,
 		parents:  make(map[model.HandoffID]model.StimulusID),
@@ -49,10 +56,16 @@ func ValidateTrace(r io.Reader) error {
 			continue
 		}
 		if err := ts.checkLine([]byte(trimmed)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return ts, nil
+}
+
+// lastSeq is the seq of the last replayed event, or 0 for an empty trace. Since seq
+// is contiguous from 1, it is also the number of events.
+func (ts *traceState) lastSeq() model.Seq {
+	return ts.nextSeq - 1
 }
 
 func (ts *traceState) checkLine(raw []byte) error {

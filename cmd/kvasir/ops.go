@@ -162,15 +162,17 @@ func cmdDoctor(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "Run: kvasir init --branch main")
 	}
 	defer func() { _ = b.Close() }()
-	snap, err := b.Status(ctx)
-	if err != nil {
+	if _, err := b.Status(ctx); err != nil {
 		return p.fail(err, "")
 	}
 	cfg, err := b.LoadConfig(ctx)
 	if err != nil {
 		return p.fail(err, "Commit a valid KV-06 kvasir.toml to target branch HEAD.")
 	}
-	events, err := b.ValidateTraceFile(ctx)
+	snap, events, err := b.Diagnose(ctx)
+	if bus.IsKind(err, bus.KindConflict) {
+		return p.fail(err, "Stop writers and back up .kvasir. Compare the named records with .kvasir/events.jsonl, then restore a verified matching snapshot. doctor does not repair drift.")
+	}
 	if err != nil {
 		return p.fail(err, "Inspect .kvasir/events.jsonl for KV-25 conformance errors.")
 	}

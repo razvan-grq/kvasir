@@ -236,25 +236,11 @@ func (b *Bus) LoadConfig(ctx context.Context) (model.Config, error) {
 func (b *Bus) ValidateTraceFile(ctx context.Context) (int, error) {
 	var count int
 	err := b.withBusLock(ctx, func() error {
-		if _, err := b.store.eventTail(false); err != nil {
-			return err
-		}
-		f, err := b.store.root.Open(eventsFileName)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		if err := ValidateTrace(f); err != nil {
-			return err
-		}
-		events, err := b.store.readEvents()
+		ts, err := b.store.replayEvents()
 		if err != nil {
 			return err
 		}
-		count = len(events)
+		count = int(ts.lastSeq())
 		return nil
 	})
 	return count, err
