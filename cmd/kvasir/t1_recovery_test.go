@@ -103,6 +103,7 @@ func (n *t1RecoveryNotifier) countReady(hid model.HandoffID) int {
 // execution ledger record therefore stays `incomplete_claimed` (exit_code=0)
 // even after the bus handoff reaches `settled` via the direct `kvasir deliver`.
 func TestT1RecoveryRejectsAndPreservesDecision(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-broken")
@@ -124,6 +125,7 @@ func TestT1RecoveryRejectsAndPreservesDecision(t *testing.T) {
 // reviewer directly in the held worktree, and proves ordinary settle and land
 // succeed end to end.
 func TestT1RecoveryApprovesAndLands(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
@@ -192,6 +194,7 @@ func TestT1RecoveryWatchHelper(t *testing.T) {
 // mismatched continuation attempts fail without delivering or modifying the
 // held claim or published report.
 func TestT1RecoveryRefusesStaleAndMismatchedContinue(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-broken")
@@ -236,6 +239,7 @@ func TestT1RecoveryRefusesStaleAndMismatchedContinue(t *testing.T) {
 // TestT1RecoveryRefusesUnregisteredCheckoutAndInconclusiveEvidence adds durable
 // regression coverage for V4042-01, V4042-02, and V4042-03.
 func TestT1RecoveryRefusesUnregisteredCheckoutAndInconclusiveEvidence(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	t.Run("unregistered_checkout", func(t *testing.T) {
@@ -271,27 +275,35 @@ func TestT1RecoveryRefusesUnregisteredCheckoutAndInconclusiveEvidence(t *testing
 // V4043-01 and V4043-02: package binding in both report and JSON rerun parsers,
 // plus Go environment isolation across both verify-interrupt and verify-continue.
 func TestT1RecoveryPackageAndGoEnvIsolation(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	t.Run("report_packages", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryReportPackageRefusals(t, bin, stub)
 	})
 	t.Run("json_rerun_packages", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryJSONPackageRefusals(t, bin, stub)
 	})
 	t.Run("go_env_isolation_continue", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryGoEnvIsolationContinue(t, bin, stub)
 	})
 	t.Run("go_env_isolation_interrupt", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryGoEnvIsolationInterrupt(t, bin, stub)
 	})
 	t.Run("report_blocks", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryReportBlockRefusals(t, bin, stub)
 	})
 	t.Run("ignored_inputs", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryIgnoredInputRefusals(t, bin, stub)
 	})
 	t.Run("git_replacements", func(t *testing.T) {
+		t.Parallel()
 		assertT1RecoveryGitReplacementRefusals(t, bin, stub)
 	})
 }
@@ -745,15 +757,9 @@ func buildT1FakeGoBinary(t *testing.T) string {
 func installT1FakeGoCase(t *testing.T, fakeGo, events string) string {
 	t.Helper()
 	dir := t.TempDir()
-	data, err := os.ReadFile(fakeGo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := "go"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0o700); err != nil {
+	// Link instead of copying. On Linux, a process started by a parallel test can
+	// briefly inherit a file open for writing, and executing that file then fails.
+	if err := os.Link(fakeGo, filepath.Join(dir, filepath.Base(fakeGo))); err != nil {
 		t.Fatal(err)
 	}
 	writeT1File(t, filepath.Join(dir, "events.json"), events)

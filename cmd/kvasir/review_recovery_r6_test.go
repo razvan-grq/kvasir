@@ -12,6 +12,7 @@ import (
 )
 
 func TestT1RecoveryR6Decisions(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {
@@ -80,6 +81,7 @@ func checkR6NoSecondDelivery(t *testing.T, ir t1InterruptedReview) {
 // Without an expected commit from the launcher, the published report alone
 // must still bind the decision to the commit that the reviewer tested.
 func TestT1RecoveryR6MovedHead(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
@@ -114,6 +116,7 @@ func main() {
 `
 
 func TestT1RecoveryR6RerunPackage(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	src := filepath.Join(t.TempDir(), "main.go")

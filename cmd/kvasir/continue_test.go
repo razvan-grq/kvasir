@@ -40,6 +40,7 @@ func TestContinueUsesConfiguredLauncher(t *testing.T) {
 // Drive the real adapter with the same interrupted-review fixtures that
 // demonstrate the attribution gap when the stub is launched directly.
 func TestContinueInterruptedReviewer(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {

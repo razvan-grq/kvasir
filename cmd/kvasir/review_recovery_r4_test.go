@@ -13,6 +13,7 @@ import (
 )
 
 func TestT1RecoveryR4Decisions(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {
@@ -59,6 +60,7 @@ func TestT1RecoveryR4Decisions(t *testing.T) {
 }
 
 func TestT1RecoveryR4ReportPackage(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	// The package summary belongs to TestOther. The transcript ends
@@ -81,6 +83,7 @@ func TestT1RecoveryR4ReportPackage(t *testing.T) {
 }
 
 func TestT1RecoveryR4IgnoredInputs(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	// A local TestMain can run a different function under the same test

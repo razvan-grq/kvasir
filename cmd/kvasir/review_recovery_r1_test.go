@@ -35,6 +35,7 @@ func TestT1RecoveryR1CallerIsolation(t *testing.T) {
 }
 
 func TestT1RecoveryR1UnpublishedSubstitute(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
@@ -75,6 +76,7 @@ func requireR1Refusal(t *testing.T, ir t1InterruptedReview, overrides map[string
 }
 
 func TestT1RecoveryR1ReviewerDecision(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {

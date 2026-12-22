@@ -17,6 +17,7 @@ import (
 )
 
 func TestT1RecoveryR3Decision(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {
@@ -93,6 +94,7 @@ func assertT1R3NoReplay(t *testing.T, ir t1InterruptedReview) {
 }
 
 func TestT1RecoveryR3Evidence(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	t.Run("other_package", func(t *testing.T) {

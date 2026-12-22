@@ -127,6 +127,7 @@ func assertR2Refusal(t *testing.T, ir t1InterruptedReview, overrides map[string]
 }
 
 func TestT1RecoveryR2Refusals(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	t.Run("unregistered_checkout", func(t *testing.T) {

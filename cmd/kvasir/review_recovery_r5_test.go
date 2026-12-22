@@ -13,6 +13,7 @@ import (
 )
 
 func TestT1RecoveryR5Transcript(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	const other = "=== RUN   TestOther\n--- PASS: TestOther (0.00s)\n"
@@ -36,6 +37,7 @@ func TestT1RecoveryR5Transcript(t *testing.T) {
 }
 
 func TestT1RecoveryR5Decisions(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	for _, tc := range []struct {
@@ -137,6 +139,7 @@ func checkR5ResultPackage(t *testing.T, ir t1InterruptedReview) {
 }
 
 func TestT1RecoveryR5InitialExport(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	fx, draft := setupT1InterruptOnlyReview(t, bin, stub, "implement-broken")
@@ -175,6 +178,7 @@ func TestT1RecoveryR5InitialExport(t *testing.T) {
 }
 
 func TestT1RecoveryR5CommittedControl(t *testing.T) {
+	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
 	ir := setupT1InterruptedReview(t, bin, stub, "implement-broken")
