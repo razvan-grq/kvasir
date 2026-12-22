@@ -218,8 +218,10 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stim
 	}
 	var pinned model.CommitHash
 	if h.FailedSettleHead != nil {
-		pinned, err = b.integrationBase(ctx, stm)
-		if err != nil {
+		if err := b.requireRecordedHead(ctx, stm); err != nil {
+			return err
+		}
+		if pinned, err = b.settleBase(ctx, state.TargetBranch, stm.ID, all); err != nil {
 			return err
 		}
 		h.BaseCommit = pinned
@@ -588,15 +590,15 @@ func replaceInSlice(all []model.Handoff, updated model.Handoff) {
 	}
 }
 
-func (b *Bus) integrationBase(ctx context.Context, stm model.Stimulus) (model.CommitHash, error) {
+func (b *Bus) requireRecordedHead(ctx context.Context, stm model.Stimulus) error {
 	head, err := b.git.Head(ctx, integrationRef(stm.ID))
 	if err != nil {
-		return "", err
+		return err
 	}
 	if head != stm.TestedCommit && (stm.FailedLandCommit == nil || head != *stm.FailedLandCommit) {
-		return "", errConflict("KV-17", "integration head %s is not a recorded integration commit", head)
+		return errConflict("KV-17", "integration head %s is not a recorded integration commit", head)
 	}
-	return head, nil
+	return nil
 }
 
 // Keep both relative TTL and the hard cap in the new clock domain.

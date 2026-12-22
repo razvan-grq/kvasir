@@ -23,6 +23,7 @@ type settleSnapshot struct {
 	settleState
 	cfg           model.Config
 	actor         model.FamilyID
+	base          model.CommitHash // the merge starts here, see settleBase
 	overlapsRisk  bool
 	evidenceStale bool
 }
@@ -46,7 +47,7 @@ func (m checkedMerge) recordIn(ev *model.Event) {
 
 // Settle executes two-phase KV-19.1 settle(h):
 //  1. Acquire merge.lock FIRST (bounded wait §13.5, exit 75 on timeout, NO pre-lock guard check).
-//  2. Under bus.lock, verify KV-18 & §4.1 guards and snapshot E_0, B_0, H_0 (release & refuse on mismatch).
+//  2. Under bus.lock, verify KV-18 & §4.1 guards and snapshot E_0, B_0, H_0 and the base (release & refuse on mismatch).
 //  3. Release bus.lock; merge & run integration_cmd (+ holdout_cmd if risk_paths) under merge.lock.
 //  4. Re-acquire bus.lock, re-check E_0, B_0, H_0, mode, status & active reviews, persist pending_head, commit.
 func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.FamilyID) (model.Handoff, error) {
@@ -56,7 +57,7 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		if err != nil {
 			return err
 		}
-		merge, err := b.mergeAndCheck(ctx, snap.head, settleParents(snap), snap.cfg, snap.overlapsRisk)
+		merge, err := b.mergeAndCheck(ctx, snap.base, settleParents(snap), snap.cfg, snap.overlapsRisk)
 		if err != nil {
 			// A transient git error releases both locks without setting failed_settle_head.
 			return err
@@ -107,12 +108,27 @@ func (b *Bus) settlePhase1(ctx context.Context, id model.HandoffID, actor model.
 		}
 		snap.overlapsRisk = model.ScopesOverlap(snap.h.WriteScope, snap.cfg.RiskPaths) ||
 			model.ScopeOverlapsAnyPath(snap.cfg.RiskPaths, snap.h.TouchedWrite)
-		return checkSettleGuards(snap)
+		if err := checkSettleGuards(snap); err != nil {
+			return err
+		}
+		snap.base, err = b.settleBase(ctx, snap.bus.TargetBranch, snap.stm.ID, snap.all)
+		return err
 	})
 	if err == nil {
 		snap.evidenceStale, err = b.computeEvidenceStale(ctx, snap.h, snap.all)
 	}
 	return snap, err
+}
+
+// settleBase returns the current target until a slice of stm has settled, then the integration
+// head. The first settle therefore tests what land will publish (KV-19.1).
+func (b *Bus) settleBase(ctx context.Context, targetBranch string, stm model.StimulusID, all []model.Handoff) (model.CommitHash, error) {
+	for i := range all {
+		if h := &all[i]; h.Stm == stm && h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
+			return b.git.Head(ctx, integrationRef(stm))
+		}
+	}
+	return b.git.Head(ctx, targetRef(targetBranch))
 }
 
 func checkSettleGuards(snap settleSnapshot) error {

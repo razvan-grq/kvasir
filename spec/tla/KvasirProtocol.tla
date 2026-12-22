@@ -21,7 +21,7 @@
 (*    guard (KV-18)                                                        *)
 (*  - Operating modes (cruise, strict, incident halt/resume) & metastable  *)
 (*    drain window (KV-07, KV-08, KV-16)                                   *)
-(*  - Eighteen single-guard boolean mutation toggles across 20 controls    *)
+(*  - Eighteen single-guard boolean mutation toggles across 23 controls    *)
 (***************************************************************************)
 
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -61,7 +61,7 @@ CONSTANTS
     MutDropSettleBudgetRecheck, \* M16 (TR-04, TR-16, TR-24 / KV-19.1): skip h.child_budget == B_0 re-check on SettleCommit
     MutPreLockLandVerify,       \* M17 (TR-22 / KV-19.2): check land §4.2 guards before merge.lock without re-verifying on acquire
     MutDropEscalateFairness,    \* M18 (TR-26 / KV-24): drop stuck-only owner/human escalate fairness in SpecLiteral
-    MutKeepStaleBase,           \* Mut21: omit the failed-settle rework base advance
+    MutKeepStaleBase,           \* Mut21, Mut23: keep the old base on failed-settle rework and on settle
     MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
     NULL                        \* TLC model value
 
@@ -624,9 +624,13 @@ Expire(id) ==
 (* Two-Phase Settle & Land Under merge.lock -> bus.lock (KV-03, KV-19)     *)
 -----------------------------------------------------------------------------
 
+\* KV-19.1: until a slice has settled, settle and rework start from the current target
+NoSettledSlice == \A id \in ImplIds : h[id].status # "settled"
+SettleBase == IF NoSettledSlice /\ ~MutKeepStaleBase THEN target_head ELSE int_head
+
 \* §4.1 / KV-19.1 Phase 1: verify pre-guards, snapshot H_0, epoch, child_budget & merged commit, acquire merge.lock
 SettleBegin(id) ==
-    LET merged == int_head \cup h[id].delivered_commit \cup ApprovingReviewCommits(id) IN
+    LET merged == SettleBase \cup h[id].delivered_commit \cup ApprovingReviewCommits(id) IN
     /\ pending_head = NULL
     /\ in_flight_merge = NULL
     /\ id \in ImplIds
@@ -935,7 +939,7 @@ Rework(id) ==
                 ![id].child_budget       = 2,
                 ![id].requires_verify    = FALSE,
                 ![id].base_commit        = IF h[id].failed_settle_head # NULL /\ ~MutKeepStaleBase
-                                            THEN int_head ELSE @,
+                                            THEN SettleBase ELSE @,
                 ![id].failed_settle_head = NULL,
                 ![id].claimed_by         = NULL,
                 ![id].lease_fresh        = FALSE,
@@ -1378,10 +1382,18 @@ KV16_ResetLease == [][KV16_ResetLeaseAction]_vars
 KV17_ReworkBaseAction ==
     \A id \in ImplIds :
         (h[id].status = "delivered" /\ h'[id].status = "ready" /\ h'[id].round > h[id].round) =>
-            /\ h'[id].base_commit = (IF h[id].failed_settle_head # NULL THEN int_head ELSE h[id].base_commit)
+            /\ h'[id].base_commit = (IF h[id].failed_settle_head = NULL THEN h[id].base_commit
+                                       ELSE IF NoSettledSlice THEN target_head ELSE int_head)
             /\ h'[id].delivered_commit = h[id].delivered_commit
 
 KV17_ReworkBase == [][KV17_ReworkBaseAction]_vars
+
+\* KV-19.1: the first settled slice is tested on the target it will land on
+KV19_SettleOnTargetAction ==
+    (in_flight_merge = NULL /\ in_flight_merge' # NULL /\ NoSettledSlice) =>
+        (in_flight_merge'.op = "settle" => target_head \subseteq in_flight_merge'.merged)
+
+KV19_SettleOnTarget == [][KV19_SettleOnTargetAction]_vars
 
 KV21_MonotonicEpochsAction ==
     \A id \in AllIds :
