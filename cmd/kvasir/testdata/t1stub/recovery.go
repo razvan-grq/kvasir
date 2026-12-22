@@ -133,7 +133,7 @@ func commitAndVerifyInterruptTest(draftName string) (string, string, []brief.Fin
 	if err := checkWorktreeClean(draftName); err != nil {
 		return "", "", nil, err
 	}
-	commit, err := commitChange("foo_test.go", reviewTestSrc, "t1 verify commit")
+	commit, err := commitReviewTest()
 	if err != nil {
 		return "", "", nil, err
 	}

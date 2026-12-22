@@ -108,8 +108,14 @@ func runImplementDeliver(source string) error {
 	return publishAndDeliver("implement", commit, "", []string{"go test -count=1 ./..."}, testOut, nil)
 }
 
+// Both review modes commit the same test on the same parent. A reoffered
+// claim needs a distinct commit even if Git timestamps coincide.
+func commitReviewTest() (string, error) {
+	return commitChange("foo_test.go", reviewTestSrc, "t1 verify epoch "+os.Getenv("KVASIR_EPOCH"))
+}
+
 func runVerifyDeliver() error {
-	commit, err := commitChange("foo_test.go", reviewTestSrc, "t1 verify commit")
+	commit, err := commitReviewTest()
 	if err != nil {
 		return err
 	}
