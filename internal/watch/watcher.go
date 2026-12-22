@@ -236,7 +236,8 @@ type wakeState struct {
 }
 
 type dispatchJob struct {
-	held     bool // Keep the key's state without dispatching.
+	held     bool     // Keep the key's state without dispatching.
+	after    []string // Keys whose wakes must finish first.
 	ev       WakeEvent
 	cmd      []string
 	isAlert  bool
@@ -620,8 +621,9 @@ func buildOwnerLandJobs(snap bus.Snapshot, stm model.Stimulus, cfg model.Config)
 				Reason: fmt.Sprintf("ready to land %s", stm.ID),
 				Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
 			},
-			cmd:  cmd,
-			held: state != model.LandEligible,
+			cmd:   cmd,
+			held:  state != model.LandEligible,
+			after: deadSliceKeys(stm.ID, snap.Handoffs),
 		})
 	}
 	if state != model.LandEligible && stm.FailedLandCommit != nil {
@@ -641,6 +643,20 @@ func buildOwnerLandJobs(snap bus.Snapshot, stm model.Stimulus, cfg model.Config)
 	return jobs
 }
 
+// deadSliceKeys lists the DLQ wakes of stm's implementations. Landing closes the stimulus, so
+// the owner first gets a turn to replace a dead slice. A finished turn does not block again.
+func deadSliceKeys(stm model.StimulusID, all []model.Handoff) []string {
+	var keys []string
+	for i := range all {
+		if h := &all[i]; h.Stm == stm && h.Kind == model.KindImplement && h.Status == model.HandoffDLQ {
+			keys = append(keys, dlqKey(*h))
+		}
+	}
+	return keys
+}
+
+func dlqKey(h model.Handoff) string { return fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount) }
+
 func buildOwnerHandoffJob(
 	stm model.Stimulus,
 	h model.Handoff,
@@ -656,7 +672,7 @@ func buildOwnerHandoffJob(
 			ev: WakeEvent{
 				Type: WakeDLQ, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
-				Reason: fmt.Sprintf("dlq %s", h.ID), Key: fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount),
+				Reason: fmt.Sprintf("dlq %s", h.ID), Key: dlqKey(h),
 			},
 			cmd: cmd,
 		}, true
@@ -753,6 +769,9 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 			return false
 		}
 	}
+	if slices.ContainsFunc(job.after, w.unfinishedLocked) {
+		return false
+	}
 	st, ok := w.states[job.ev.Key]
 	if !ok {
 		return true
@@ -765,6 +784,11 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 		return job.ev.Type == WakeReady && job.readySig != st.readySig
 	}
 	return now >= st.nextRetryNs
+}
+
+func (w *Watcher) unfinishedLocked(key string) bool {
+	st, ok := w.states[key]
+	return !ok || !st.succeeded && !st.exhausted
 }
 
 func (w *Watcher) getOrCreateStateLocked(key string) *wakeState {

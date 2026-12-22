@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,6 +56,43 @@ func TestOwnerLandsBeforeSettlingMoreWork(t *testing.T) {
 	}
 	if len(fn.events) != 1 || fn.events[0].Type != watch.WakeLandReady {
 		t.Fatalf("one free slot went to %+v, want land_ready for S2", fn.events)
+	}
+}
+
+func TestOwnerDecidesOnDeadSliceBeforeLanding(t *testing.T) {
+	for _, tc := range []struct {
+		slots int
+		turn  error
+	}{{1, nil}, {4, nil}, {4, errors.New("owner gave up")}} {
+		fs, fn, _ := reconcileFixture()
+		fn.failErr = tc.turn
+		w := watch.New(fs, fn, time.Second, watch.WithMaxConcurrent(tc.slots), watch.WithFamilyConcurrency(tc.slots),
+			watch.WithMaxRetries(1), watch.WithLogger(io.Discard))
+		tick := func(want ...watch.WakeType) {
+			t.Helper()
+			fn.events = nil
+			if err := w.TickOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]watch.WakeType, 0, len(fn.events))
+			for _, e := range fn.events {
+				got = append(got, e.Type)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%+v: wakes = %v, want %v", tc, got, want)
+			}
+		}
+		dead, settled, replacement := fs.snap.Handoffs[0], fs.snap.Handoffs[0], fs.snap.Handoffs[0]
+		dead.Status = model.HandoffDLQ
+		settled.ID, settled.Status = "B", model.HandoffSettled
+		fs.snap.Handoffs = []model.Handoff{dead, settled}
+		tick(watch.WakeDLQ)
+
+		replacement.ID, replacement.Status = "C", model.HandoffClaimed
+		fs.snap.Handoffs = append(fs.snap.Handoffs, replacement)
+		tick()
+		fs.snap.Handoffs[2].Status = model.HandoffSettled
+		tick(watch.WakeLandReady)
 	}
 }
 
