@@ -11,6 +11,11 @@ import subprocess
 import sys
 
 
+# Override only in the frozen launcher copy, before pinning it. When nonempty,
+# every active stimulus must have an explicit (implementer, reviewer) pair.
+ROUTES = {}
+
+
 def require(condition, reason):
     if not condition:
         raise SystemExit("launch-scoped refused: " + reason)
@@ -39,7 +44,7 @@ def check_assignment(repo, family):
     require(len(active) <= 4 and len(set(active)) == len(active)
             and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", s) for s in active),
             "invalid stimulus list")
-    require(stm in active, "inactive stimulus")
+    require(stm in active and (not ROUTES or stm in ROUTES), "inactive stimulus")
     require(os.environ.get("KVASIR_REPO") == str(repo), "project mismatch")
     ctx = repo / ".kvasir/context" / stm
     require(os.environ.get("KVASIR_CONTEXT_DIR") == str(ctx), "context mismatch")
@@ -49,7 +54,12 @@ def check_assignment(repo, family):
     if wake == "ready":
         kind = field("HANDOFF_KIND", "implement|verify|tiebreak")
         roles = {"implement": "gemini", "verify": "claude", "tiebreak": "codex"}
-        require(family == roles[kind], "wrong worker")
+        if ROUTES:
+            author, reviewer = ROUTES[stm]
+            require(author in {"gemini", "claude"} and reviewer != author
+                    and reviewer in {"gemini", "claude", "codex"}, "invalid worker pair")
+            roles = {"implement": author, "verify": reviewer}
+        require(family == roles.get(kind), "wrong worker")
         handoff = field("HANDOFF_ID")
         epoch = field("EPOCH", "[1-9][0-9]*")
         number = field("ROUND", "[1-9][0-9]*")
@@ -89,7 +99,7 @@ def provider_command(family, repo, args):
         tail = check_options(args[len(start):])
         require(tail[:1] == ["--"] and len(tail) == (3 if resume else 2), "Codex arguments")
         if os.environ["KVASIR_WAKE_TYPE"] == "ready":
-            require(not resume, "expected fresh Codex tiebreak")
+            require(not resume, "expected fresh Codex review")
         # Exec options precede the optional resume subcommand. Protected Git writes
         # still need automatic review, e.g. staging into a linked worktree's index.
         return ["codex", "exec", "--approve-for-me", *extra, *args[1:]]
@@ -98,6 +108,8 @@ def provider_command(family, repo, args):
         tail = check_options(args[2:])
         require(tail[:2] == ["--add-dir", str(Path.cwd())], "unexpected Gemini workspace")
         tail = tail[2:]
+        if os.environ["KVASIR_HANDOFF_KIND"] == "verify":
+            require(tail[:1] != ["--conversation"], "expected fresh Gemini review")
         if tail[:1] == ["--conversation"]:
             require(len(tail) >= 2 and not tail[1].startswith("-"), "conversation ID")
             tail = tail[2:]
@@ -105,8 +117,12 @@ def provider_command(family, repo, args):
         return ["agy", "--sandbox", "--mode", "auto", *extra, *args]
     require(args[:3] == ["--print", "--output-format", "json"], "expected claude print mode")
     tail = check_options(args[3:])
-    require(len(tail) == 4 and tail[0] == "--session-id" and not tail[1].startswith("-")
-            and tail[2] == "--", "expected fresh Claude review")
+    # Only the returning implementer may resume. Let Kvasir handle a lost
+    # session in a new worktree and issue a new --session-id on rebuild.
+    rework = field("HANDOFF_KIND") == "implement" and int(field("ROUND", "[1-9][0-9]*")) > 1
+    allowed = ("--session-id", "--resume") if rework else ("--session-id",)
+    require(len(tail) == 4 and tail[0] in allowed and tail[1] and not tail[1].startswith("-")
+            and tail[2] == "--", "unexpected Claude session arguments")
     settings = {
         "sandbox": {"enabled": True, "failIfUnavailable": True,
                     "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False},
@@ -147,7 +163,7 @@ def main():
         cache = repo / ".kvasir" / directory / family
         require(cache.resolve() == cache, "linked " + directory + " cache")
         os.environ[key] = str(cache)
-    if family == "claude":
+    if os.environ["KVASIR_WAKE_TYPE"] == "ready" and (family == "claude" or os.environ.get("KVASIR_HANDOFF_KIND") == "verify"):
         retain_review()
     os.execvp(cmd[0], cmd)
 

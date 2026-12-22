@@ -172,12 +172,20 @@ func cmdRenew(ctx context.Context, opts globalOpts, args []string) int {
 
 func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 	var id, actor, commit, fidelity, permanence, verdict, findingsJSON string
+	var check *string
 	var epoch uint64
 	if !parseSubFlags(opts, "deliver", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&id, "id", "", "handoff ID")
 		fs.StringVar(&actor, "actor", "", "holder family ID")
 		fs.Uint64Var(&epoch, "epoch", 0, "claim_epoch")
 		fs.StringVar(&commit, "commit", "", "delivered git commit hash")
+		fs.Func("check", "require a matching passed check receipt", func(value string) error {
+			if check != nil || value == "" {
+				return errors.New("expected one check ID")
+			}
+			check = &value
+			return nil
+		})
 		fs.StringVar(&fidelity, "fidelity", "", "required: none | read | reproduced | live")
 		fs.StringVar(&permanence, "permanence", "", "required: none | manual | automated | runtime")
 		fs.StringVar(&verdict, "verdict", "", "approve | reject (verify/tiebreak only)")
@@ -201,6 +209,9 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 		return p.usageErr(err.Error(), "Pass a valid git commit hash to --commit.")
 	}
 	req.DeliveredCommit = resolved
+	if check != nil && !checkDelivery(ctx, opts.repo, *check, b, ga, req) {
+		return claimConflict(p, "a matching passed receipt and clean commit are required for --check")
+	}
 	h, err := b.Deliver(ctx, req)
 	if err != nil {
 		return p.fail(err, "")

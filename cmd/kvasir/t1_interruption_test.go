@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -468,11 +469,22 @@ func writeT1File(t *testing.T, path, content string) {
 	}
 }
 
+// t1GoCache returns the caller's build cache, or "" if it has none. An empty
+// cache per fixture recompiles the standard library for every review, which
+// took cmd/kvasir past the default test timeout. Entries are keyed by content.
+var t1GoCache = sync.OnceValue(func() string {
+	out, err := exec.Command("go", "env", "GOCACHE").Output()
+	if dir := strings.TrimSpace(string(out)); err == nil && filepath.IsAbs(dir) {
+		return dir
+	}
+	return ""
+})
+
 // t1IsolatedEnv builds an allowlist environment following cmd/kvasir/demo.go so
 // caller wake paths, Git routing variables, and provider credentials cannot leak.
 func t1IsolatedEnv(t *testing.T, home string) []string {
 	t.Helper()
-	goCache := os.Getenv("GOCACHE")
+	goCache := t1GoCache()
 	if goCache == "" {
 		goCache = filepath.Join(home, "gocache")
 	}
