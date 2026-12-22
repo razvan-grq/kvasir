@@ -41,9 +41,9 @@ else
   fi
 fi
 
-# TLC exits non-zero for -h, so look at its output instead.
+# TLC exits non-zero for -h, so look at its output instead. Java's own error also names TLC.
 help_text=$(java -cp "$JAR_PATH" tlc2.TLC -h 2>&1 || true)
-if [[ "$help_text" != *TLC* ]]; then
+if [[ "$help_text" != *"model checking"* ]]; then
   echo "ERROR: $JAR_PATH does not run. Delete it and run this script again."
   exit 1
 fi
