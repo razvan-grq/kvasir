@@ -397,7 +397,10 @@ func reviewAssertStream(t *testing.T, label string, gotBytes int64, gotHash stri
 func TestReviewCheckLiteralArgs(t *testing.T) {
 	args := []string{
 		"$(echo pwn)", "`id`", "$HOME", "%TEMP%",
-		"; exit 9", "&& true", "| cat", "*", "a\nb\r\n", "-flag", "", "--", "\xff\x80",
+		"; exit 9", "&& true", "| cat", "*", "a\nb\r\n", "-flag", "", "--",
+	}
+	if runtime.GOOS != "windows" { // Windows arguments are UTF-16 and cannot carry these bytes.
+		args = append(args, "\xff\x80")
 	}
 	argv := reviewArgv(t, append([]string{"echo"}, args...)...)
 	got, err := worktree.RunCheck(t.Context(), t.TempDir(), argv, time.Minute)
@@ -750,7 +753,7 @@ func TestReviewCheckJSONSchemaAndNoLeakage(t *testing.T) {
 		_ = capture.Close()
 	}()
 
-	dir := t.TempDir()
+	dir := namedTempDir(t)
 	wantKeys := []string{
 		"command_sha256", "exit_code", "finished_at_ns", "result",
 		"started_at_ns", "stderr_bytes", "stderr_sha256", "stdout_bytes", "stdout_sha256",

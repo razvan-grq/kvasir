@@ -387,7 +387,7 @@ func TestRunCheckNoLeakage(t *testing.T) {
 	os.Stdout, os.Stderr = f, f
 	defer func() { os.Stdout, os.Stderr = oldOut, oldErr; _ = f.Close() }()
 
-	dir := t.TempDir()
+	dir := namedTempDir(t)
 	argv := checkArgv(t, "echo", checkSecret)
 	got, err := worktree.RunCheck(t.Context(), dir, argv, time.Minute)
 	if err != nil {
@@ -409,4 +409,15 @@ func TestRunCheckNoLeakage(t *testing.T) {
 			t.Errorf("record %s contains %q", record, raw)
 		}
 	}
+}
+
+// namedTempDir returns a directory whose name cannot occur in a digest or
+// timestamp. The base name of t.TempDir is a short number such as 002.
+func namedTempDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "private-check-dir")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
