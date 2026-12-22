@@ -46,11 +46,12 @@ Exit codes: `0` success, `1` unexpected failure, `2` usage, `3` not found, `4` a
 
 ## Tests
 
-Put a test in the file named after the behavior and add a table case before adding a function. Name it after what breaks, not after a review or ticket.
+Put a test in the file named after the behavior and add a table case before adding a function. Name it after what breaks, not after a review or ticket. The shared Git and build helpers skip under `-short`. A slow test that uses neither checks `testing.Short()` itself.
 
 ```sh
 go vet ./cmd/... ./internal/...
 go tool -modfile=tools/go.mod golangci-lint run ./cmd/... ./internal/...
-go test -tags nosync ./cmd/... ./internal/...
+go test -short -tags nosync ./cmd/... ./internal/...   # while editing
+go test -tags nosync ./cmd/... ./internal/...          # before handing off
 bash spec/tla/verify.sh --quick   # when internal/bus transitions or guards change
 ```

@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 // Tests must not modify it.
 func buildGoBinary(t *testing.T, name, pkg string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("builds a binary")
+	}
 	builds.Lock()
 	defer builds.Unlock()
 	key := pkg + " " + name

@@ -850,6 +850,9 @@ func buildCrashAdapter(t *testing.T, repo string, runner Runner) (*WorkerAdapter
 }
 
 func TestRebuildStartupGuardHoldsCapacityAfterWrapperKill(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for processes")
+	}
 	repo := t.TempDir()
 	marker := filepath.Join(repo, "competitor")
 	if err := os.WriteFile(filepath.Join(repo, "fake-provider"), []byte("#!/bin/sh\necho launched >> "+marker+"\n"), 0o700); err != nil {

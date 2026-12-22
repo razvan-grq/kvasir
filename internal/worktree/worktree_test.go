@@ -37,6 +37,9 @@ func initTestRepo(t *testing.T) (string, *worktree.GitAdapter, model.CommitHash)
 
 func runGitCmd(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("uses Git")
+	}
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(t.Context(), "git", full...)
 	out, err := cmd.CombinedOutput()

@@ -13,6 +13,9 @@ import (
 // descendant still runs. The provider stays in the caller's process group, so the watcher's
 // group kill still reaches it.
 func TestOSRunnerCanceledDescendantKeepsGuardAndGroup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for processes")
+	}
 	path := filepath.Join(t.TempDir(), "guard")
 	guard := openGuardFile(t, path)
 	if err := platform.Lock(guard); err != nil {

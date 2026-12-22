@@ -114,6 +114,9 @@ func initTwoCommitRepo(t *testing.T) (string, model.CommitHash, model.CommitHash
 
 func runGitOK(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("uses Git")
+	}
 	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -22,6 +22,9 @@ func runCLI(t *testing.T, args ...string) (int, string, string) {
 
 func setupGitRepo(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("uses Git")
+	}
 	dir := t.TempDir()
 	git := func(args ...string) {
 		t.Helper()

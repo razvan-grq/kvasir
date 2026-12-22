@@ -27,7 +27,7 @@ go test -tags nosync ./cmd/... ./internal/...
 CGO_ENABLED=0 go build ./cmd/kvasir
 ```
 
-The `nosync` tag skips disk flushes and is only for tests. After editing `spec/tla/` or a state transition in `internal/bus/`, also run `bash spec/tla/verify.sh --quick`, and the full script before a milestone. See [verify-kvasir-protocol](.agents/skills/verify-kvasir-protocol/SKILL.md). For Go code, see [go-kvasir](.agents/skills/go-kvasir/SKILL.md).
+While editing, add `-short` to the test command. It skips the slow tests that use Git, build binaries or wait for processes. Run the full command before handing off, since a pass with `-short` says nothing about the skipped tests. The `nosync` tag skips disk flushes and is only for tests. After editing `spec/tla/` or a state transition in `internal/bus/`, also run `bash spec/tla/verify.sh --quick`, and the full script before a milestone. See [verify-kvasir-protocol](.agents/skills/verify-kvasir-protocol/SKILL.md). For Go code, see [go-kvasir](.agents/skills/go-kvasir/SKILL.md).
 
 ## Working in existing code
 

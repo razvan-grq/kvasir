@@ -97,6 +97,9 @@ func startHolder(pidFile, survivor string) {
 
 func checkArgv(t *testing.T, args ...string) []string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a process")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

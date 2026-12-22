@@ -60,6 +60,9 @@ func checkRunnerExit(t *testing.T, err error, want int) {
 }
 
 func TestChildHoldingOutputKeepsSuccess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for a process")
+	}
 	for _, holdout := range []bool{false, true} {
 		err := worktree.NewExecRunner(nil).Run(t.Context(), []string{"sh", "-c", "sleep 3 & exit 0"}, 10*time.Second, holdout)
 		if err != nil {
