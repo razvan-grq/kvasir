@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/platform"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
@@ -65,7 +66,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if len(rest) > 1 {
 			return p.noArgUsage("version", rest[1:], "USAGE\n  kvasir version\n")
 		}
-		return p.ok(map[string]string{"version": version, "protocol": "0.1.3"}, "kvasir "+version+" (protocol 0.1.3)", "")
+		text := "kvasir " + version + " (protocol 0.1.3)"
+		if !platform.Durable {
+			text += " TEST BUILD: disk syncs are off, do not use for real work"
+		}
+		return p.ok(map[string]any{"version": version, "protocol": "0.1.3", "durable": platform.Durable}, text, "")
 	}
 	handlers := commandRegistry()
 	fn, ok := handlers[sub]

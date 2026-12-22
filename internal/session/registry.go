@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -780,7 +781,7 @@ func (r *Registry) saveJSONLocked(name string, v any) error {
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		_ = r.root.Remove(tmp)
 		return err
@@ -793,7 +794,7 @@ func (r *Registry) saveJSONLocked(name string, v any) error {
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	return syncDir(r.root)
+	return platform.SyncDir(r.root, ".")
 }
 
 func newUUIDv4() (string, error) {

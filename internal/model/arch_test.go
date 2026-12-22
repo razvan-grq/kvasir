@@ -131,7 +131,7 @@ func TestBusImportDAG(t *testing.T) {
 	}
 	for line := range strings.Lines(string(out)) {
 		pkg := strings.TrimSpace(line)
-		if pkg != "" && pkg != root+"bus" && pkg != root+"model" && pkg != "golang.org/x/sys/unix" && pkg != "golang.org/x/sys/windows" {
+		if pkg != "" && pkg != root+"bus" && pkg != root+"model" && pkg != root+"platform" {
 			t.Errorf("internal/bus has an outward dependency on %s", pkg)
 		}
 	}

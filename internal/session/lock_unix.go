@@ -34,16 +34,6 @@ func extraFilesForGuard(f *os.File) []*os.File {
 	return []*os.File{f}
 }
 
-func syncDir(root *os.Root) error {
-	f, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	_ = f.Close()
-	return err
-}
-
 func pidAlive(pid int) bool {
 	if pid <= 0 {
 		return false

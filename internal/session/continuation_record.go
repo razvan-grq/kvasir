@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -60,7 +61,7 @@ func openContinuationsRoot(repo string) (*os.Root, error) {
 	if err := kvasirRoot.Mkdir(continuationsDirName, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	if err := syncDir(kvasirRoot); err != nil {
+	if err := platform.SyncDir(kvasirRoot, "."); err != nil {
 		return nil, err
 	}
 	return openRealSubdir(kvasirRoot, continuationsDirName)
@@ -127,7 +128,7 @@ func writeContinuationRecord(repo string, rec continuationRecord) error {
 		}
 		return refuseContinuation("publish continuation record: %w", err)
 	}
-	if err := syncDir(root); err != nil {
+	if err := platform.SyncDir(root, "."); err != nil {
 		return refuseContinuation("sync continuation records: %w", err)
 	}
 	return nil
@@ -140,7 +141,7 @@ func writeSyncedFile(root *os.Root, name string, data []byte) error {
 	}
 	_, err = f.Write(data)
 	if err == nil {
-		err = f.Sync()
+		err = platform.Sync(f)
 	}
 	return errors.Join(err, f.Close())
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -231,7 +232,7 @@ func (s *store) applyTxn(txn *txnRecord) error {
 	if err := s.root.Remove(txnFileName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("clear %s: %w", txnFileName, err)
 	}
-	return syncDir(s.root, ".")
+	return platform.SyncDir(s.root, ".")
 }
 
 func (s *store) writeJSONAtomic(relPath string, v any) error {
@@ -261,7 +262,7 @@ func (s *store) writeBytesAtomic(relPath string, data []byte) error {
 		_ = s.root.Remove(tmpName)
 		return fmt.Errorf("write temp %s: %w", tmpName, err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		_ = s.root.Remove(tmpName)
 		return fmt.Errorf("sync temp %s: %w", tmpName, err)
@@ -274,7 +275,7 @@ func (s *store) writeBytesAtomic(relPath string, data []byte) error {
 		_ = s.root.Remove(tmpName)
 		return fmt.Errorf("rename %s -> %s: %w", tmpName, relPath, err)
 	}
-	return syncDir(s.root, dir)
+	return platform.SyncDir(s.root, dir)
 }
 
 func (s *store) readJSON(relPath string, dst any) error {
@@ -496,7 +497,7 @@ func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
 		// A complete line in page cache can survive a writer crash before Sync.
 		// Make it durable before replay skips the seq and removes txn.json.
 		if replay {
-			return hdr.Seq, f.Sync()
+			return hdr.Seq, platform.Sync(f)
 		}
 		return hdr.Seq, nil
 	}
@@ -506,7 +507,7 @@ func parseTail(f *os.File, size int64, replay bool) (model.Seq, error) {
 	if err := f.Truncate(offset); err != nil {
 		return 0, err
 	}
-	return 0, f.Sync()
+	return 0, platform.Sync(f)
 }
 
 func (s *store) appendMissing(events []model.Event) error {
@@ -589,7 +590,7 @@ func (s *store) appendEvent(ev model.Event) error {
 		_ = f.Close()
 		return fmt.Errorf("append %s: %w", eventsFileName, err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("sync %s: %w", eventsFileName, err)
 	}
@@ -624,7 +625,7 @@ func (s *store) applyDeletes(txn *txnRecord) error {
 		if err := s.root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", rel, err)
 		}
-		if err := syncDir(s.root, path.Dir(rel)); err != nil {
+		if err := platform.SyncDir(s.root, path.Dir(rel)); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 // WriteCheckReceipt durably persists one immutable version 1 JSON check
@@ -241,7 +243,7 @@ func publishEvidenceTempFile(evRoot *os.Root, tmpName, finalName string) error {
 	if rmErr != nil {
 		return errors.New("unable to clean up temporary receipt file")
 	}
-	if err := syncDir(evRoot); err != nil {
+	if err := platform.SyncDir(evRoot, "."); err != nil {
 		return errors.New("unable to sync evidence directory")
 	}
 	return nil

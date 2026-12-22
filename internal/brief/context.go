@@ -19,6 +19,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 // EnvContextDir is passed to every worker in every worktree pointing at the primary repo context dir.
@@ -173,13 +174,13 @@ func (s *Store) PublishSource(src SourceSnapshot) (SourceSnapshot, error) {
 		if err := s.writeAtomicJSON(revPath, src); err != nil {
 			return err
 		}
-		if err := syncDir(s.root, revDir); err != nil {
+		if err := platform.SyncDir(s.root, revDir); err != nil {
 			return err
 		}
 		if err := s.writeAtomicJSON(curPath, src); err != nil {
 			return err
 		}
-		if err := syncDir(s.root, string(src.Stm)); err != nil {
+		if err := platform.SyncDir(s.root, string(src.Stm)); err != nil {
 			return err
 		}
 		out = src
@@ -242,13 +243,13 @@ func (s *Store) PublishBrief(b Brief) (Brief, error) {
 		if err := s.writeAtomicJSON(revPath, b); err != nil {
 			return err
 		}
-		if err := syncDir(s.root, revDir); err != nil {
+		if err := platform.SyncDir(s.root, revDir); err != nil {
 			return err
 		}
 		if err := s.writeAtomicJSON(curPath, b); err != nil {
 			return err
 		}
-		if err := syncDir(s.root, path.Dir(curPath)); err != nil {
+		if err := platform.SyncDir(s.root, path.Dir(curPath)); err != nil {
 			return err
 		}
 		out = b
@@ -346,7 +347,7 @@ func (s *Store) PublishReport(r Report) (Report, error) {
 		if err := s.writeAtomicJSON(rel, r); err != nil {
 			return err
 		}
-		if err := syncDir(s.root, path.Dir(rel)); err != nil {
+		if err := platform.SyncDir(s.root, path.Dir(rel)); err != nil {
 			return err
 		}
 		out = r
@@ -566,7 +567,7 @@ func (s *Store) writeAtomic(relPath string, data []byte) error {
 		_ = s.root.Remove(tmp)
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		_ = s.root.Remove(tmp)
 		return err

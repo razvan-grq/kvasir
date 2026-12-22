@@ -17,11 +17,7 @@ import (
 )
 
 func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "kvasir")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build kvasir: %v\n%s", err, out)
-	}
+	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
@@ -62,11 +58,7 @@ func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 }
 
 func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "kvasir")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build kvasir: %v\n%s", err, out)
-	}
+	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
@@ -142,10 +134,7 @@ func (n *recordingNotifier) NotifyAlert(ctx context.Context, ev watch.WakeEvent,
 }
 
 func TestWatchRetriesOwnerFailureButNotIncompleteWorker(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "kvasir")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build kvasir: %v\n%s", err, out)
-	}
+	bin := buildGoBinary(t, "kvasir", ".")
 	t.Run("owner_wake_retries_with_marker", func(t *testing.T) {
 		assertBoundaryOwnerRetry(t, bin)
 	})

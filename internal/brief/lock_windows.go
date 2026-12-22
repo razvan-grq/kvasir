@@ -33,5 +33,3 @@ func unlockFile(f *os.File) error {
 	}
 	return err
 }
-
-func syncDir(*os.Root, string) error { return nil }

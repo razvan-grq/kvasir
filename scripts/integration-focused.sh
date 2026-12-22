@@ -33,7 +33,7 @@ done
 log=$(mktemp "${TMPDIR:-/tmp}/integration-focused.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
 status=0
-"$bin/go" test -count=1 -v -run "^($pattern)\$" ./cmd/... ./internal/... >"$log" 2>&1 || status=$?
+"$bin/go" test -count=1 -tags nosync -v -run "^($pattern)\$" ./cmd/... ./internal/... >"$log" 2>&1 || status=$?
 if test "$status" -ne 0; then
     echo "integration-focused: go test failed" >&2
     # Kvasir echoes only the first lines of output, so leave out the passing noise.

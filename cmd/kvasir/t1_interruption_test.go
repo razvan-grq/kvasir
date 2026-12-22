@@ -912,21 +912,6 @@ func t1Git(t *testing.T, fx t1Fixture, dir string, args ...string) string {
 	return string(out)
 }
 
-func buildGoBinary(t *testing.T, name, pkg string) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	out := filepath.Join(t.TempDir(), name)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build %s: %v\n%s", pkg, err, b)
-	}
-	return out
-}
-
 func runCmdWithIsolatedEnv(t *testing.T, timeout time.Duration, env []string, bin string, args ...string) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)

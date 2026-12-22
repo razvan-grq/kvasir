@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -347,7 +349,7 @@ func writeAndSyncFile(f *os.File, data []byte, kind string) error {
 		_ = f.Close()
 		return fmt.Errorf("write temp %s file: %w", kind, err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("sync temp %s file: %w", kind, err)
 	}
@@ -368,18 +370,5 @@ func publishTempFile(execRoot *os.Root, tmpName, finalName string, existsErr err
 		}
 		return errors.Join(fmt.Errorf("link %s record %s: %w", kind, finalName, linkErr), rmErr)
 	}
-	return errors.Join(rmErr, syncDir(execRoot))
-}
-
-func syncDir(root *os.Root) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	d, err := root.Open(".")
-	if err != nil {
-		return fmt.Errorf("open dir for sync: %w", err)
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	return errors.Join(syncErr, closeErr)
+	return errors.Join(rmErr, platform.SyncDir(execRoot, "."))
 }

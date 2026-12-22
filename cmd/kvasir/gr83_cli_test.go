@@ -16,11 +16,7 @@ import (
 
 func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	t.Helper()
-	bin = filepath.Join(t.TempDir(), "kvasir")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build kvasir: %v\n%s", err, out)
-	}
+	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	cfgPath := filepath.Join(repo, "kvasir.toml")

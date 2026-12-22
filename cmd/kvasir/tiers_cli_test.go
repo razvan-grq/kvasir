@@ -82,10 +82,7 @@ func TestDoctorFamilyLaunchRemedy(t *testing.T) {
 // [roles.tiers] implement = 1, and one ready implement handoff H-0001.
 func setupTierFixture(t *testing.T) (bin, repo string) {
 	t.Helper()
-	bin = filepath.Join(t.TempDir(), "kvasir")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build kvasir: %v\n%s", err, out)
-	}
+	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
 	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	cfgPath := filepath.Join(repo, "kvasir.toml")

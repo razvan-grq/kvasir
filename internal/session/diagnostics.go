@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -152,7 +153,7 @@ func (r *Registry) saveRawLocked(rel string, data []byte, perm os.FileMode) erro
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := platform.Sync(f); err != nil {
 		_ = f.Close()
 		_ = r.root.Remove(tmp)
 		return err
@@ -165,7 +166,7 @@ func (r *Registry) saveRawLocked(rel string, data []byte, perm os.FileMode) erro
 		_ = r.root.Remove(tmp)
 		return err
 	}
-	return syncDir(r.root)
+	return platform.SyncDir(r.root, ".")
 }
 
 type diagFileInfo struct {

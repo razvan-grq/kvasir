@@ -599,12 +599,7 @@ func assertStatusJSONBackwardCompatible(t *testing.T, jsonOut string, wantSnap b
 
 func buildTestBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "kvasir")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	return bin
+	return buildGoBinary(t, "kvasir", ".")
 }
 
 func writeExecutableStub(t *testing.T, name, content string) string {
