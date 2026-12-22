@@ -86,7 +86,7 @@ func TestDrainReadsOnlyRecentSuffix(t *testing.T) {
 	}
 	allocs := testing.AllocsPerRun(2, func() {
 		state := model.Bus{LastNowNs: now}
-		if err := b.maybeAutoDrain(newTxn(), &state, cfg, nil); err != nil || state.DrainUntilNs <= now {
+		if err := b.maybeAutoDrain(reoffers{txn: newTxn(), state: &state, cfg: cfg}); err != nil || state.DrainUntilNs <= now {
 			t.Fatalf("missed spanning records: %v", err)
 		}
 	})

@@ -47,9 +47,14 @@ func (b *Bus) releaseOrFail(
 		if err != nil {
 			return err
 		}
-		txn := newTxn()
-		b.reofferOrDLQ(txn, &state, cfg, all, &h, verb, model.FamilyActor(actor), retryAfterS)
-		if err := b.commitReoffers(txn, &state, cfg, all, []*model.Handoff{&h}, verb == model.VerbFail); err != nil {
+		r := reoffers{txn: newTxn(), state: &state, cfg: cfg, all: all}
+		b.reofferOrDLQ(&r, &h, model.Event{Verb: verb, Actor: model.FamilyActor(actor)}, retryAfterS)
+		if verb == model.VerbFail {
+			if err := b.maybeAutoDrain(r); err != nil {
+				return err
+			}
+		}
+		if err := b.commitReoffers(r); err != nil {
 			return err
 		}
 		out = h
@@ -60,74 +65,69 @@ func (b *Bus) releaseOrFail(
 
 func (b *Bus) sweepExpiredClaims(state *model.Bus, cfg model.Config, all []model.Handoff) error {
 	b.busNow(state)
-	txn := newTxn()
-	swept := make([]*model.Handoff, 0, len(all))
+	r := reoffers{txn: newTxn(), state: state, cfg: cfg, all: all}
 	for i := range all {
 		h := &all[i]
-		if h.Status != model.HandoffClaimed || h.LeaseExpiresAtNs == nil {
+		if h.Status != model.HandoffClaimed || h.LeaseExpiresAtNs == nil || state.LastNowNs < *h.LeaseExpiresAtNs {
 			continue
 		}
-		if state.LastNowNs < *h.LeaseExpiresAtNs {
-			continue
-		}
-		b.reofferOrDLQ(txn, state, cfg, all, h, model.VerbExpire, model.ActorBus, 0)
-		swept = append(swept, h)
+		b.reofferOrDLQ(&r, h, model.Event{Verb: model.VerbExpire, Actor: model.ActorBus}, 0)
 	}
-	if len(swept) == 0 {
+	if len(r.changed) == 0 {
 		return nil
 	}
-	return b.commitReoffers(txn, state, cfg, all, swept, true)
-}
-
-func (b *Bus) commitReoffers(txn *txnRecord, state *model.Bus, cfg model.Config, all []model.Handoff, changed []*model.Handoff, checkDrain bool) error {
-	if checkDrain {
-		if err := b.maybeAutoDrain(txn, state, cfg, all); err != nil {
-			return err
-		}
-	}
-	for _, h := range changed {
-		if h.Status == model.HandoffReady {
-			h.ReadyAfterNs = max(h.ReadyAfterNs, state.DrainUntilNs)
-		}
-		if err := txn.putHandoff(*h); err != nil {
-			return err
-		}
-	}
-	if err := txn.putBus(*state); err != nil {
+	if err := b.maybeAutoDrain(r); err != nil {
 		return err
 	}
-	return b.store.commitTxn(txn)
+	return b.commitReoffers(r)
 }
 
-func (b *Bus) reofferOrDLQ(
-	txn *txnRecord,
-	state *model.Bus,
-	cfg model.Config,
-	all []model.Handoff, h *model.Handoff,
-	verb model.Verb,
-	actor model.Actor,
-	retryAfterS int64,
-) {
+// reoffers collects claims that end in one transaction.
+type reoffers struct {
+	txn     *txnRecord
+	state   *model.Bus
+	cfg     model.Config
+	all     []model.Handoff
+	changed []*model.Handoff
+}
+
+func (b *Bus) commitReoffers(r reoffers) error {
+	for _, h := range r.changed {
+		if h.Status == model.HandoffReady {
+			h.ReadyAfterNs = max(h.ReadyAfterNs, r.state.DrainUntilNs)
+		}
+		if err := r.txn.putHandoff(*h); err != nil {
+			return err
+		}
+	}
+	if err := r.txn.putBus(*r.state); err != nil {
+		return err
+	}
+	return b.store.commitTxn(r.txn)
+}
+
+// reofferOrDLQ ends h's claim and records it as ev, which names the verb and the actor.
+func (b *Bus) reofferOrDLQ(r *reoffers, h *model.Handoff, ev model.Event, retryAfterS int64) {
 	if h.ClaimedBy != nil && !slices.Contains(h.TriedFamilies, *h.ClaimedBy) {
 		h.TriedFamilies = append(h.TriedFamilies, *h.ClaimedBy)
 	}
 	h.ReofferCount++
-	base := baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies)
-	toStatus := model.HandoffDLQ
-	if h.ReofferCount <= cfg.Limits.MaxReoffers && len(base) > 0 {
-		toStatus = model.HandoffReady
-		applyReofferFields(state, cfg.Limits, h, base, retryAfterS)
+	base := baseEligible(r.cfg, h.Capability, h.Kind, h.ExcludeFamilies)
+	if h.ReofferCount <= r.cfg.Limits.MaxReoffers && len(base) > 0 {
+		applyReofferFields(r.state, r.cfg.Limits, h, base, retryAfterS)
 	} else {
 		h.Status = model.HandoffDLQ
 	}
-	replaceInSlice(all, *h)
-	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, verb, actor, &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
-	if toStatus == model.HandoffDLQ {
-		ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
-		ev.BranchAgeS = int64Ptr(max(ageS, 0))
+	replaceInSlice(r.all, *h)
+	wip, famWIP := computeWIP(h.Stm, r.all)
+	ev.Stm, ev.StmWIP, ev.FamilyWIP = &h.Stm, &wip, famWIP
+	ev.FromStatus, ev.ToStatus = evStatus(model.HandoffClaimed), evStatus(h.Status)
+	ev = b.newEvent(r.state, h, ev)
+	if h.Status == model.HandoffDLQ {
+		ev.BranchAgeS = new(max((ev.TsNs-h.ReadySinceNs)/1e9, 0))
 	}
-	txn.setEvent(ev)
+	r.txn.setEvent(ev)
+	r.changed = append(r.changed, h)
 }
 
 func applyReofferFields(
@@ -238,7 +238,9 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stim
 	h.TriedFamilies = nil
 
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, model.VerbRework, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, h, model.Event{
+		Verb: model.VerbRework, Actor: model.FamilyActor(actor), Stm: &h.Stm, FromStatus: evStatus(model.HandoffDelivered), ToStatus: evStatus(model.HandoffReady), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	ev.ReworkBase = pinned
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
@@ -368,10 +370,12 @@ func (b *Bus) cascadeEscalateWithVerb(
 		return err
 	}
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, verb, actor, &stm.ID, targetH, evStatus(string(model.StimulusActive)), evStatus(string(model.StimulusEscalated)), intPtr(wip), famWIP)
-	ev.BranchAgeS = int64Ptr(0)
+	ev := b.newEvent(state, targetH, model.Event{
+		Verb: verb, Actor: actor, Stm: &stm.ID, FromStatus: evStatus(model.StimulusActive), ToStatus: evStatus(model.StimulusEscalated), StmWIP: &wip, FamilyWIP: famWIP,
+	})
+	ev.BranchAgeS = new(int64(0))
 	if verb == model.VerbLand {
-		ev.IntegrationPassed = boolPtr(false)
+		ev.IntegrationPassed = new(false)
 		ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
 	}
 	if err := txn.putBus(*state); err != nil {
@@ -406,7 +410,9 @@ func (b *Bus) Halt(ctx context.Context, actor model.FamilyID, stmID *model.Stimu
 			return err
 		}
 		_, famWIP := computeWIP("", all)
-		ev := b.baseEvent(&state, model.VerbHalt, model.FamilyActor(actor), stmID, nil, evStatus(from), evStatus(string(model.ModeIncident)), nil, famWIP)
+		ev := b.newEvent(&state, nil, model.Event{
+			Verb: model.VerbHalt, Actor: model.FamilyActor(actor), Stm: stmID, FromStatus: evStatus(from), ToStatus: evStatus(model.ModeIncident), FamilyWIP: famWIP,
+		})
 		ev.Reason = &reason
 		// L9: second halt during incident overwrites bus.halt while events.jsonl keeps both.
 		state.Halt = &model.HaltRecord{Caller: actor, Stm: stmID, Reason: reason, Seq: ev.Seq}
@@ -451,9 +457,11 @@ func (b *Bus) Resume(ctx context.Context, actor model.Actor, mode model.Mode, ha
 			return err
 		}
 		_, famWIP := computeWIP("", all)
-		ev := b.baseEvent(&state, model.VerbResume, actor, nil, nil, evStatus(string(model.ModeIncident)), evStatus(string(mode)), nil, famWIP)
+		ev := b.newEvent(&state, nil, model.Event{
+			Verb: model.VerbResume, Actor: actor, FromStatus: evStatus(model.ModeIncident), ToStatus: evStatus(mode), FamilyWIP: famWIP,
+		})
 		state.ResumedAtNs = ev.TsNs
-		ev.HaltConfirmed = boolPtr(haltConfirmed)
+		ev.HaltConfirmed = new(haltConfirmed)
 		ev.Reason = &reason
 		txn := newTxn()
 		if err := txn.putBus(state); err != nil {
@@ -542,30 +550,32 @@ func validateHumanReset(state model.Bus, utcNow, busNow int64, all []model.Hando
 	return errConflict("KV-16", "reset requires clock regression or claimed/reoffered handoff")
 }
 
-func (b *Bus) maybeAutoDrain(txn *txnRecord, state *model.Bus, cfg model.Config, all []model.Handoff) error {
-	if state.LastNowNs < state.DrainUntilNs {
+func (b *Bus) maybeAutoDrain(r reoffers) error {
+	if r.state.LastNowNs < r.state.DrainUntilNs {
 		return nil
 	}
-	cutoff := state.LastNowNs - cfg.Limits.DefaultClaimTTLS*1e9
+	cutoff := r.state.LastNowNs - r.cfg.Limits.DefaultClaimTTLS*1e9
 	count := 0
-	for i := range txn.Events {
-		ev := &txn.Events[i]
+	for i := range r.txn.Events {
+		ev := &r.txn.Events[i]
 		if ev.TsNs >= cutoff && (ev.Verb == model.VerbExpire || ev.Verb == model.VerbFail) {
 			count++
 		}
 	}
-	recent, err := b.store.recentReoffers(cutoff, cfg.Limits.DrainTriggerReoffers-count)
+	recent, err := b.store.recentReoffers(cutoff, r.cfg.Limits.DrainTriggerReoffers-count)
 	if err != nil {
 		return err
 	}
 	count += recent
-	if count < cfg.Limits.DrainTriggerReoffers {
+	if count < r.cfg.Limits.DrainTriggerReoffers {
 		return nil
 	}
-	state.DrainUntilNs = state.LastNowNs + cfg.Limits.DefaultClaimTTLS*1e9
-	_, families := computeWIP("", all)
-	ev := b.baseEvent(state, model.VerbReset, model.ActorBus, nil, nil, nil, nil, nil, families)
-	txn.setEvent(ev)
+	r.state.DrainUntilNs = r.state.LastNowNs + r.cfg.Limits.DefaultClaimTTLS*1e9
+	_, families := computeWIP("", r.all)
+	ev := b.newEvent(r.state, nil, model.Event{
+		Verb: model.VerbReset, Actor: model.ActorBus, FamilyWIP: families,
+	})
+	r.txn.setEvent(ev)
 	return nil
 }
 
@@ -602,8 +612,8 @@ func shiftDeadlines(txn *txnRecord, all []model.Handoff, shift int64) error {
 			if h.LeaseExpiresAtNs == nil || h.ClaimedAtNs == nil {
 				return errConflict("KV-14", "missing lease for %s", h.ID)
 			}
-			h.LeaseExpiresAtNs = int64Ptr(max(0, *h.LeaseExpiresAtNs-shift))
-			h.ClaimedAtNs = int64Ptr(*h.ClaimedAtNs - shift)
+			h.LeaseExpiresAtNs = new(max(0, *h.LeaseExpiresAtNs-shift))
+			h.ClaimedAtNs = new(*h.ClaimedAtNs - shift)
 		case model.HandoffReady:
 			h.ReadySinceNs = max(0, h.ReadySinceNs-shift)
 			h.ReadyAfterNs = max(0, h.ReadyAfterNs-shift)

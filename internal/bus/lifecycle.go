@@ -54,7 +54,9 @@ func (b *Bus) commitOpenStimulus(
 		return err
 	}
 	wip, famWIP := computeWIP(stmID, all)
-	ev := b.baseEvent(state, model.VerbOpen, model.FamilyActor(actor), &stmID, nil, nil, evStatus(string(model.StimulusActive)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, nil, model.Event{
+		Verb: model.VerbOpen, Actor: model.FamilyActor(actor), Stm: &stmID, ToStatus: evStatus(model.StimulusActive), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	*out = model.Stimulus{
 		ID:           stmID,
 		Owner:        actor,
@@ -205,7 +207,9 @@ func (b *Bus) executeDelegate(
 		}
 	}
 	wip, famWIP := computeWIP(stm.ID, append(all, h))
-	ev := b.baseEvent(state, model.VerbDelegate, model.FamilyActor(req.Actor), &stm.ID, &h, nil, evStatus(string(model.HandoffReady)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, &h, model.Event{
+		Verb: model.VerbDelegate, Actor: model.FamilyActor(req.Actor), Stm: &stm.ID, ToStatus: evStatus(model.HandoffReady), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	h.CreatedSeq = ev.Seq
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
@@ -491,17 +495,19 @@ func (b *Bus) claimBestReady(state *model.Bus, cfg model.Config, actor model.Fam
 func (b *Bus) commitClaim(state *model.Bus, cfg model.Config, actor model.FamilyID, all []model.Handoff, h, out *model.Handoff) error {
 	now := state.LastNowNs
 	h.Status = model.HandoffClaimed
-	h.ClaimedBy = famPtr(actor)
+	h.ClaimedBy = new(actor)
 	h.ClaimEpoch++
-	h.ClaimedAtNs = int64Ptr(now)
+	h.ClaimedAtNs = new(now)
 	exp := min(now+h.ClaimTTLS*1e9, now+h.LeaseCapS*1e9)
-	h.LeaseExpiresAtNs = int64Ptr(exp)
+	h.LeaseExpiresAtNs = new(exp)
 	h.RenewCount = 0
 
 	wip, famWIP := computeWIP(h.Stm, all)
 	rank := slices.Index(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
-	ev := b.baseEvent(state, model.VerbClaim, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffReady)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
-	ev.ClaimRank = intPtr(rank)
+	ev := b.newEvent(state, h, model.Event{
+		Verb: model.VerbClaim, Actor: model.FamilyActor(actor), Stm: &h.Stm, FromStatus: evStatus(model.HandoffReady), ToStatus: evStatus(model.HandoffClaimed), StmWIP: &wip, FamilyWIP: famWIP,
+	})
+	ev.ClaimRank = new(rank)
 	txn := newTxn()
 	if err := txn.putHandoff(*h); err != nil {
 		return err
@@ -617,14 +623,16 @@ func (b *Bus) commitRenew(
 		return errConflict("KV-14", "lease renewal cap reached for %s (renew_count=%d)", h.ID, h.RenewCount)
 	}
 	exp := min(now+h.ClaimTTLS*1e9, hardDeadline)
-	h.LeaseExpiresAtNs = int64Ptr(exp)
+	h.LeaseExpiresAtNs = new(exp)
 	h.RenewCount++
 	all, err := b.store.listHandoffs(false)
 	if err != nil {
 		return err
 	}
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, model.VerbRenew, model.FamilyActor(actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(model.HandoffClaimed)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, h, model.Event{
+		Verb: model.VerbRenew, Actor: model.FamilyActor(actor), Stm: &h.Stm, FromStatus: evStatus(model.HandoffClaimed), ToStatus: evStatus(model.HandoffClaimed), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	txn := newTxn()
 	if err := txn.putHandoff(*h); err != nil {
 		return err
@@ -761,7 +769,9 @@ func (b *Bus) commitDeliver(
 	}
 	replaceInSlice(all, *h)
 	wip, famWIP := computeWIP(h.Stm, all)
-	ev := b.baseEvent(state, model.VerbDeliver, model.FamilyActor(req.Actor), &h.Stm, h, evStatus(string(model.HandoffClaimed)), evStatus(string(toStatus)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, h, model.Event{
+		Verb: model.VerbDeliver, Actor: model.FamilyActor(req.Actor), Stm: &h.Stm, FromStatus: evStatus(model.HandoffClaimed), ToStatus: evStatus(toStatus), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	populateDeliveryEvent(&ev, h)
 	txn := newTxn()
 	if err := txn.putHandoff(*h); err != nil {
@@ -817,13 +827,13 @@ func populateDeliveryEvent(ev *model.Event, h *model.Handoff) {
 	e := h.Evidence
 	ev.Evidence = &e
 	ev.Verdict = h.Verdict
-	ev.SliceFiles = intPtr(h.SliceFiles)
-	ev.SliceLOC = intPtr(h.SliceLOC)
+	ev.SliceFiles = new(h.SliceFiles)
+	ev.SliceLOC = new(h.SliceLOC)
 	ev.HasBinary = h.HasBinary
 	ev.Findings = slices.Clone(h.Findings)
-	ev.OpenHighFindings = intPtr(model.CountOpenHighFindings(h.Findings))
+	ev.OpenHighFindings = new(model.CountOpenHighFindings(h.Findings))
 	ageS := (ev.TsNs - h.ReadySinceNs) / 1e9
-	ev.BranchAgeS = int64Ptr(max(ageS, 0))
+	ev.BranchAgeS = new(max(ageS, 0))
 }
 
 func validateFindings(findings []model.Finding) error {

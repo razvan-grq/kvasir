@@ -388,11 +388,13 @@ func (b *Bus) completePendingSettle(txn *txnRecord, state *model.Bus, stm *model
 	h.Status = model.HandoffSettled
 	replaceInSlice(all, h)
 	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.baseEvent(state, model.VerbSettle, model.ActorBus, &stm.ID, &h, evStatus(string(model.HandoffDelivered)), evStatus(string(model.HandoffSettled)), intPtr(wip), famWIP)
+	ev := b.newEvent(state, &h, model.Event{
+		Verb: model.VerbSettle, Actor: model.ActorBus, Stm: &stm.ID, FromStatus: evStatus(model.HandoffDelivered), ToStatus: evStatus(model.HandoffSettled), StmWIP: &wip, FamilyWIP: famWIP,
+	})
 	populateDeliveryEvent(&ev, &h)
-	ev.EvidenceStale = boolPtr(false)
-	ev.IntegrationPassed = boolPtr(true)
-	ev.FirstPass = boolPtr(h.Round == 1)
+	ev.EvidenceStale = new(false)
+	ev.IntegrationPassed = new(true)
+	ev.FirstPass = new(h.Round == 1)
 	ev.Recovered = true
 	if err := txn.putHandoff(h); err != nil {
 		return err
@@ -416,9 +418,11 @@ func (b *Bus) completePendingLand(txn *txnRecord, state *model.Bus, stm *model.S
 	} else {
 		stm.Status = model.StimulusSettled
 	}
-	ev := b.baseEvent(state, model.VerbLand, model.ActorBus, &stm.ID, nil, evStatus(string(model.StimulusActive)), evStatus(string(toStatus)), intPtr(wip), famWIP)
-	ev.IntegrationPassed = boolPtr(passed)
-	ev.BranchAgeS = int64Ptr(0)
+	ev := b.newEvent(state, nil, model.Event{
+		Verb: model.VerbLand, Actor: model.ActorBus, Stm: &stm.ID, FromStatus: evStatus(model.StimulusActive), ToStatus: evStatus(toStatus), StmWIP: &wip, FamilyWIP: famWIP,
+	})
+	ev.IntegrationPassed = new(passed)
+	ev.BranchAgeS = new(int64(0))
 	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
 	ev.Recovered = true
 	if err := txn.putBus(*state); err != nil {
@@ -456,42 +460,17 @@ func (b *Bus) nextClock(state *model.Bus) (model.Seq, int64) {
 	return state.Seq, b.busNow(state)
 }
 
-func (b *Bus) baseEvent(
-	state *model.Bus,
-	verb model.Verb,
-	actor model.Actor,
-	stmID *model.StimulusID,
-	h *model.Handoff,
-	fromStatus, toStatus *model.EventStatus,
-	stmWIP *int,
-	familyWIP map[model.FamilyID]int,
-) model.Event {
-	seq, ts := b.nextClock(state)
-	ev := model.Event{
-		Seq:        seq,
-		TsNs:       ts,
-		Verb:       verb,
-		Stm:        stmID,
-		Actor:      actor,
-		FromStatus: fromStatus,
-		ToStatus:   toStatus,
-		Mode:       state.Mode,
-		StmWIP:     stmWIP,
-		FamilyWIP:  familyWIP,
-	}
+// newEvent completes ev with the next sequence number, the bus clock and mode, and h's fields if h is set.
+func (b *Bus) newEvent(state *model.Bus, h *model.Handoff, ev model.Event) model.Event {
+	ev.Seq, ev.TsNs = b.nextClock(state)
+	ev.Mode = state.Mode
 	if h != nil {
-		id := h.ID
-		kind := h.Kind
-		capTag := h.Capability
-		round := h.Round
-		epoch := h.ClaimEpoch
-		reoffers := h.ReofferCount
-		ev.HandoffID = &id
-		ev.Kind = &kind
-		ev.Capability = &capTag
-		ev.Round = &round
-		ev.ClaimEpoch = &epoch
-		ev.ReofferCount = &reoffers
+		ev.HandoffID = new(h.ID)
+		ev.Kind = new(h.Kind)
+		ev.Capability = new(h.Capability)
+		ev.Round = new(h.Round)
+		ev.ClaimEpoch = new(h.ClaimEpoch)
+		ev.ReofferCount = new(h.ReofferCount)
 	}
 	return ev
 }
@@ -511,15 +490,7 @@ func computeWIP(stmID model.StimulusID, all []model.Handoff) (int, map[model.Fam
 	return stmWIP, famWIP
 }
 
-func evStatus(s string) *model.EventStatus {
+func evStatus[T ~string](s T) *model.EventStatus {
 	v := model.EventStatus(s)
 	return &v
 }
-
-func intPtr(i int) *int { return &i }
-
-func int64Ptr(i int64) *int64 { return &i }
-
-func boolPtr(b bool) *bool { return &b }
-
-func famPtr(f model.FamilyID) *model.FamilyID { return &f }

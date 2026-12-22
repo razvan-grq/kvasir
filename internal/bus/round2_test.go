@@ -47,7 +47,7 @@ func TestLandPropagatesAncestryError(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	failure := errors.New("cannot establish ancestry")
 	b.git = brokenAncestor{git, failure}
-	_, _, _, _, err := b.runLandMergeAndTests(t.Context(), landSnapshot{})
+	_, err := b.landMerge(t.Context(), landSnapshot{})
 	if !errors.Is(err, failure) || git.nextSeq != 0 {
 		t.Fatalf("merge count %d err %v", git.nextSeq, err)
 	}
