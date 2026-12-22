@@ -2,9 +2,9 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4 and Step 5 sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–6. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4, Step 5 and Step 6 sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/51034068243) on `fd8b922`.
+**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/51088676650) on `98688fa`.
 
 <a id="step-1"></a>
 
@@ -22,7 +22,7 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Record immutable starts and observed outcomes for provider attempts. Preserve interrupted attempts and session rebuilds.
 - [x] Capture explicit provider counters, including partial and cumulative observations. Keep absent values distinct from reported zeroes.
 - [x] Inspect local attempts with [kvasir usage](README.md#inspect-local-attempts-and-usage). Exercise independent tasks with the [self-hosted example](docs/examples/self-hosted/README.md).
-- [ ] Improve recovery when a reviewer publishes a report but exits before delivery. The watcher flags the unfinished claim. The supervisor still needs to check the holder, epoch and evidence before arranging a continuation.
+- [x] Support one explicit continuation of a held reviewer claim with a published report. See [reviewer recovery](docs/WORKER-PLAYBOOK.md#recover-an-interrupted-reviewer) for restart and reoffer behavior.
 
 ## Step 3 — Execution identities
 
@@ -45,6 +45,14 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Name 39 regression tests after the behavior they cover and preserve the Windows test selection.
 - [x] Add a [protocol reading guide](docs/PROTOCOL-GUIDE.md) that maps KV-01 through KV-25 to implementation and verification evidence.
 - [ ] Decide whether to reorganize the normative specification in place. Keep existing rule IDs and section references stable.
+
+## Step 6 — Reliability and recovery
+
+- [x] Resolve continuation paths consistently, check evidence identifiers before starting a command and report the current target for multiple settled stimuli.
+- [x] Test published and interrupted reviews, owner crashes after red integration, hung workers and session loss. Check the recovery fixture against wrong-package reports.
+- [x] Compare saved state with replayable event facts in `kvasir doctor`.
+- [ ] Show the failed integration head consistently after a failed landing. The watcher can still suggest another landing that the bus will refuse.
+- [ ] Distinguish wake timeouts from ordinary process failures in watcher logs. Bound cancellation when a child retains the provider’s output pipes.
 
 ## Open items carried forward
 
@@ -82,9 +90,9 @@ Follow-up fixes landed in later commits up to `2a40408`. The pilot's exit checks
 
 These cases from the Step 3.5 loop tests still have only partial coverage. See [verification §4](docs/STEP-3.5-VERIFICATION.md#4-live-fixture-result-and-remaining-coverage-gaps).
 
-- [ ] Deterministic fake-adapter tests for hung commands with no automatic renewal, and an end-to-end exit-code matrix for every session failure.
+- [ ] Complete the end-to-end exit-code matrix for session failures. Step 6 covers hung workers without automatic renewal and contrasts session loss with ordinary failure.
 - [ ] Crash injection between an archive write and the `current.json` rename in shared context, and live provider strings for session-loss detection.
-- [ ] Crash the owner after a red `settle` and before `rework`, with and without a watcher restart, and the corresponding failed `land` path, as a multi-process test against a real repository.
+- [x] Exercise failed `settle` and `land` after an owner crash, with the watcher left running or restarted, in a real repository. See the failed landing guidance issue in Step 6.
 - [ ] Parked review findings from the final Step 3.5 round: GR-67 and GR-68 wake churn, GR-72 retry timing, GR-73 and GR-57 extra authentication and exit diagnostics, GR-61 operator guidance on timeouts, GR-56 Windows process-tree cleanup and additional GR-63 coverage. Revisit when evidence shows one causes lost or duplicated work, corrupted state or a stalled run.
 
 ### Deferred Go maintenance (Step 3.5 D)
@@ -93,7 +101,7 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 
 - [ ] GR-24 — Add a reference oracle for accepted and refused transitions, reviews, tiebreaks, escalation, expiry, multiple stimuli and the termination measure.
 - [ ] GR-42 and GR-43 — Propagate directory synchronization errors and validate event mode against replayed mode across transitions.
-- [ ] Make `kvasir doctor` compare replayed state with `.kvasir/*.json`. It validates the event log but accepts a hand-edited `bus.json`, for example a raised `seq` or a changed `mode` ([protocol notes §1](docs/PROTOCOL-NOTES.md#1-threat-model--single-user-local-cli-boundaries-poka-yoke-rungs)).
+- [x] Compare replayed sequence, mode and record state with the saved bus files in [doctor](docs/PROTOCOL-NOTES.md#1-threat-model--single-user-local-cli-boundaries-poka-yoke-rungs).
 - [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
 - [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
 
@@ -108,9 +116,9 @@ These items were planned for after a successful Step 4. They wait for that or fo
 
 <a id="b-measure-repeated-runs-across-projects"></a>
 
-## Measurement program · Steps 4B–4D, not started beyond the baseline records
+## Measurement program · Steps 4B–4D
 
-This research plan was to follow Step 4A.5. It starts only after an owner decision. Keep routing manual until then ([CS-11](docs/COLD-BACKLOG.md#cs-11) and [CS-12](docs/COLD-BACKLOG.md#cs-12)). The [trial schema and methodology](spec/measurements/README.md) define the records.
+Existing baseline, fixture and pilot records are separate from the proposed controlled sample. Starting that study requires an owner decision. Keep routing manual until then ([CS-11](docs/COLD-BACKLOG.md#cs-11) and [CS-12](docs/COLD-BACKLOG.md#cs-12)). The [trial schema and methodology](spec/measurements/README.md) define the records.
 
 ### 4B · Measure repeated runs across projects
 

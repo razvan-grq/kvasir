@@ -116,14 +116,14 @@ Restarting `kvasir watch` does not wake the reviewer again while its claim is he
 | What you find | What to do |
 |---|---|
 | One report for this claim, clean worktree at its commit, unexpired lease, not continued before | Run [`kvasir continue`](../README.md#continue-an-interrupted-claim) once with the SHA-256 of that published file. The new session reruns the checks and decides the verdict. |
-| `continue` refused | Correct a wrong value and try again. A refusal before launch does not use up the continuation. Do not edit the report to make it match. |
+| `continue` refused | Correct a stale argument only if the claim is still valid and the continuation has not been recorded. The one opportunity is consumed when the record is written, even if the provider then fails to start. Never edit the report to make it match. |
 | Continuation started, but the claim is still held | Do not continue again. The claim's one opportunity is used. End the claim as described below. |
 | No published report | Do not continue. `--no-report` is only for implementers. Do not publish the worker's draft for it or infer a verdict from its commit, draft or exit code. End the claim as described below. |
 
 To end a claim without a decision:
 
 - **Wait for expiry** if you cannot confirm that the worker has stopped, or if nothing is urgent. Keep `kvasir watch` running. Its first sweep at or after `lease_expires_at` in `kvasir --json status` returns the review to `ready`. Do not renew the claim for a stopped worker.
-- **Release early** only after confirming that the worker has stopped: `kvasir release --id <id> --actor <family> --epoch <epoch>`.
+- **Release early** only as the current holder, after verifying the epoch. Never act as a different family. The holder can run `kvasir release --id <id> --actor <family> --epoch <epoch>`.
 
 Both count as a reoffer. After the backoff, the watcher wakes an eligible family, which claims the same round with a new epoch and a new worktree and reviews from the start. After `max_reoffers` the review goes to `dlq` and the owner must act. The old epoch can no longer deliver or be continued, even if its report is published late. Keep the old worktree and records for inspection. Never edit bus files or call `claim` to speed this up.
 
