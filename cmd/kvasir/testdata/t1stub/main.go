@@ -47,6 +47,10 @@ func run() error {
 		return runImplementDeliver(strings.Replace(implReadySource, "return true", "return false", 1))
 	case "verify":
 		return runVerifyDeliver()
+	case "verify-interrupt":
+		return runVerifyInterrupt()
+	case "verify-continue":
+		return runVerifyContinue()
 	default:
 		return fmt.Errorf("unknown KVASIR_T1_STUB_MODE %q", mode)
 	}
