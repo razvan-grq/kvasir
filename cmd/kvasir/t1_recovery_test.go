@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -245,11 +246,9 @@ func TestT1RecoveryRefusesUnregisteredCheckoutAndInconclusiveEvidence(t *testing
 		t1Git(t, ir.fx, ir.revWT, "checkout", "-q", "--detach", "HEAD")
 		assertT1VerifyContinueRefused(t, ir, nil)
 	})
-	t.Run("failed_report_build_failure", func(t *testing.T) {
-		assertT1BadReportResultsRefused(t, bin, stub, "FAIL\texample.com/t1 [build failed]\nFAIL")
-	})
-	t.Run("report_missing_control_test", func(t *testing.T) {
-		assertT1BadReportResultsRefused(t, bin, stub, "ok  \texample.com/t1\t0.005s")
+	assertT1ReportRefusals(t, bin, stub, []t1ReportCase{
+		{"failed_report_build_failure", "implement-deliver", t1Results("FAIL\texample.com/t1 [build failed]\nFAIL")},
+		{"report_missing_control_test", "implement-deliver", t1Results("ok  \texample.com/t1\t0.005s")},
 	})
 	t.Run("excluded_test_assume_unchanged", func(t *testing.T) {
 		assertT1ExcludedTestRefused(t, bin, stub)
@@ -297,30 +296,69 @@ func TestT1RecoveryPackageAndGoEnvIsolation(t *testing.T) {
 	})
 }
 
+type t1ReportCase struct {
+	name, impl string
+	edit       func(genuine string) string
+}
+
+func t1Results(results string) func(string) string {
+	return func(string) string { return results }
+}
+
+// assertT1ReportRefusals shares one held review per implementation because a
+// refusal leaves the claim intact. Delivering the genuine report afterwards
+// proves that each refusal came from the edited results.
+func assertT1ReportRefusals(t *testing.T, bin, stub string, cases []t1ReportCase) {
+	t.Helper()
+	for impl, want := range map[string]model.Verdict{
+		"implement-deliver": model.VerdictApprove,
+		"implement-broken":  model.VerdictReject,
+	} {
+		if slices.ContainsFunc(cases, func(tc t1ReportCase) bool { return tc.impl == impl }) {
+			assertT1ReportRefusalsFor(t, setupT1InterruptedReview(t, bin, stub, impl), impl, want, cases)
+		}
+	}
+}
+
+func assertT1ReportRefusalsFor(t *testing.T, ir t1InterruptedReview, impl string, want model.Verdict, cases []t1ReportCase) {
+	t.Helper()
+	genuine := readT1Draft(t, ir.reportPath).Results
+	for _, tc := range cases {
+		if tc.impl != impl {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			edited := tc.edit(genuine)
+			if edited == genuine {
+				t.Fatal("expected the case to change the report")
+			}
+			bad := ir
+			rewriteT1ReportResults(t, &bad, edited)
+			assertT1VerifyContinueRefused(t, bad, nil)
+		})
+	}
+	t.Run("genuine_"+string(want), func(t *testing.T) {
+		rewriteT1ReportResults(t, &ir, genuine)
+		if out, err := runT1VerifyContinue(t, ir, ir.revWT, nil); err != nil {
+			t.Fatalf("genuine report was refused: %v\n%s", err, out)
+		}
+		assertT1RecoveredReview(t, ir, want, want == model.VerdictReject)
+	})
+}
+
 func assertT1RecoveryReportPackageRefusals(t *testing.T, bin, stub string) {
 	t.Helper()
 	passBody := "=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nPASS\n"
 	failBody := "=== RUN   TestT1Control\n--- FAIL: TestT1Control (0.00s)\nFAIL\n"
-	cases := []struct {
-		name    string
-		impl    string
-		results string
-	}{
-		{"other_package_approve", "implement-deliver", passBody + "ok  \texample.com/other\t0.005s"},
-		{"other_package_reject", "implement-broken", failBody + "FAIL\texample.com/other\t0.005s"},
-		{"subpackage_prefix", "implement-deliver", passBody + "ok  \texample.com/t1/sub\t0.005s"},
-		{"mixed_packages_approve", "implement-deliver", passBody + "ok  \texample.com/t1\t0.005s\nok  \texample.com/other\t0.005s"},
-		{"mixed_packages_reject", "implement-broken", failBody + "FAIL\texample.com/t1\t0.005s\nFAIL\texample.com/other\t0.005s"},
-		{"missing_package", "implement-deliver", passBody},
-		{"duplicate_package", "implement-deliver", passBody + "ok  \texample.com/t1\t0.005s\nok  \texample.com/t1\t0.005s"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ir := setupT1InterruptedReview(t, bin, stub, tc.impl)
-			rewriteT1ReportResults(t, &ir, tc.results)
-			assertT1VerifyContinueRefused(t, ir, nil)
-		})
-	}
+	assertT1ReportRefusals(t, bin, stub, []t1ReportCase{
+		{"other_package_approve", "implement-deliver", t1Results(passBody + "ok  \texample.com/other\t0.005s")},
+		{"other_package_reject", "implement-broken", t1Results(failBody + "FAIL\texample.com/other\t0.005s")},
+		{"subpackage_prefix", "implement-deliver", t1Results(passBody + "ok  \texample.com/t1/sub\t0.005s")},
+		{"mixed_packages_approve", "implement-deliver", t1Results(passBody + "ok  \texample.com/t1\t0.005s\nok  \texample.com/other\t0.005s")},
+		{"mixed_packages_reject", "implement-broken", t1Results(failBody + "FAIL\texample.com/t1\t0.005s\nFAIL\texample.com/other\t0.005s")},
+		{"missing_package", "implement-deliver", t1Results(passBody)},
+		{"duplicate_package", "implement-deliver", t1Results(passBody + "ok  \texample.com/t1\t0.005s\nok  \texample.com/t1\t0.005s")},
+	})
 }
 
 func assertT1RecoveryJSONPackageRefusals(t *testing.T, bin, stub string) {
@@ -340,18 +378,26 @@ func assertT1RecoveryJSONPackageRefusals(t *testing.T, bin, stub string) {
 		{"mixed_packages", t1FakeJSONEvents("example.com/t1") + `{"Action":"start","Package":"example.com/other"}` + "\n"},
 		{"duplicate_package_pass", t1FakeJSONEvents("example.com/t1") + `{"Action":"pass","Package":"example.com/t1"}` + "\n"},
 	}
+	ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
+	continueWith := func(t *testing.T, events string) (string, error) {
+		path := installT1FakeGoCase(t, fakeGo, events) + string(os.PathListSeparator) + os.Getenv("PATH")
+		return runT1VerifyContinue(t, ir, ir.revWT, map[string]string{"PATH": path})
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
-			caseDir := installT1FakeGoCase(t, fakeGo, tc.events)
-			path := caseDir + string(os.PathListSeparator) + os.Getenv("PATH")
-			out, err := runT1VerifyContinue(t, ir, ir.revWT, map[string]string{"PATH": path})
+			out, err := continueWith(t, tc.events)
 			if err == nil || !strings.Contains(out, "inconclusive rerun evidence") {
 				t.Fatalf("expected inconclusive rerun refusal for %s, err=%v\n%s", tc.name, err, out)
 			}
 			assertT1StillClaimedNoDelivery(t, ir)
 		})
 	}
+	t.Run("matching_package_delivers", func(t *testing.T) {
+		if out, err := continueWith(t, t1FakeJSONEvents("example.com/t1")); err != nil {
+			t.Fatalf("matching rerun events were refused: %v\n%s", err, out)
+		}
+		assertT1RecoveredReview(t, ir, model.VerdictApprove, false)
+	})
 }
 
 func assertT1RecoveryGoEnvIsolationContinue(t *testing.T, bin, stub string) {
@@ -507,56 +553,25 @@ func assertT1RecoveryReportBlockRefusals(t *testing.T, bin, stub string) {
 		controlOK  = "=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nPASS\n"
 		controlBad = "=== RUN   TestT1Control\n--- FAIL: TestT1Control (0.00s)\nFAIL\n"
 	)
-	cases := []struct {
-		name, impl, results string
-	}{
-		{"missing_control_package", "implement-deliver", otherBlock + controlOK},
-		{"mixed_packages_space_summary", "implement-deliver", otherBlock + controlOK + "ok      example.com/other    0.005s"},
-		{"space_summary_other_package", "implement-deliver", controlOK + "ok      example.com/other    0.005s"},
-		{"space_summary_fail_other_package", "implement-broken", controlBad + "FAIL    example.com/other    0.005s"},
-		{"out_of_order_pass_before_run", "implement-deliver", "--- PASS: TestT1Control (0.00s)\n=== RUN   TestT1Control\nPASS\nok  \texample.com/t1\t0.005s"},
-		{"out_of_order_summary_before_verdict", "implement-deliver", "=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nok  \texample.com/t1\t0.005s\nPASS"},
-		{"duplicate_control_run", "implement-deliver", "=== RUN   TestT1Control\n=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nPASS\nok  \texample.com/t1\t0.005s"},
-		{"trailing_result_after_summary", "implement-deliver", controlOK + "ok  \texample.com/t1\t0.005s\n--- FAIL: TestOther (0.00s)"},
-		{"double_trailing_fail", "implement-broken", controlBad + "FAIL\texample.com/t1\t0.005s\nFAIL\nFAIL"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ir := setupT1InterruptedReview(t, bin, stub, tc.impl)
-			rewriteT1ReportResults(t, &ir, tc.results)
-			assertT1VerifyContinueRefused(t, ir, nil)
-		})
-	}
-	t.Run("same_block_with_other_test_refused", func(t *testing.T) {
-		ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
-		results := "=== RUN   TestOther\n--- PASS: TestOther (0.00s)\n" + controlOK + "ok  \texample.com/t1\t0.005s"
-		rewriteT1ReportResults(t, &ir, results)
-		assertT1VerifyContinueRefused(t, ir, nil)
+	assertT1ReportRefusals(t, bin, stub, []t1ReportCase{
+		{"missing_control_package", "implement-deliver", t1Results(otherBlock + controlOK)},
+		{"mixed_packages_space_summary", "implement-deliver", t1Results(otherBlock + controlOK + "ok      example.com/other    0.005s")},
+		{"space_summary_other_package", "implement-deliver", t1Results(controlOK + "ok      example.com/other    0.005s")},
+		{"space_summary_fail_other_package", "implement-broken", t1Results(controlBad + "FAIL    example.com/other    0.005s")},
+		{"out_of_order_pass_before_run", "implement-deliver", t1Results("--- PASS: TestT1Control (0.00s)\n=== RUN   TestT1Control\nPASS\nok  \texample.com/t1\t0.005s")},
+		{"out_of_order_summary_before_verdict", "implement-deliver", t1Results("=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nok  \texample.com/t1\t0.005s\nPASS")},
+		{"duplicate_control_run", "implement-deliver", t1Results("=== RUN   TestT1Control\n=== RUN   TestT1Control\n--- PASS: TestT1Control (0.00s)\nPASS\nok  \texample.com/t1\t0.005s")},
+		{"trailing_result_after_summary", "implement-deliver", t1Results(controlOK + "ok  \texample.com/t1\t0.005s\n--- FAIL: TestOther (0.00s)")},
+		{"double_trailing_fail", "implement-broken", t1Results(controlBad + "FAIL\texample.com/t1\t0.005s\nFAIL\nFAIL")},
+		{"same_block_with_other_test_refused", "implement-deliver", t1Results("=== RUN   TestOther\n--- PASS: TestOther (0.00s)\n" + controlOK + "ok  \texample.com/t1\t0.005s")},
+		{"unknown_prefix_line", "implement-deliver", func(s string) string { return "unexpected output\n" + s }},
+		{"indented_trailing_package", "implement-deliver", func(s string) string { return s + "\n    ok  \texample.com/other\t0.001s" }},
+		{"trailing_text_reject", "implement-broken", func(s string) string { return s + "\nunexpected output" }},
+		{"missing_fail_footer", "implement-broken", func(s string) string { return strings.TrimSuffix(s, "\nFAIL") }},
+		{"wrong_fail_diag", "implement-broken", func(s string) string {
+			return strings.Replace(s, "expected T1Ready() to return true", "unexpected diagnostic", 1)
+		}},
 	})
-	for _, tc := range []struct {
-		name, impl, before, after string
-	}{
-		{"unknown_prefix_line", "implement-deliver", "unexpected output\n", ""},
-		{"indented_trailing_package", "implement-deliver", "", "\n    ok  \texample.com/other\t0.001s"},
-		{"trailing_text_reject", "implement-broken", "", "\nunexpected output"},
-		{"missing_fail_footer", "implement-broken", "", ""},
-		{"wrong_fail_diag", "implement-broken", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ir := setupT1InterruptedReview(t, bin, stub, tc.impl)
-			results := readT1Draft(t, ir.reportPath).Results
-			switch tc.name {
-			case "missing_fail_footer":
-				results = strings.TrimSuffix(results, "\nFAIL")
-			case "wrong_fail_diag":
-				results = strings.Replace(results, "expected T1Ready() to return true", "unexpected diagnostic", 1)
-			default:
-				results = tc.before + results + tc.after
-			}
-			rewriteT1ReportResults(t, &ir, results)
-			assertT1VerifyContinueRefused(t, ir, nil)
-		})
-	}
 }
 
 func assertT1RecoveryGitReplacementRefusals(t *testing.T, bin, stub string) {
@@ -765,24 +780,6 @@ func assertT1UnregisteredCheckoutRefused(t *testing.T, bin, stub string) {
 	}
 	branch := "kvasir/" + t1StmID + "/" + t1RevID + "/e1"
 	t1Git(t, ir.fx, ir.revWT, "checkout", "-q", "-b", branch, ir.marker.Commit)
-	assertT1VerifyContinueRefused(t, ir, nil)
-}
-
-func assertT1BadReportResultsRefused(t *testing.T, bin, stub, results string) {
-	t.Helper()
-	ir := setupT1InterruptedReview(t, bin, stub, "implement-deliver")
-	var rep brief.Report
-	if err := json.Unmarshal(ir.reportRaw, &rep); err != nil {
-		t.Fatal(err)
-	}
-	rep.Results = results
-	raw, err := json.Marshal(rep)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ir.reportRaw = raw
-	writeT1File(t, ir.reportPath, string(raw))
-	writeT1File(t, ir.revDraft, string(raw))
 	assertT1VerifyContinueRefused(t, ir, nil)
 }
 
