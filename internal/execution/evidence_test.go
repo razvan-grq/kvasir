@@ -54,17 +54,6 @@ type evDiskEnvelope struct {
 	StderrBytes   int64  `json:"stderr_bytes"`
 }
 
-func evIntPtr(v int) *int { return &v }
-
-func evNewRepo(t *testing.T) string {
-	t.Helper()
-	repo := t.TempDir()
-	if err := os.Mkdir(filepath.Join(repo, ".kvasir"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return repo
-}
-
 func evDir(repo string) string {
 	return filepath.Join(repo, ".kvasir", "evidence")
 }
@@ -88,7 +77,7 @@ func evValidReceipt() execution.CheckReceipt {
 		Epoch:         1,
 		StartedAtNS:   1_797_895_555_000_000_000,
 		FinishedAtNS:  1_797_895_556_000_000_000,
-		ExitCode:      evIntPtr(0),
+		ExitCode:      new(0),
 		StdoutBytes:   123,
 		StderrBytes:   0,
 	}
@@ -100,7 +89,7 @@ func evValidDiskJSON() string {
 
 func evSeedFile(t *testing.T, id string, data []byte) string {
 	t.Helper()
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	if err := os.MkdirAll(evDir(repo), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +239,7 @@ func TestWriteAndReadCheckReceiptRoundTripAndDiskSchema(t *testing.T) {
 			mutate: func(r *execution.CheckReceipt) {
 				r.Commit = evTestCommit40
 				r.Result = execution.CheckResultPassed
-				r.ExitCode = evIntPtr(0)
+				r.ExitCode = new(0)
 			},
 		},
 		{
@@ -258,7 +247,7 @@ func TestWriteAndReadCheckReceiptRoundTripAndDiskSchema(t *testing.T) {
 			mutate: func(r *execution.CheckReceipt) {
 				r.Commit = evTestCommit64
 				r.Result = execution.CheckResultFailed
-				r.ExitCode = evIntPtr(math.MaxInt)
+				r.ExitCode = new(math.MaxInt)
 				r.Round = math.MaxInt
 				r.Epoch = math.MaxUint64
 				r.StartedAtNS = math.MaxInt64
@@ -297,7 +286,7 @@ func TestWriteAndReadCheckReceiptRoundTripAndDiskSchema(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := evNewRepo(t)
+			repo := newRepoWithKvasir(t)
 			want := evValidReceipt()
 			tc.mutate(&want)
 			if err := execution.WriteCheckReceipt(repo, want); err != nil {
@@ -339,7 +328,7 @@ func assertPrivatePerm(t *testing.T, path string, want fs.FileMode) {
 }
 
 func TestWriteCheckReceiptTightensPreexistingDirWithoutReadMutation(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	if err := os.Mkdir(evDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -406,18 +395,18 @@ func TestWriteCheckReceiptRejectsInvalidInputsWithoutWriting(t *testing.T) {
 		"stdout negative":    {func(r *execution.CheckReceipt) { r.StdoutBytes = -1 }, ""},
 		"stderr negative":    {func(r *execution.CheckReceipt) { r.StderrBytes = -1 }, ""},
 		"passed nil exit":    {func(r *execution.CheckReceipt) { r.ExitCode = nil }, ""},
-		"passed exit 1":      {func(r *execution.CheckReceipt) { r.ExitCode = evIntPtr(1) }, ""},
-		"passed exit -1":     {func(r *execution.CheckReceipt) { r.ExitCode = evIntPtr(-1) }, ""},
+		"passed exit 1":      {func(r *execution.CheckReceipt) { r.ExitCode = new(1) }, ""},
+		"passed exit -1":     {func(r *execution.CheckReceipt) { r.ExitCode = new(-1) }, ""},
 		"failed nil exit":    {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultFailed; r.ExitCode = nil }, ""},
-		"failed exit 0":      {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultFailed; r.ExitCode = evIntPtr(0) }, ""},
-		"failed exit -2":     {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultFailed; r.ExitCode = evIntPtr(-2) }, ""},
-		"canceled exit 0":    {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultCanceled; r.ExitCode = evIntPtr(0) }, ""},
-		"timed_out exit 1":   {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultTimedOut; r.ExitCode = evIntPtr(1) }, ""},
-		"error exit 0":       {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultError; r.ExitCode = evIntPtr(0) }, ""},
+		"failed exit 0":      {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultFailed; r.ExitCode = new(0) }, ""},
+		"failed exit -2":     {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultFailed; r.ExitCode = new(-2) }, ""},
+		"canceled exit 0":    {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultCanceled; r.ExitCode = new(0) }, ""},
+		"timed_out exit 1":   {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultTimedOut; r.ExitCode = new(1) }, ""},
+		"error exit 0":       {func(r *execution.CheckReceipt) { r.Result = execution.CheckResultError; r.ExitCode = new(0) }, ""},
 		"unknown result":     {func(r *execution.CheckReceipt) { r.Result = evSecretSentinel; r.ExitCode = nil }, evSecretSentinel},
 	}
-	repo := evNewRepo(t)
-	before := r2Snapshot(t, repo)
+	repo := newRepoWithKvasir(t)
+	before := listSnapshot(t, repo)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := evValidReceipt()
@@ -427,7 +416,7 @@ func TestWriteCheckReceiptRejectsInvalidInputsWithoutWriting(t *testing.T) {
 				t.Fatalf("err = %v, want ErrInvalidCheckReceipt", err)
 			}
 			evAssertNoLeak(t, err, tc.secret)
-			r2AssertUnchanged(t, "repo", before, r2Snapshot(t, repo))
+			assertUnchanged(t, "repo", before, listSnapshot(t, repo))
 		})
 	}
 }
@@ -456,7 +445,7 @@ func TestValidateCheckReceiptIDsAgreesWithWriter(t *testing.T) {
 				// Before a run only the identifiers are known.
 				early := execution.ValidateCheckReceiptIDs(execution.CheckReceipt{ID: r.ID, Stm: r.Stm, HandoffID: r.HandoffID, Family: r.Family})
 				evAssertValidity(t, "validate", early, valid)
-				evAssertValidity(t, "write", execution.WriteCheckReceipt(evNewRepo(t), r), valid)
+				evAssertValidity(t, "write", execution.WriteCheckReceipt(newRepoWithKvasir(t), r), valid)
 			})
 		}
 	}
@@ -473,7 +462,7 @@ func evAssertValidity(t *testing.T, op string, err error, valid bool) {
 }
 
 func TestWriteCheckReceiptRejectsDuplicateEvenIdentical(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	r := evValidReceipt()
 	if err := execution.WriteCheckReceipt(repo, r); err != nil {
 		t.Fatal(err)
@@ -513,7 +502,7 @@ func assertDuplicateErr(t *testing.T, label string, err error) {
 }
 
 func TestCheckReceiptConcurrentWritersSingleWinnerAndStableRead(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	const writers = 32
 	start := make(chan struct{})
 	stop := make(chan struct{})
@@ -539,12 +528,7 @@ func TestCheckReceiptConcurrentWritersSingleWinnerAndStableRead(t *testing.T) {
 	if err := <-readerErr; err != nil {
 		t.Fatal(err)
 	}
-	winner := r2SingleWinner(t, errs)
-	for i, err := range errs {
-		if i != winner && !errors.Is(err, execution.ErrCheckReceiptExists) {
-			t.Fatalf("loser %d err = %v, want ErrCheckReceiptExists", i, err)
-		}
-	}
+	winner := assertSingleWinner(t, errs, execution.ErrCheckReceiptExists)
 	got, err := execution.ReadCheckReceipt(repo, evTestID)
 	if err != nil {
 		t.Fatal(err)
@@ -553,6 +537,31 @@ func TestCheckReceiptConcurrentWritersSingleWinnerAndStableRead(t *testing.T) {
 		t.Fatalf("winner family = %q, want %q", got.Family, want)
 	}
 	evAssertOnlyFiles(t, repo, evTestID+".json")
+}
+
+// Writers may all find the evidence directory missing and race to create it.
+func TestWriteCheckReceiptRacesToCreateDirectory(t *testing.T) {
+	for range 10 {
+		repo := newRepoWithKvasir(t)
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 16 {
+			r := evValidReceipt()
+			id, err := execution.NewCheckID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.ID = id
+			wg.Go(func() {
+				<-gate
+				if err := execution.WriteCheckReceipt(repo, r); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		close(gate)
+		wg.Wait()
+	}
 }
 
 func evPollReceiptStable(repo, id string, start, stop <-chan struct{}) error {
@@ -598,7 +607,7 @@ func TestEVHelperWriteCheckReceipt(t *testing.T) {
 }
 
 func TestCheckReceiptCrossProcessSingleWinner(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -624,12 +633,12 @@ func TestCheckReceiptCrossProcessSingleWinner(t *testing.T) {
 		switch {
 		case strings.Contains(out, evHelperPrefix+"ok"):
 		case strings.Contains(out, evHelperPrefix+"err"):
-			errs[i] = execution.ErrCheckReceiptExists
+			errs[i] = errors.Join(execution.ErrCheckReceiptExists, os.ErrExist)
 		default:
 			t.Fatalf("helper %d produced no marker", i)
 		}
 	}
-	winner := r2SingleWinner(t, errs)
+	winner := assertSingleWinner(t, errs, execution.ErrCheckReceiptExists)
 	got, err := execution.ReadCheckReceipt(repo, evTestID)
 	if err != nil {
 		t.Fatal(err)
@@ -715,9 +724,9 @@ func testSymlinkedEvidenceDir(t *testing.T) {
 	if err := os.Symlink(outside, evDir(repo)); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	before := r2Snapshot(t, base)
+	before := listSnapshot(t, base)
 	evAssertInvalidReadWrite(t, repo)
-	r2AssertUnchanged(t, "fixture", before, r2Snapshot(t, base))
+	assertUnchanged(t, "fixture", before, listSnapshot(t, base))
 }
 
 func testSymlinkedReceiptFile(t *testing.T) {
@@ -741,7 +750,7 @@ func testSymlinkedReceiptFile(t *testing.T) {
 }
 
 func testDirAtReceiptPath(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	evMustMkdirAll(t, evPath(repo, evTestID))
 	if _, err := execution.ReadCheckReceipt(repo, evTestID); !errors.Is(err, execution.ErrInvalidCheckReceipt) {
 		t.Fatalf("read err = %v, want ErrInvalidCheckReceipt", err)
@@ -782,7 +791,13 @@ func TestCheckReceiptMissingRepos(t *testing.T) {
 		t.Fatalf("repo without .kvasir mutated: %v %v", entries, err)
 	}
 
-	repo := evNewRepo(t)
+	_, err := execution.ReadCheckReceipt(filepath.Join(noKvasir, evSecretSentinel), evTestID)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("read from missing repository err = %v, want fs.ErrNotExist", err)
+	}
+	evAssertNoLeak(t, err, evSecretSentinel)
+
+	repo := newRepoWithKvasir(t)
 	if _, err := execution.ReadCheckReceipt(repo, evTestID); !errors.Is(err, execution.ErrCheckReceiptNotFound) {
 		t.Fatalf("read missing evidence dir err = %v, want ErrCheckReceiptNotFound", err)
 	}
@@ -792,7 +807,7 @@ func TestCheckReceiptMissingRepos(t *testing.T) {
 }
 
 func TestCheckReceiptBadRepoAndIDNoLeak(t *testing.T) {
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	if err := execution.WriteCheckReceipt("  ", evValidReceipt()); !errors.Is(err, execution.ErrInvalidCheckReceipt) {
 		t.Fatalf("empty repo write err = %v", err)
 	}
@@ -804,8 +819,8 @@ func TestCheckReceiptBadRepoAndIDNoLeak(t *testing.T) {
 }
 
 func TestCheckReceiptCoexistsWithListAttempts(t *testing.T) {
-	repo := evNewRepo(t)
-	s := r2Start()
+	repo := newRepoWithKvasir(t)
+	s := sampleWorkerStart()
 	if err := execution.WriteStart(repo, s); err != nil {
 		t.Fatal(err)
 	}
@@ -830,7 +845,7 @@ func TestWriteCheckReceiptUnwritableDirLeavesNoPartial(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("requires POSIX permission enforcement as non-root")
 	}
-	repo := evNewRepo(t)
+	repo := newRepoWithKvasir(t)
 	if err := os.Mkdir(evDir(repo), 0o500); err != nil {
 		t.Fatal(err)
 	}

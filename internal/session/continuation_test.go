@@ -1001,3 +1001,104 @@ func TestContinuationRecordIsExclusive(t *testing.T) {
 		t.Fatalf("winners=%d entries=%v err=%v", won, entries, err)
 	}
 }
+
+type guardedRunner struct {
+	mu      sync.Mutex
+	calls   int
+	onGuard func(args []string, dir string, env []string, extraFiles []*os.File, onStart func(int)) ExecResult
+}
+
+func (r *guardedRunner) Run(context.Context, string, []string, string, []string) ExecResult {
+	return ExecResult{Err: errors.New("unexpected unguarded Run call")}
+}
+
+func (r *guardedRunner) RunWithGuard(
+	_ context.Context, _ string, args []string, dir string, env []string, extraFiles []*os.File, onStart func(int),
+) ExecResult {
+	r.mu.Lock()
+	r.calls++
+	fn := r.onGuard
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(args, dir, env, extraFiles, onStart)
+	}
+	return contOK("sid-guarded")
+}
+
+func TestContinuationPassesResolvedTier(t *testing.T) {
+	fx := newContFixture(t, contSetup{})
+	fx.fb.cfg = model.Config{
+		Families: map[model.FamilyID]model.FamilyConfig{
+			"claude": {
+				MaxWIP: 2,
+				Tiers: map[string]model.TierConfig{
+					"3": {Model: "opus", Effort: "high"},
+				},
+			},
+		},
+		Roles: model.RolesConfig{Tiers: model.KindTiers{Implement: model.Tier3}},
+	}
+	var args, env []string
+	fx.runner.onRun = func(_ int, a []string, _ string, e []string) ExecResult {
+		args, env = a, e
+		fx.mutate(func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffDelivered })
+		return contOK("sid-tier3")
+	}
+	if err := fx.ad.Continue(t.Context(), fx.req); err != nil {
+		t.Fatalf("Continue tier3: %v", err)
+	}
+	assertContainsAll(t, "tier args", strings.Join(args, " "), "--model opus", "--effort high")
+	assertContainsAll(t, "tier env", strings.Join(env, "\n"), EnvTier+"=3")
+	got := mustReadAttempt(t, fx.ad.primaryRepo, fx.newInvocation(t), 1)
+	if got.Start.RequestedModel != "opus" || got.Start.Effort != "high" {
+		t.Fatalf("execution start launch metadata: %+v", got.Start)
+	}
+}
+
+func TestContinuationGuardedRunnerBlocksCompetitor(t *testing.T) {
+	fx := newContFixture(t, contSetup{})
+	compErrCh := make(chan error, 1)
+	other := competingSupervisor(t, fx)
+	gr := &guardedRunner{
+		onGuard: func(_ []string, _ string, _ []string, extraFiles []*os.File, onStart func(int)) ExecResult {
+			if len(extraFiles) != 1 || extraFiles[0] == nil {
+				return ExecResult{Err: errors.New("missing slot lock extra file")}
+			}
+			onStart(os.Getpid())
+			compErrCh <- other.Continue(t.Context(), fx.req)
+			fx.mutate(func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffDelivered })
+			return contOK("sid-guarded-ok")
+		},
+	}
+	fx.ad.runner = gr
+	if err := fx.ad.Continue(t.Context(), fx.req); err != nil {
+		t.Fatalf("Continue guarded: %v", err)
+	}
+	if compErr := <-compErrCh; !errors.Is(compErr, ErrContinuationUsed) {
+		t.Fatalf("competitor got %v, want ErrContinuationUsed", compErr)
+	}
+	fx.assertNoReservations(t)
+	fx.assertClaimKept(t)
+	fx.assertStoredSession(t, "sid-guarded-ok")
+}
+
+func TestContinuationRefusesHeldSlotLock(t *testing.T) {
+	fx := newContFixture(t, contSetup{})
+	const slotID = "orphan-slot-lock"
+	if err := fx.reg.ReserveSlot("claude", 2, slotID, "orphan"); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := fx.reg.AcquireSlotLock(slotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = guard.Close() }()
+	contPriorEntry(t, fx, func(e *Entry) {
+		e.InvocationID, e.ActivePID, e.ChildPID, e.SlotID = "", 0, 0, slotID
+	})
+	if err := fx.ad.Continue(t.Context(), fx.req); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("got %v, want ErrSessionBusy", err)
+	}
+	fx.assertUntouched(t)
+	fx.assertNoContinuationSlot(t)
+}

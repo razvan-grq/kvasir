@@ -35,7 +35,7 @@ func TestReadAttemptReturnsStartAndOutcome(t *testing.T) {
 	repo := newRepoWithKvasir(t)
 	s := writeSampleStart(t, repo)
 	o := sampleOutcome()
-	o.ExitCode = intPtr(0)
+	o.ExitCode = new(0)
 	if err := execution.WriteOutcome(repo, o); err != nil {
 		t.Fatalf("WriteOutcome: %v", err)
 	}
@@ -80,7 +80,7 @@ func seedDistinctAttempts(t *testing.T, repo string) {
 		}
 		o := sampleOutcome()
 		o.Attempt = attempt
-		o.ExitCode = intPtr(attempt)
+		o.ExitCode = new(attempt)
 		if attempt == 11 {
 			o.ExitCode = nil
 		}
@@ -100,7 +100,7 @@ func seedDistinctAttempts(t *testing.T, repo string) {
 
 func assertDistinctAttempts(t *testing.T, repo string) {
 	t.Helper()
-	assertCompleteExit(t, repo, 1, intPtr(1))
+	assertCompleteExit(t, repo, 1, new(1))
 	a2, err := execution.ReadAttempt(repo, sampleUUID1, 2)
 	if err != nil || a2.Complete() || a2.Outcome != nil {
 		t.Fatalf("attempt 2 should be unknown: %+v err=%v", a2, err)
@@ -460,7 +460,7 @@ func writeAttemptPair(t *testing.T, repo string, i int) {
 	}
 	o := sampleOutcome()
 	o.InvocationID = s.InvocationID
-	o.ExitCode = intPtr(i)
+	o.ExitCode = new(i)
 	if err := execution.WriteOutcome(repo, o); err != nil {
 		t.Errorf("WriteOutcome %d: %v", i, err)
 	}

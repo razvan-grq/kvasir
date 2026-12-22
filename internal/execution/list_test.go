@@ -22,10 +22,6 @@ const (
 	listSecret        = "TOP_SECRET_SENTINEL_9f8a7b"
 )
 
-func i64p(v int64) *int64 { return &v }
-
-func f64p(v float64) *float64 { return &v }
-
 func listStart(id string, attempt int, ts int64) execution.Start {
 	return execution.Start{
 		InvocationID:   id,
@@ -178,14 +174,14 @@ func seedMixedLedger(t *testing.T, repo string) {
 		Provider:                 execution.UsageProviderClaude,
 		Coverage:                 execution.CoverageComplete,
 		Attribution:              execution.AttributionTurn,
-		InputTokens:              i64p(0),
-		OutputTokens:             i64p(10),
-		CachedInputTokens:        i64p(0),
-		CacheCreationInputTokens: i64p(0),
-		ReportedCostUSD:          f64p(0),
+		InputTokens:              new(int64(0)),
+		OutputTokens:             new(int64(10)),
+		CachedInputTokens:        new(int64(0)),
+		CacheCreationInputTokens: new(int64(0)),
+		ReportedCostUSD:          new(float64(0)),
 		ObservedEvents:           1,
 	}
-	if err := execution.WriteOutcomeWithUsage(repo, listOutcome(listUUIDWithDashA, 2, 310, intPtr(0), execution.ResultCompletedTransition), u2); err != nil {
+	if err := execution.WriteOutcomeWithUsage(repo, listOutcome(listUUIDWithDashA, 2, 310, new(0), execution.ResultCompletedTransition), u2); err != nil {
 		t.Fatal(err)
 	}
 	// Earlier start with unknown completion (no outcome).
@@ -203,7 +199,7 @@ func seedMixedLedger(t *testing.T, repo string) {
 		Attribution:    execution.AttributionUnknown,
 		ObservedEvents: 0,
 	}
-	if err := execution.WriteOutcomeWithUsage(repo, listOutcome(listUUID3, math.MaxInt, 410, intPtr(0), execution.ResultCompletedTransition), u3); err != nil {
+	if err := execution.WriteOutcomeWithUsage(repo, listOutcome(listUUID3, math.MaxInt, 410, new(0), execution.ResultCompletedTransition), u3); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -394,7 +390,7 @@ func TestListAttemptsConcurrentPublication(t *testing.T) {
 				return
 			}
 			if i%2 == 0 {
-				if err := execution.WriteOutcome(repo, listOutcome(id, 1, int64(i+100), intPtr(0), execution.ResultCompletedTransition)); err != nil {
+				if err := execution.WriteOutcome(repo, listOutcome(id, 1, int64(i+100), new(0), execution.ResultCompletedTransition)); err != nil {
 					errCh <- err
 					return
 				}

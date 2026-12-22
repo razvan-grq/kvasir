@@ -1,9 +1,9 @@
 package session
 
-// Inputs are synthetic. Cross-provider envelopes and wrappers reuse r2uProviders
-// and r2uWrappers from review_usage_r2_test.go.
+// Inputs are synthetic.
 
 import (
+	"encoding/json/v2"
 	"strings"
 	"testing"
 )
@@ -219,11 +219,11 @@ func TestExtractServedIdentityUnsupportedSources(t *testing.T) {
 			assertIdentityUnknown(t, provider, identityClaudeTop)
 		})
 	}
-	for _, p := range r2uProviders() {
-		t.Run(p.name+" output", func(t *testing.T) {
-			raw := `{"model":"claude-opus-5-6",` + p.top[1:]
-			assertIdentityUnknown(t, p.name, raw)
-			if p.name != "claude" {
+	for name, top := range providerEnvelopes {
+		t.Run(name+" output", func(t *testing.T) {
+			raw := `{"model":"claude-opus-5-6",` + top[1:]
+			assertIdentityUnknown(t, name, raw)
+			if name != "claude" {
 				assertIdentityUnknown(t, "claude", raw)
 			}
 		})
@@ -233,12 +233,79 @@ func TestExtractServedIdentityUnsupportedSources(t *testing.T) {
 // A result envelope quoted or wrapped inside other output never counts, and the
 // wrapper does not let a following envelope through as part of a mixed stream.
 func TestExtractServedIdentityChildRecordsNeverCount(t *testing.T) {
-	for _, w := range r2uWrappers() {
+	for _, w := range childWrappers() {
 		t.Run(w.name, func(t *testing.T) {
 			wrapped := w.build(t, identityClaudeTop)
 			assertIdentityUnknown(t, "claude", wrapped)
 			assertIdentityUnknown(t, "claude", wrapped+"\n"+identityClaudeTop)
 			assertIdentityUnknown(t, "claude", identityClaudeTop+"\n"+wrapped)
 		})
+	}
+}
+
+// providerEnvelopes holds one top-level result per provider.
+var providerEnvelopes = map[string]string{
+	"codex":  `{"type":"turn.completed","usage":{"input_tokens":11,"cached_input_tokens":0,"output_tokens":13,"reasoning_output_tokens":0}}`,
+	"claude": `{"type":"result","subtype":"success","is_error":false,"session_id":"sid-raw","model":"model-name","total_cost_usd":0,"usage":{"input_tokens":21,"cache_creation_input_tokens":0,"cache_read_input_tokens":22,"output_tokens":23},"modelUsage":{"model-name":{"inputTokens":7099}}}`,
+	"gemini": `{"conversation_id":"conv-raw","usage":{"input_tokens":31,"output_tokens":32,"cache_read_tokens":0,"thinking_tokens":33,"total_tokens":96}}`,
+}
+
+type childWrapper struct {
+	name  string
+	build func(t *testing.T, child string) string
+}
+
+func quoteJSON(t *testing.T, s string) string {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func childWrappers() []childWrapper {
+	deepOpen, deepClose := strings.Repeat("[", 80), strings.Repeat("]", 80)
+	return []childWrapper{
+		{"multiline array", func(_ *testing.T, c string) string { return "[\n" + c + ",\n  " + c + "\n]" }},
+		{"single-line array", func(_ *testing.T, c string) string { return "[" + c + "," + c + "]" }},
+		{"indented multiline array", func(_ *testing.T, c string) string { return "  [\n    " + c + "\n  ]" }},
+		{"deep multiline array", func(_ *testing.T, c string) string { return deepOpen + "\n" + c + "\n" + deepClose }},
+		{"multiline wrapping object", func(_ *testing.T, c string) string {
+			return `{"type":"wrapper","events":[` + "\n" + c + ",\n" + c + "\n]}"
+		}},
+		{"wrapping object member value", func(_ *testing.T, c string) string { return `{"child":` + "\n" + c + "\n}" }},
+		{"turn.completed envelope wrapping child", func(_ *testing.T, c string) string {
+			return `{"type":"turn.completed","session_id":"w","children":[` + "\n" + c + "\n]}"
+		}},
+		{"result envelope wrapping child", func(_ *testing.T, c string) string {
+			return `{"type":"result","conversation_id":"w","children":[` + "\n" + c + "\n]}"
+		}},
+		{"turn.completed envelope nesting child", func(_ *testing.T, c string) string {
+			return `{"type":"turn.completed","session_id":"w","item":` + c + `}`
+		}},
+		{"result envelope nesting child", func(_ *testing.T, c string) string {
+			return `{"type":"result","conversation_id":"w","item":` + c + `}`
+		}},
+		{"embedded string", func(t *testing.T, c string) string {
+			return `{"type":"item.completed","item":{"type":"command_execution","aggregated_output":` + quoteJSON(t, c+"\n"+c) + `}}`
+		}},
+		{"prefixed log line", func(_ *testing.T, c string) string { return "tool output: " + c }},
+		{"truncated wrapping object", func(_ *testing.T, c string) string {
+			return `{"type":"wrapper","events":[` + "\n" + c + ",\n" + c + "\n"
+		}},
+		{"truncated multiline array", func(_ *testing.T, c string) string { return "[\n" + c + ",\n" + c + ",\n" }},
+		{"malformed wrapping object", func(_ *testing.T, c string) string {
+			return `{"events":[` + "\n" + c + ",\n" + "not json at all\n" + c + "\n]}"
+		}},
+		{"malformed multiline array", func(_ *testing.T, c string) string { return "[\n" + c + ",\n" + "oops,\n" + c + "\n]" }},
+		{"unterminated string wrapper", func(_ *testing.T, c string) string {
+			return `{"note":"unterminated` + "\n" + c + "\n" + `"}`
+		}},
+		{"text-prefixed wrapper", func(_ *testing.T, c string) string {
+			return "payload = {\n" + `"events": [` + "\n" + c + "\n]}"
+		}},
+		{"array closed then child on same line", func(_ *testing.T, c string) string { return "[\n" + c + "\n] " + c }},
+		{"two objects on one line", func(_ *testing.T, c string) string { return `{"type":"x"}` + c }},
 	}
 }

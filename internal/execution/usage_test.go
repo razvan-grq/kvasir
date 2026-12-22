@@ -14,9 +14,6 @@ import (
 	"github.com/razvan-grq/kvasir/internal/execution"
 )
 
-func i64Ptr(v int64) *int64     { return &v }
-func f64Ptr(v float64) *float64 { return &v }
-
 var expectedUsageJSONKeys = []string{
 	"attribution",
 	"cache_creation_input_tokens",
@@ -41,10 +38,10 @@ func TestWriteOutcomeWithUsageSchemaAndExplicitZeroVsUnknown(t *testing.T) {
 		Provider:          execution.UsageProviderCodex,
 		Coverage:          execution.CoverageComplete,
 		Attribution:       execution.AttributionTurn,
-		InputTokens:       i64Ptr(0),
-		OutputTokens:      i64Ptr(12),
-		CachedInputTokens: i64Ptr(0),
-		ReasoningTokens:   i64Ptr(math.MaxInt64),
+		InputTokens:       new(int64(0)),
+		OutputTokens:      new(int64(12)),
+		CachedInputTokens: new(int64(0)),
+		ReasoningTokens:   new(int64(math.MaxInt64)),
 		ObservedEvents:    1,
 		RejectedEvents:    0,
 	}
@@ -135,7 +132,7 @@ func TestWriteOutcomeV1AndV2Immutability(t *testing.T) {
 		Provider:       execution.UsageProviderGemini,
 		Coverage:       execution.CoveragePartial,
 		Attribution:    execution.AttributionTurn,
-		TotalTokens:    i64Ptr(42),
+		TotalTokens:    new(int64(42)),
 		ObservedEvents: 1,
 	}
 	if err := execution.WriteOutcomeWithUsage(repo, o, u); err != nil {
@@ -159,25 +156,25 @@ func TestWriteOutcomeWithUsageRejectsInvalidValuesAndConsistency(t *testing.T) {
 		"unknown provider":         {Provider: "other", Coverage: execution.CoverageUnknown, Attribution: execution.AttributionUnknown},
 		"unknown coverage":         {Provider: execution.UsageProviderCodex, Coverage: "bad", Attribution: execution.AttributionUnknown},
 		"unknown attribution":      {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageUnknown, Attribution: "bad"},
-		"negative token":           {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(-1), ObservedEvents: 1},
-		"negative cost":            {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(-0.1), ObservedEvents: 1},
-		"negative zero cost":       {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(negZero), ObservedEvents: 1},
-		"nan cost":                 {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(math.NaN()), ObservedEvents: 1},
-		"inf cost":                 {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(math.Inf(1)), ObservedEvents: 1},
-		"codex with total_tokens":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, TotalTokens: i64Ptr(1), ObservedEvents: 1},
-		"codex with cost":          {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(1), ObservedEvents: 1},
-		"claude with thinking":     {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReasoningTokens: i64Ptr(1), ObservedEvents: 1},
-		"gemini with cost":         {Provider: execution.UsageProviderGemini, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: f64Ptr(0), ObservedEvents: 1},
-		"gemini with cache create": {Provider: execution.UsageProviderGemini, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, CacheCreationInputTokens: i64Ptr(0), ObservedEvents: 1},
-		"unknown with counter":     {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageUnknown, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(0), ObservedEvents: 1},
+		"negative token":           {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: new(int64(-1)), ObservedEvents: 1},
+		"negative cost":            {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(-0.1)), ObservedEvents: 1},
+		"negative zero cost":       {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(negZero)), ObservedEvents: 1},
+		"nan cost":                 {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(math.NaN())), ObservedEvents: 1},
+		"inf cost":                 {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(math.Inf(1))), ObservedEvents: 1},
+		"codex with total_tokens":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, TotalTokens: new(int64(1)), ObservedEvents: 1},
+		"codex with cost":          {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(1)), ObservedEvents: 1},
+		"claude with thinking":     {Provider: execution.UsageProviderClaude, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReasoningTokens: new(int64(1)), ObservedEvents: 1},
+		"gemini with cost":         {Provider: execution.UsageProviderGemini, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ReportedCostUSD: new(float64(0)), ObservedEvents: 1},
+		"gemini with cache create": {Provider: execution.UsageProviderGemini, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, CacheCreationInputTokens: new(int64(0)), ObservedEvents: 1},
+		"unknown with counter":     {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageUnknown, Attribution: execution.AttributionTurn, InputTokens: new(int64(0)), ObservedEvents: 1},
 		"partial without counter":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, ObservedEvents: 1},
-		"complete missing fields":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageComplete, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(1), ObservedEvents: 1},
-		"complete with rejected":   {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageComplete, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(1), OutputTokens: i64Ptr(1), CachedInputTokens: i64Ptr(0), ReasoningTokens: i64Ptr(0), ObservedEvents: 1, RejectedEvents: 1},
-		"multi event unambiguous":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(1), ObservedEvents: 2},
-		"zero events with partial": {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: i64Ptr(1), ObservedEvents: 0},
+		"complete missing fields":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageComplete, Attribution: execution.AttributionTurn, InputTokens: new(int64(1)), ObservedEvents: 1},
+		"complete with rejected":   {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageComplete, Attribution: execution.AttributionTurn, InputTokens: new(int64(1)), OutputTokens: new(int64(1)), CachedInputTokens: new(int64(0)), ReasoningTokens: new(int64(0)), ObservedEvents: 1, RejectedEvents: 1},
+		"multi event unambiguous":  {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: new(int64(1)), ObservedEvents: 2},
+		"zero events with partial": {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionTurn, InputTokens: new(int64(1)), ObservedEvents: 0},
 		"negative observed events": {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageUnknown, Attribution: execution.AttributionUnknown, ObservedEvents: -1},
 		"negative rejected events": {Provider: execution.UsageProviderCodex, Coverage: execution.CoverageUnknown, Attribution: execution.AttributionUnknown, RejectedEvents: -1},
-		"one event unknown attrib": {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionUnknown, InputTokens: i64Ptr(1), ObservedEvents: 1},
+		"one event unknown attrib": {Provider: execution.UsageProviderCodex, Coverage: execution.CoveragePartial, Attribution: execution.AttributionUnknown, InputTokens: new(int64(1)), ObservedEvents: 1},
 	}
 	for name, u := range cases {
 		t.Run(name, func(t *testing.T) {

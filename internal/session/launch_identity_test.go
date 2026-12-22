@@ -72,21 +72,3 @@ func TestLaunchIdentityWithholdsUnsafeRequests(t *testing.T) {
 		t.Error("unsafe launch settings reached the start record")
 	}
 }
-
-func assertReportedClaudeModel(t *testing.T, got r2uRun, sessionID string) {
-	t.Helper()
-	if v, ok := r2uFirstNumber(t, got.outcome, "schema_version"); !ok || v != "3" {
-		t.Fatalf("expected a v3 outcome, got %s", got.outcome)
-	}
-	obs := got.attempt.ObservedIdentity
-	if obs == nil || obs.ServedModel == nil || *obs.ServedModel != "claude-opus-5-6" ||
-		obs.ServedModelRevision != nil || obs.InferenceProvider != nil {
-		t.Fatal("expected only the explicitly reported served model")
-	}
-	raw := []string{sessionID, "session_id", "modelUsage", "inputTokens", "outputTokens"}
-	assertNoForbiddenSubstrings(t, "outcome", got.outcome, raw)
-	assertNoForbiddenSubstrings(t, "start", got.start, raw)
-	assertNoForbiddenSubstrings(t, "start", got.start, []string{
-		"claude-opus-5-6", "served_model", "model_revision", "inference_provider",
-	})
-}

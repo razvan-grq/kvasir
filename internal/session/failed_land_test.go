@@ -46,7 +46,7 @@ func TestOwnerLandWakeUsesIntegrationHead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wake := ev
 			wake.Type, wake.FailedLandCommit = tc.typ, tc.hint
-			ad, _, _ := r3OwnerAdapter(t, redLandSnap(tc.head))
+			ad, _, _ := newOwnerFixture(t, redLandSnap(tc.head))
 			fr := &fakeRunner{results: []ExecResult{{Started: true}}}
 			ad.runner = fr
 			if err := ad.HandleWake(t.Context(), wake); !errors.Is(err, tc.want) || len(fr.calls) != tc.runs {
@@ -100,7 +100,7 @@ func TestOwnerLandReadyBindsTestedHead(t *testing.T) {
 			}
 			wake := ev
 			wake.TestedCommit = tc.hint
-			ad, sb, reg := r3OwnerAdapter(t, tc.first, fixed)
+			ad, sb, reg := newOwnerFixture(t, tc.first, fixed)
 			fr := &fakeRunner{results: []ExecResult{{Started: true}}}
 			ad.runner = fr
 			var want error
@@ -136,7 +136,7 @@ func TestOwnerLandHeadBecomesUnreadable(t *testing.T) {
 		{"after_exit", []bus.Snapshot{red, red, unreadable}, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ad, _, reg := r3OwnerAdapter(t, tc.snaps...)
+			ad, _, reg := newOwnerFixture(t, tc.snaps...)
 			fr := &fakeRunner{results: []ExecResult{{Started: true}}}
 			ad.runner = fr
 			err := ad.HandleWake(t.Context(), ev)
@@ -194,4 +194,17 @@ func TestOwnerPromptGuidesFailedLand(t *testing.T) {
 	if !ok || strings.Contains(prompt, guidance) || strings.Contains(prompt, string(redMerge)) {
 		t.Fatalf("corrected failure must not be reported as current: ok=%v\n%s", ok, prompt)
 	}
+}
+
+func newOwnerFixture(t *testing.T, snaps ...bus.Snapshot) (*WorkerAdapter, *seqBus, *Registry) {
+	t.Helper()
+	sb := &seqBus{
+		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
+			"gemini": {MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-model", Effort: "low"}}},
+		}}, snap: snaps[0]},
+		snaps: snaps,
+	}
+	ad, _, reg := setupAdapter(t, &sb.fakeBus, &fakeRunner{}, "gemini")
+	ad.bus = sb
+	return ad, sb, reg
 }

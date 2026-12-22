@@ -27,24 +27,22 @@ const (
 	identitySecret = "SECRET_IDENTITY_SENTINEL_4a7e9c"
 )
 
-func strPtr(s string) *string { return &s }
-
 func sampleLaunchIdentity() execution.LaunchIdentity {
 	return execution.LaunchIdentity{
 		Harness:        execution.HarnessAgy,
 		Executor:       "wake-worker",
 		SessionMode:    execution.SessionModeFresh,
-		PromptSHA256:   strPtr(sampleSHA1),
-		AgentsMDSHA256: strPtr(sampleSHA2),
-		GuideMDSHA256:  strPtr(sampleSHA3),
+		PromptSHA256:   new(sampleSHA1),
+		AgentsMDSHA256: new(sampleSHA2),
+		GuideMDSHA256:  new(sampleSHA3),
 	}
 }
 
 func sampleObservedIdentity() execution.ObservedIdentity {
 	return execution.ObservedIdentity{
-		ServedModel:         strPtr("gemini-2.5-pro-preview"),
-		ServedModelRevision: strPtr("2025-11-01"),
-		InferenceProvider:   strPtr("google-vertex"),
+		ServedModel:         new("gemini-2.5-pro-preview"),
+		ServedModelRevision: new("2025-11-01"),
+		InferenceProvider:   new("google-vertex"),
 	}
 }
 
@@ -53,11 +51,11 @@ func sampleClaudeUsage() execution.Usage {
 		Provider:                 execution.UsageProviderClaude,
 		Coverage:                 execution.CoverageComplete,
 		Attribution:              execution.AttributionTurn,
-		InputTokens:              i64Ptr(10),
-		OutputTokens:             i64Ptr(20),
-		CachedInputTokens:        i64Ptr(0),
-		CacheCreationInputTokens: i64Ptr(5),
-		ReportedCostUSD:          f64Ptr(0),
+		InputTokens:              new(int64(10)),
+		OutputTokens:             new(int64(20)),
+		CachedInputTokens:        new(int64(0)),
+		CacheCreationInputTokens: new(int64(5)),
+		ReportedCostUSD:          new(float64(0)),
 		ObservedEvents:           1,
 		RejectedEvents:           0,
 	}
@@ -193,7 +191,7 @@ func TestWriteStartWithIdentityAllVariantsAndZeroVsUnknown(t *testing.T) {
 			SessionMode: modes[i],
 		}
 		if i == 0 {
-			id.PromptSHA256 = strPtr(sampleZeroSHA)
+			id.PromptSHA256 = new(sampleZeroSHA)
 		}
 		if i == 1 {
 			s.HandoffID, s.Round, s.Epoch = "", 0, 0
@@ -252,9 +250,9 @@ func testOutcomeV3WithUsage(t *testing.T) {
 	}
 	u := sampleClaudeUsage()
 	obs := execution.ObservedIdentity{
-		ServedModel:         strPtr("anthropic/claude-opus-4-6[1m]"),
-		ServedModelRevision: strPtr("sha256:" + sampleSHA1),
-		InferenceProvider:   strPtr("bedrock"),
+		ServedModel:         new("anthropic/claude-opus-4-6[1m]"),
+		ServedModelRevision: new("sha256:" + sampleSHA1),
+		InferenceProvider:   new("bedrock"),
 	}
 	if err := execution.WriteOutcomeWithIdentity(repo, sampleOutcome(), &u, obs); err != nil {
 		t.Fatalf("WriteOutcomeWithIdentity: %v", err)
@@ -301,9 +299,9 @@ func testOutcomeV3ExplicitUnknown(t *testing.T) {
 	repo := newRepoWithKvasir(t)
 	s := writeSampleStart(t, repo)
 	obs := execution.ObservedIdentity{
-		ServedModel:         strPtr(execution.IdentityUnknown),
-		ServedModelRevision: strPtr(execution.IdentityUnknown),
-		InferenceProvider:   strPtr(execution.IdentityUnknown),
+		ServedModel:         new(execution.IdentityUnknown),
+		ServedModelRevision: new(execution.IdentityUnknown),
+		InferenceProvider:   new(execution.IdentityUnknown),
 	}
 	if err := execution.WriteOutcomeWithIdentity(repo, sampleOutcome(), nil, obs); err != nil {
 		t.Fatalf("WriteOutcomeWithIdentity unknown: %v", err)
@@ -351,17 +349,17 @@ func TestIdentityValidIdentifierFormats(t *testing.T) {
 		name string
 		obs  execution.ObservedIdentity
 	}{
-		{"vendor slash", execution.ObservedIdentity{ServedModel: strPtr("anthropic/claude-opus-4-6")}},
-		{"tag colon", execution.ObservedIdentity{ServedModel: strPtr("qwen2.5:7b")}},
-		{"vertex at", execution.ObservedIdentity{ServedModel: strPtr("claude-sonnet-4@20250514")}},
-		{"context bracket", execution.ObservedIdentity{ServedModel: strPtr("claude-opus-4[1m]")}},
-		{"bedrock compound", execution.ObservedIdentity{ServedModel: strPtr("anthropic.claude-sonnet-4-20250514-v1:0")}},
-		{"semver rev", execution.ObservedIdentity{ServedModelRevision: strPtr("v1.2.3-rc_1")}},
-		{"digest rev", execution.ObservedIdentity{ServedModelRevision: strPtr("sha256:" + sampleSHA1)}},
-		{"provider hyphen", execution.ObservedIdentity{InferenceProvider: strPtr("azure-openai")}},
-		{"max len model", execution.ObservedIdentity{ServedModel: strPtr(strings.Repeat("a", 128))}},
-		{"max len rev", execution.ObservedIdentity{ServedModelRevision: strPtr(strings.Repeat("b", 128))}},
-		{"max len provider", execution.ObservedIdentity{InferenceProvider: strPtr(strings.Repeat("c", 64))}},
+		{"vendor slash", execution.ObservedIdentity{ServedModel: new("anthropic/claude-opus-4-6")}},
+		{"tag colon", execution.ObservedIdentity{ServedModel: new("qwen2.5:7b")}},
+		{"vertex at", execution.ObservedIdentity{ServedModel: new("claude-sonnet-4@20250514")}},
+		{"context bracket", execution.ObservedIdentity{ServedModel: new("claude-opus-4[1m]")}},
+		{"bedrock compound", execution.ObservedIdentity{ServedModel: new("anthropic.claude-sonnet-4-20250514-v1:0")}},
+		{"semver rev", execution.ObservedIdentity{ServedModelRevision: new("v1.2.3-rc_1")}},
+		{"digest rev", execution.ObservedIdentity{ServedModelRevision: new("sha256:" + sampleSHA1)}},
+		{"provider hyphen", execution.ObservedIdentity{InferenceProvider: new("azure-openai")}},
+		{"max len model", execution.ObservedIdentity{ServedModel: new(strings.Repeat("a", 128))}},
+		{"max len rev", execution.ObservedIdentity{ServedModelRevision: new(strings.Repeat("b", 128))}},
+		{"max len provider", execution.ObservedIdentity{InferenceProvider: new(strings.Repeat("c", 64))}},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -475,7 +473,7 @@ func TestIdentityConcurrentWritersSingleWinner(t *testing.T) {
 	}
 	close(gate)
 	wg.Wait()
-	assertSingleWinner(t, startErrs)
+	assertSingleWinner(t, startErrs, execution.ErrStartExists)
 
 	outGate := make(chan struct{})
 	outErrs := make([]error, writers)
@@ -496,7 +494,7 @@ func TestIdentityConcurrentWritersSingleWinner(t *testing.T) {
 	}
 	close(outGate)
 	wg.Wait()
-	assertSingleOutcomeWinner(t, outErrs)
+	assertSingleWinner(t, outErrs, execution.ErrOutcomeExists)
 	assertNoTempFiles(t, repo)
 }
 
@@ -516,12 +514,12 @@ func TestWriteStartWithIdentityRejectsInvalidAndWritesNothing(t *testing.T) {
 		"secret executor":      {Harness: execution.HarnessClaude, Executor: identitySecret + "!", SessionMode: execution.SessionModeFresh},
 		"empty session mode":   {Harness: execution.HarnessClaude, Executor: "local"},
 		"uppercase mode":       {Harness: execution.HarnessClaude, Executor: "local", SessionMode: "FRESH"},
-		"empty prompt sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: strPtr("")},
-		"short prompt sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: strPtr(sampleSHA1[:63])},
-		"long prompt sha":      {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: strPtr(sampleSHA1 + "a")},
-		"upper agents sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, AgentsMDSHA256: strPtr(strings.ToUpper(sampleSHA2))},
-		"prefixed guide sha":   {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, GuideMDSHA256: strPtr("sha256:" + sampleSHA3)},
-		"nonhex prompt sha":    {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: strPtr("g" + sampleSHA1[1:])},
+		"empty prompt sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: new("")},
+		"short prompt sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: new(sampleSHA1[:63])},
+		"long prompt sha":      {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: new(sampleSHA1 + "a")},
+		"upper agents sha":     {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, AgentsMDSHA256: new(strings.ToUpper(sampleSHA2))},
+		"prefixed guide sha":   {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, GuideMDSHA256: new("sha256:" + sampleSHA3)},
+		"nonhex prompt sha":    {Harness: execution.HarnessClaude, Executor: "local", SessionMode: execution.SessionModeFresh, PromptSHA256: new("g" + sampleSHA1[1:])},
 	}
 	for name, id := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -542,39 +540,39 @@ func TestWriteStartWithIdentityRejectsInvalidAndWritesNothing(t *testing.T) {
 
 func TestWriteOutcomeWithIdentityRejectsInvalidAndWritesNothing(t *testing.T) {
 	cases := map[string]execution.ObservedIdentity{
-		"empty model":         {ServedModel: strPtr("")},
-		"empty rev":           {ServedModelRevision: strPtr("")},
-		"empty provider":      {InferenceProvider: strPtr("")},
-		"cap unknown model":   {ServedModel: strPtr("UNKNOWN")},
-		"cap unknown rev":     {ServedModelRevision: strPtr("Unknown")},
-		"cap unknown prov":    {InferenceProvider: strPtr("UNKNOWN")},
-		"abs path model":      {ServedModel: strPtr("/etc/passwd")},
-		"rel path model":      {ServedModel: strPtr("./model")},
-		"dotdot model":        {ServedModel: strPtr("a/../b")},
-		"dot slash model":     {ServedModel: strPtr("a/./b")},
-		"url model":           {ServedModel: strPtr("https://evil.com/m")},
-		"single slash url":    {ServedModel: strPtr("https:/evil.com")},
-		"win path model":      {ServedModel: strPtr(`C:\models\x`)},
-		"trailing slash":      {ServedModel: strPtr("anthropic/")},
-		"trailing colon":      {ServedModel: strPtr("qwen2.5:")},
-		"trailing at":         {ServedModel: strPtr("model@")},
-		"double colon rev":    {ServedModelRevision: strPtr("a::b")},
-		"space prompt model":  {ServedModel: strPtr("hello world")},
-		"newline model":       {ServedModel: strPtr("model\n")},
-		"ansi secret model":   {ServedModel: strPtr(identitySecret + "\x1b[31m")},
-		"uuid model":          {ServedModel: strPtr(sampleUUID1)},
-		"uuid rev":            {ServedModelRevision: strPtr(sampleUUID2)},
-		"uuid provider":       {InferenceProvider: strPtr(sampleUUID1)},
-		"slash in rev":        {ServedModelRevision: strPtr("a/b")},
-		"at in rev":           {ServedModelRevision: strPtr("a@b")},
-		"bracket in rev":      {ServedModelRevision: strPtr("a[b]")},
-		"colon in provider":   {InferenceProvider: strPtr("a:b")},
-		"slash in provider":   {InferenceProvider: strPtr("a/b")},
-		"model too long":      {ServedModel: strPtr(strings.Repeat("a", 129))},
-		"rev too long":        {ServedModelRevision: strPtr(strings.Repeat("b", 129))},
-		"provider too long":   {InferenceProvider: strPtr(strings.Repeat("c", 65))},
-		"leading dash model":  {ServedModel: strPtr("-model")},
-		"leading under model": {ServedModel: strPtr("_model")},
+		"empty model":         {ServedModel: new("")},
+		"empty rev":           {ServedModelRevision: new("")},
+		"empty provider":      {InferenceProvider: new("")},
+		"cap unknown model":   {ServedModel: new("UNKNOWN")},
+		"cap unknown rev":     {ServedModelRevision: new("Unknown")},
+		"cap unknown prov":    {InferenceProvider: new("UNKNOWN")},
+		"abs path model":      {ServedModel: new("/etc/passwd")},
+		"rel path model":      {ServedModel: new("./model")},
+		"dotdot model":        {ServedModel: new("a/../b")},
+		"dot slash model":     {ServedModel: new("a/./b")},
+		"url model":           {ServedModel: new("https://evil.com/m")},
+		"single slash url":    {ServedModel: new("https:/evil.com")},
+		"win path model":      {ServedModel: new(`C:\models\x`)},
+		"trailing slash":      {ServedModel: new("anthropic/")},
+		"trailing colon":      {ServedModel: new("qwen2.5:")},
+		"trailing at":         {ServedModel: new("model@")},
+		"double colon rev":    {ServedModelRevision: new("a::b")},
+		"space prompt model":  {ServedModel: new("hello world")},
+		"newline model":       {ServedModel: new("model\n")},
+		"ansi secret model":   {ServedModel: new(identitySecret + "\x1b[31m")},
+		"uuid model":          {ServedModel: new(sampleUUID1)},
+		"uuid rev":            {ServedModelRevision: new(sampleUUID2)},
+		"uuid provider":       {InferenceProvider: new(sampleUUID1)},
+		"slash in rev":        {ServedModelRevision: new("a/b")},
+		"at in rev":           {ServedModelRevision: new("a@b")},
+		"bracket in rev":      {ServedModelRevision: new("a[b]")},
+		"colon in provider":   {InferenceProvider: new("a:b")},
+		"slash in provider":   {InferenceProvider: new("a/b")},
+		"model too long":      {ServedModel: new(strings.Repeat("a", 129))},
+		"rev too long":        {ServedModelRevision: new(strings.Repeat("b", 129))},
+		"provider too long":   {InferenceProvider: new(strings.Repeat("c", 65))},
+		"leading dash model":  {ServedModel: new("-model")},
+		"leading under model": {ServedModel: new("_model")},
 	}
 	for name, obs := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -699,6 +697,9 @@ func TestReadAndListRejectMalformedAndCrossVersionIdentityRecords(t *testing.T) 
 		"v2 wrong harness type":     strings.Replace(validStartV2, `"harness":"agy"`, `"harness":1`, 1),
 		"v2 null executor":          strings.Replace(validStartV2, `"executor":"wake-worker"`, `"executor":null`, 1),
 		"v2 bad prompt type":        strings.Replace(validStartV2, `"prompt_sha256":null`, `"prompt_sha256":123`, 1),
+		"v2 launch id not object":   strings.Replace(validStartV2, `"launch_identity":{`, `"launch_identity":[],"x":{`, 1),
+		"v2 missing guide sha":      strings.Replace(validStartV2, `,"guide_md_sha256":null`, "", 1),
+		"v2 renamed guide sha":      strings.Replace(validStartV2, `"guide_md_sha256"`, `"`+identitySecret+`"`, 1),
 		"v2 bad prompt sha":         strings.Replace(validStartV2, `"prompt_sha256":null`, `"prompt_sha256":"`+identitySecret+`"`, 1),
 		"v2 family as harness":      strings.Replace(validStartV2, `"harness":"agy"`, `"harness":"gemini"`, 1),
 		"v2 frac schema ver":        strings.Replace(validStartV2, `"schema_version":2`, `"schema_version":2.0`, 1),
@@ -740,6 +741,10 @@ func TestReadAndListRejectMalformedAndCrossVersionIdentityRecords(t *testing.T) 
 		"v3 unicode dup observed":   strings.Replace(validOutV3, `"served_model":"gemini-2.5-pro"`, `"\u0073erved_model":"gemini-2.5-pro","served_model":"other"`, 1),
 		"v3 noncanonical key":       strings.Replace(validOutV3, `"served_model"`, `"servedModel"`, 1),
 		"v3 wrong model type":       strings.Replace(validOutV3, `"served_model":"gemini-2.5-pro"`, `"served_model":true`, 1),
+		"v3 renamed provider":       strings.Replace(validOutV3, `"inference_provider"`, `"`+identitySecret+`"`, 1),
+		"v3 null started":           strings.Replace(validOutV3, `"started":true`, `"started":null`, 1),
+		"v3 null session_lost":      strings.Replace(validOutV3, `"session_lost":false`, `"session_lost":null`, 1),
+		"v3 bad exit_code type":     strings.Replace(validOutV3, `"exit_code":0`, `"exit_code":"0"`, 1),
 		"v3 empty model":            strings.Replace(validOutV3, `"served_model":"gemini-2.5-pro"`, `"served_model":""`, 1),
 		"v3 secret path model":      strings.Replace(validOutV3, `"served_model":"gemini-2.5-pro"`, `"served_model":"/tmp/`+identitySecret+`"`, 1),
 		"v3 frac schema ver":        strings.Replace(validOutV3, `"schema_version":3`, `"schema_version":3.0`, 1),
@@ -766,6 +771,10 @@ func TestReadAndListRejectMalformedAndCrossVersionIdentityRecords(t *testing.T) 
 
 func assertSafeLedgerErrContainsNoSecret(t *testing.T, repo, label string) {
 	t.Helper()
+	_, readErr := execution.ReadAttempt(repo, sampleUUID1, 1)
+	if readErr != nil && strings.Contains(readErr.Error(), identitySecret) {
+		t.Fatalf("%s: ReadAttempt error leaked secret: %q", label, readErr.Error())
+	}
 	_, err := execution.ListAttempts(repo)
 	if !errors.Is(err, execution.ErrInvalidLedger) {
 		t.Fatalf("%s: ListAttempts err = %v, want ErrInvalidLedger", label, err)
@@ -797,7 +806,7 @@ func seedIdentityMix(t *testing.T, repo string) {
 		return s
 	}
 	mkOut := func(s execution.Start) execution.Outcome {
-		return listOutcome(s.InvocationID, s.Attempt, s.StartedAtNS+50, intPtr(0), execution.ResultCompletedTransition)
+		return listOutcome(s.InvocationID, s.Attempt, s.StartedAtNS+50, new(0), execution.ResultCompletedTransition)
 	}
 	li := sampleLaunchIdentity()
 	obs := sampleObservedIdentity()
@@ -964,11 +973,11 @@ func assertDisallowedObservedField(t *testing.T, field, val string) {
 func observedWithField(field, val string) execution.ObservedIdentity {
 	switch field {
 	case "served_model":
-		return execution.ObservedIdentity{ServedModel: strPtr(val)}
+		return execution.ObservedIdentity{ServedModel: new(val)}
 	case "served_model_revision":
-		return execution.ObservedIdentity{ServedModelRevision: strPtr(val)}
+		return execution.ObservedIdentity{ServedModelRevision: new(val)}
 	default:
-		return execution.ObservedIdentity{InferenceProvider: strPtr(val)}
+		return execution.ObservedIdentity{InferenceProvider: new(val)}
 	}
 }
 
@@ -1017,9 +1026,9 @@ func testLegitimateIdentityValuesAllowed(t *testing.T) {
 		o := sampleOutcome()
 		o.InvocationID = s.InvocationID
 		obs := execution.ObservedIdentity{
-			ServedModel:         strPtr(tc.model),
-			ServedModelRevision: strPtr(tc.rev),
-			InferenceProvider:   strPtr(tc.provider),
+			ServedModel:         new(tc.model),
+			ServedModelRevision: new(tc.rev),
+			InferenceProvider:   new(tc.provider),
 		}
 		mustWrite(t, execution.WriteOutcomeWithIdentity(repo, o, nil, obs))
 		got, err := execution.ReadAttempt(repo, s.InvocationID, s.Attempt)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -283,7 +284,7 @@ func TestWriteStartConcurrentWritersSingleWinner(t *testing.T) {
 	close(gate)
 	wg.Wait()
 
-	winnerIdx := assertSingleWinner(t, errs)
+	winnerIdx := assertSingleWinner(t, errs, execution.ErrStartExists)
 	data, err := os.ReadFile(startPath(repo, sampleUUID1, 1))
 	if err != nil {
 		t.Fatalf("read winning file: %v", err)
@@ -300,24 +301,26 @@ func TestWriteStartConcurrentWritersSingleWinner(t *testing.T) {
 	assertNoTempFiles(t, repo)
 }
 
-func assertSingleWinner(t *testing.T, errs []error) int {
+// assertSingleWinner wants one nil error and returns its index. Every other error must match exists.
+func assertSingleWinner(t *testing.T, errs []error, exists error) int {
 	t.Helper()
-	winners := 0
-	winnerIdx := -1
+	winner := slices.Index(errs, nil)
 	for i, err := range errs {
-		if err == nil {
-			winners++
-			winnerIdx = i
-			continue
-		}
-		if !errors.Is(err, execution.ErrStartExists) || !errors.Is(err, os.ErrExist) {
-			t.Errorf("loser[%d] err = %v, want ErrStartExists and os.ErrExist", i, err)
+		if i != winner && (!errors.Is(err, exists) || !errors.Is(err, os.ErrExist)) {
+			t.Errorf("writer %d err = %v, want one winner and otherwise %v", i, err, exists)
 		}
 	}
-	if winners != 1 {
-		t.Fatalf("winners = %d, want exactly 1", winners)
+	if winner < 0 {
+		t.Fatal("no writer won")
 	}
-	return winnerIdx
+	return winner
+}
+
+func assertUnchanged(t *testing.T, label string, before, after map[string]string) {
+	t.Helper()
+	if !maps.Equal(before, after) {
+		t.Fatalf("%s changed:\nbefore=%v\nafter=%v", label, before, after)
+	}
 }
 
 func TestWriteStartConcurrentReaderNeverSeesPartial(t *testing.T) {

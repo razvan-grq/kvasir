@@ -1,10 +1,14 @@
 package session
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Provider stderr and command lines routinely echo environment-style credentials, so
@@ -88,5 +92,36 @@ func TestRegistryFilesAreOwnerOnly(t *testing.T) {
 		if got := info.Mode().Perm(); got != want {
 			t.Errorf("mode of sessions/%s = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// The oldest diagnostic goes first, whatever its name sorts as.
+func TestDiagnosticsPruneOldestFirst(t *testing.T) {
+	reg, err := OpenRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	write := func(id string) string {
+		t.Helper()
+		if _, err := reg.writeDiagnostic(AttemptDiagnostic{InvocationID: id, Attempt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(reg.DiagnosticsDir(), id+"-a1.json")
+	}
+	oldest := write("ffffffff-0000-4000-8000-000000000000")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(oldest, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxDiagnosticFiles {
+		write(fmt.Sprintf("%08x-0000-4000-8000-000000000000", i))
+	}
+	if _, err := os.Stat(oldest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("oldest diagnostic kept: %v", err)
+	}
+	entries, err := os.ReadDir(reg.DiagnosticsDir())
+	if err != nil || len(entries) != maxDiagnosticFiles {
+		t.Fatalf("%d diagnostics kept, err=%v, want %d", len(entries), err, maxDiagnosticFiles)
 	}
 }

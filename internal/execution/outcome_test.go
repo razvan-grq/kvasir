@@ -30,8 +30,6 @@ var expectedOutcomeJSONKeys = []string{
 	"started",
 }
 
-func intPtr(v int) *int { return &v }
-
 func outcomePath(repo, id string, attempt int) string {
 	return filepath.Join(repo, ".kvasir", "executions", fmt.Sprintf("%s-a%d.outcome.json", id, attempt))
 }
@@ -42,7 +40,7 @@ func sampleOutcome() execution.Outcome {
 		Attempt:      1,
 		FinishedAtNS: sampleWorkerStart().StartedAtNS + 5000,
 		Started:      true,
-		ExitCode:     intPtr(0),
+		ExitCode:     new(0),
 		SessionLost:  false,
 		Result:       execution.ResultCompletedTransition,
 	}
@@ -138,7 +136,7 @@ func TestWriteOutcomePreservesExplicitZeroAndNonZeroExit(t *testing.T) {
 		}
 		o := sampleOutcome()
 		o.InvocationID = s.InvocationID
-		o.ExitCode = intPtr(code)
+		o.ExitCode = new(code)
 		if err := execution.WriteOutcome(repo, o); err != nil {
 			t.Fatalf("WriteOutcome %d: %v", code, err)
 		}
@@ -262,7 +260,7 @@ func TestWriteOutcomeRejectsDuplicateWithoutOverwrite(t *testing.T) {
 
 	second := first
 	second.Result = execution.ResultProviderError
-	second.ExitCode = intPtr(2)
+	second.ExitCode = new(2)
 	second.FinishedAtNS += 999
 	err = execution.WriteOutcome(repo, second)
 	if !errors.Is(err, execution.ErrOutcomeExists) || !errors.Is(err, os.ErrExist) {
@@ -288,7 +286,7 @@ func TestWriteOutcomeConcurrentWritersSingleWinner(t *testing.T) {
 	for i := range writers {
 		wg.Go(func() {
 			o := sampleOutcome()
-			o.ExitCode = intPtr(i)
+			o.ExitCode = new(i)
 			o.FinishedAtNS += int64(i)
 			<-gate
 			errs[i] = execution.WriteOutcome(repo, o)
@@ -297,7 +295,7 @@ func TestWriteOutcomeConcurrentWritersSingleWinner(t *testing.T) {
 	close(gate)
 	wg.Wait()
 
-	winner := assertSingleOutcomeWinner(t, errs)
+	winner := assertSingleWinner(t, errs, execution.ErrOutcomeExists)
 	data, err := os.ReadFile(outcomePath(repo, sampleUUID1, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -311,26 +309,6 @@ func TestWriteOutcomeConcurrentWritersSingleWinner(t *testing.T) {
 		t.Fatalf("winning exit_code = %v, want %d", got.ExitCode, winner)
 	}
 	assertNoTempFiles(t, repo)
-}
-
-func assertSingleOutcomeWinner(t *testing.T, errs []error) int {
-	t.Helper()
-	winners := 0
-	winnerIdx := -1
-	for i, err := range errs {
-		if err == nil {
-			winners++
-			winnerIdx = i
-			continue
-		}
-		if !errors.Is(err, execution.ErrOutcomeExists) || !errors.Is(err, os.ErrExist) {
-			t.Errorf("loser[%d] err = %v, want ErrOutcomeExists and os.ErrExist", i, err)
-		}
-	}
-	if winners != 1 {
-		t.Fatalf("winners = %d, want 1", winners)
-	}
-	return winnerIdx
 }
 
 func TestWriteOutcomeRejectsInvalidInputs(t *testing.T) {
@@ -351,9 +329,9 @@ func TestWriteOutcomeRejectsInvalidInputs(t *testing.T) {
 		{"attempt negative", repo, func(o *execution.Outcome) { o.Attempt = -1 }},
 		{"finished_at_ns zero", repo, func(o *execution.Outcome) { o.FinishedAtNS = 0 }},
 		{"finished_at_ns negative", repo, func(o *execution.Outcome) { o.FinishedAtNS = -10 }},
-		{"unstarted with zero exit", repo, func(o *execution.Outcome) { o.Started = false; o.ExitCode = intPtr(0) }},
-		{"unstarted with nonzero exit", repo, func(o *execution.Outcome) { o.Started = false; o.ExitCode = intPtr(1) }},
-		{"negative exit code", repo, func(o *execution.Outcome) { o.ExitCode = intPtr(-1) }},
+		{"unstarted with zero exit", repo, func(o *execution.Outcome) { o.Started = false; o.ExitCode = new(0) }},
+		{"unstarted with nonzero exit", repo, func(o *execution.Outcome) { o.Started = false; o.ExitCode = new(1) }},
+		{"negative exit code", repo, func(o *execution.Outcome) { o.ExitCode = new(-1) }},
 		{"empty result", repo, func(o *execution.Outcome) { o.Result = "" }},
 		{"free text result", repo, func(o *execution.Outcome) { o.Result = "exit status 1" }},
 		{"secret result", repo, func(o *execution.Outcome) { o.Result = "sk-secret123456" }},
