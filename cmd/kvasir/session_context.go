@@ -374,7 +374,7 @@ func failSessionErr(p printer, err error, fix string) int {
 }
 
 func wakeEventFromEnv() (watch.WakeEvent, error) {
-	round, err := strconv.Atoi(cmp.Or(os.Getenv("KVASIR_ROUND"), "0"))
+	round, err := strconv.ParseUint(cmp.Or(os.Getenv("KVASIR_ROUND"), "0"), 10, 31)
 	if err != nil {
 		return watch.WakeEvent{}, fmt.Errorf("KVASIR_ROUND: %w", err)
 	}
@@ -389,7 +389,7 @@ func wakeEventFromEnv() (watch.WakeEvent, error) {
 		HandoffID:        model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
 		Kind:             model.HandoffKind(os.Getenv("KVASIR_HANDOFF_KIND")),
 		Capability:       model.Capability(os.Getenv("KVASIR_CAPABILITY")),
-		Round:            round,
+		Round:            int(round),
 		Epoch:            model.ClaimEpoch(epoch),
 		FailedHead:       model.CommitHash(os.Getenv("KVASIR_FAILED_HEAD")),
 		FailedLandCommit: model.CommitHash(os.Getenv("KVASIR_FAILED_LAND_COMMIT")),

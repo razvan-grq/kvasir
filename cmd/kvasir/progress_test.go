@@ -136,11 +136,16 @@ func assertWakeMissingLauncherErrors(t *testing.T, repo, missingLauncher string)
 	assertJSONErrorCodeAndFix(t, jOut, "MISSING_CLI", "kvasir status")
 
 	for _, name := range []string{"KVASIR_ROUND", "KVASIR_EPOCH"} {
-		t.Setenv(name, "1x")
-		if code, _, stderr := runCLI(t, "--repo", repo, "wake-worker", "--provider", "gemini"); code != bus.ExitUsage || !strings.Contains(stderr, name) {
-			t.Errorf("malformed %s: code=%d err=%q", name, code, stderr)
+		for _, value := range []string{"1x", "-1"} {
+			t.Setenv(name, value)
+			if code, _, stderr := runCLI(t, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", "true"); code != bus.ExitUsage || !strings.Contains(stderr, name) {
+				t.Errorf("%s=%s: code=%d err=%q", name, value, code, stderr)
+			}
 		}
 		t.Setenv(name, "1")
+	}
+	if h := mustStatusViewJSON(t, repo).Handoffs[0]; h.ClaimEpoch != 0 || h.ReofferCount != 0 {
+		t.Errorf("refused wakes used up the assignment: %+v", h)
 	}
 }
 
