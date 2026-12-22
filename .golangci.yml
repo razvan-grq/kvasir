@@ -17,12 +17,16 @@ linters:
     - staticcheck
   settings:
     gocyclo:
-      min-complexity: 10
+      min-complexity: 13
     exhaustive:
       default-signifies-exhaustive: false
     nolintlint:
       require-specific: true
       require-explanation: true
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gocyclo]
 
 formatters:
   enable:

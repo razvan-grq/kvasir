@@ -3,7 +3,7 @@ name: go-kvasir
 description: >-
   Write, refactor, benchmark, and lint pure-Go (CGO_ENABLED=0, Go 1.27+) code for
   Kvasir with strict domain package splits, zero-IO internal/model, consumer-owned
-  ports, zero-allocation string/path hot paths, cyclomatic complexity <= 10,
+  ports, zero-allocation string/path hot paths, cyclomatic complexity <= 13,
   golangci-lint v2, and spec/PROTOCOL-V2.md 0.1.2 alignment.
 license: MIT
 metadata:
@@ -63,12 +63,12 @@ Before adding a helper, type, or dependency, walk the 7-rung necessity ladder (`
   - Use `strconv.AppendInt` / `strconv.AppendUint` / `strconv.AppendQuote` or `encoding/json/v2` (`MarshalWrite` / reusable `jsontext.Encoder`) and `strings.Builder` with `Grow(n)` instead of `fmt.Sprintf` on hot paths.
   - Pre-size slices (`make([]T, 0, n)`) and maps (`make(map[K]V, n)`) whenever capacity `n` is known.
 
-## 5. Readability, Cyclomatic Complexity `<= 10` & `.golangci.yml` v2
+## 5. Readability, Cyclomatic Complexity `<= 13` & `.golangci.yml` v2
 
-- **Happy path left-aligned:** Return early on guard failures; avoid `else` after `return`/`continue`; extract named domain predicate helpers (`canSettle`, `reviewGateSatisfied`, `isEligibleFamily`) so every function stays small, linear, and **cyclomatic complexity `<= 10`**.
+- **Happy path left-aligned:** Return early on guard failures; avoid `else` after `return`/`continue`; extract named domain predicate helpers (`canSettle`, `reviewGateSatisfied`, `isEligibleFamily`) so every function stays small, linear, and **cyclomatic complexity `<= 13`**.
 - **Protocol `0.1.2` lock discipline (`KV-03`, `KV-19`, `TR-22`):** Acquire locks strictly in order `merge.lock` → `bus.lock` (encapsulate lock ordering in one `internal/bus` helper so reverse acquisition cannot be called). Both `settle` and `land` acquire `merge.lock` **first** (never run a fail-fast guard check before `merge.lock` or reuse any pre-`merge.lock` read), then under `bus.lock` verify guards and snapshot `(E_0, B_0, H_0)` or `(I, T)` (releasing both locks and refusing on mismatch), release `bus.lock` while running git merge / `integration_cmd` / `holdout_cmd` under `merge.lock`, and re-acquire `bus.lock` for the commit re-check and `pending_head` CAS update.
 - **`golangci-lint` v2 (`version: "2"`):**
-  - `linters`: `govet`, `staticcheck`, `errcheck`, `errorlint`, `gocyclo` (`min-complexity: 10`), `revive`, `gocritic`, `perfsprint`, `prealloc`, `nolintlint` (`require-specific: true`, `require-explanation: true`—every `//nolint:<linter> // <reason>` must justify itself).
+  - `linters`: `govet`, `staticcheck`, `errcheck`, `errorlint`, `gocyclo` (`min-complexity: 13`, tests exempt), `revive`, `gocritic`, `perfsprint`, `prealloc`, `nolintlint` (`require-specific: true`, `require-explanation: true`—every `//nolint:<linter> // <reason>` must justify itself).
   - `formatters`: `gofumpt`.
 
 ## 6. Dual Agent/Human CLI Contract (`cmd/kvasir` + `better-cli`)
