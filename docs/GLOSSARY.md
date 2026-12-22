@@ -6,7 +6,7 @@
 
 ## The 30-Second Mental Picture
 
-Imagine a small software workshop staffed by **2 or 3 independent specialist teams** (Claude, Gemini/Antigravity, Codex). You hand a request (**Stimulus**) to whichever team is in front of you; that team becomes the **Stimulus Owner**. Instead of everyone editing the same folder or arguing back-and-forth after every 10 lines of code, the Stimulus Owner chops the job into non-overlapping pieces (**Slices**), posts work orders (**Handoffs**) onto a shared ticket board (**Capability Pool**), and lets each team build in its own sandboxed branch (**Git Worktree**) under a timed rental ticket (**Lease** + **Epoch**). Only risky code or genuine disagreements trigger a second team's inspection (using hidden **Holdout** tests the builder never saw), and only the Stimulus Owner merges finished branches back to `main`.
+Imagine a small software workshop staffed by **2 or 3 independent specialist teams** (Claude, Gemini/Antigravity, Codex). You hand a request (**Stimulus**) to whichever team is in front of you; that team becomes the **Stimulus Owner**. Instead of everyone editing the same folder or arguing back-and-forth after every 10 lines of code, each request covers one bounded change (its **Slice**), bigger jobs become several requests, and the Stimulus Owner posts work orders (**Handoffs**) onto a shared ticket board (**Capability Pool**), and lets each team build in its own sandboxed branch (**Git Worktree**) under a timed rental ticket (**Lease** + **Epoch**). Only risky code or genuine disagreements trigger a second team's inspection (using hidden **Holdout** tests the builder never saw), and only the Stimulus Owner merges finished branches back to `main`.
 
 ---
 
@@ -18,9 +18,9 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
   - **Tiers 1 / 2 / 3:** Cost and reasoning gears *inside* a family—**Tier 1** (fast/cheap: watching, grepping, mechanical checks), **Tier 2** (daily builder: coding and running tests), **Tier 3** (heavy reasoning: architecture, security review, untangling hard stalls). Each family names the model and reasoning effort behind each tier in `kvasir.toml` (`[families.<id>.tiers]`, see [WORKER-PLAYBOOK §5](WORKER-PLAYBOOK.md#model-and-effort-per-tier)).
 - **Stimulus (`stm`, `STM-0001`) & Stimulus Owner (`KV-01`):**
   - **Stimulus:** The external event that kicks off work—a prompt from you, a failing CI run, or a bug report.
-  - **Stimulus Owner:** Whichever family received that stimulus. Any family can be the front door, and only that stimulus's owner is allowed to split work, judge settlement, or merge branches into `target_branch`.
+  - **Stimulus Owner:** Whichever family received that stimulus. Any family can be the front door, and only that stimulus's owner may delegate its work, order rework, or land it on `target_branch`.
 - **Slice & Handoff (`HND-0001`):**
-  - **Slice:** One bounded chunk of work touching an explicit list of files.
+  - **Slice:** One bounded chunk of work touching an explicit list of files. Each stimulus has exactly one.
   - **Handoff:** The JSON work-order ticket in `.kvasir/handoffs/` tracking a slice. Every handoff has one of three jobs (`kind`): `implement` (write code/tests), `verify` (independent review), or `tiebreak` (third opinion when builder and reviewer disagree).
 - **Capability & Ranked Failover (`prefer_family`, `KV-12`):** Routing tasks by *skill tag* (e.g., `wide-refactor`, `adversarial-audit`, `spec-design`) rather than hardcoding one vendor. `kvasir.toml` maps each capability to an ordered backup roster (`["claude", "codex", "gemini"]`): if #1 is busy or offline, #2 can take it automatically. `prefer_family` is an optional soft hint saying "give this family first crack if it has capacity."
 - **Git Worktree (`KV-05`):** A standard Git feature that checks out a branch into a separate folder on disk while sharing the same `.git` history. It lets three AI families edit code and run compilers simultaneously on one laptop without overwriting each other's uncommitted files.
@@ -64,7 +64,7 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 - **ABA Problem & Lost Wakeup:**
   - **ABA:** Checking a state (`ready`), pausing while it changes `ready -> claimed -> ready`, and assuming nothing happened in between. Monotonic `claim_epoch` defeats ABA because the counter never goes backward.
   - **Lost wakeup:** A task becomes `ready` in the split-second gap before a watcher goes to sleep, leaving the watcher snoring while work sits uncollected.
-- **Saga & Per-Stimulus Integration Branch (`KV-05`, `KV-19`):** A multi-step transaction pattern where each stimulus settles slices onto its own staging branch (`kvasir/<stm>/integration`) and promotes the finished stimulus onto `target_branch` via `land` only after every slice passes verification—avoiding half-merged features on `main`.
+- **One-Step Land (`KV-05`, `KV-19`):** While holding `merge.lock`, `land` merges the reviewed slice onto the current head of `target_branch`, runs the checks on that merge and publishes exactly the commit that passed. A conflict or failed check changes nothing on the target and sends the slice back for rework. Landings run one at a time, so each is tested together with everything that landed before it.
 
 ---
 

@@ -81,15 +81,15 @@ The launcher locks Claude worker trees and verification trees before starting th
 
 ## Owner instructions
 
-Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. Open it with `--actor codex`. Publish the source and each brief before delegation. Use a non-login shell to preserve the prepared PATH. The integration command verifies its worktree and invokes both wrappers directly, even when a login shell puts a different Go first. Kvasir supplies `KVASIR_REPO` on owner wakes. For manual settlement in this example, export `KVASIR_REPO="$run/repo"` in the prepared shell first.
+Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. Open it with `--actor codex`. Publish the source and each brief before delegation. Use a non-login shell to preserve the prepared PATH. The integration command verifies its worktree and invokes both wrappers directly, even when a login shell puts a different Go first. Kvasir supplies `KVASIR_REPO` on owner wakes. For manual landing in this example, export `KVASIR_REPO="$run/repo"` in the prepared shell first.
 
 Include the following review policy in the owner instructions.
 
-- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. When `kvasir --json status` shows `requires_verify` as true for a delivery, delegate a Claude verification and exclude Gemini and Codex from it. Otherwise settle it. The gate requires a review for changes under `risk_paths`, over 400 lines or 8 files, binary files, rework rounds and recorded findings that reach the threshold. KV-07 has the full list.
+- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. When `kvasir --json status` shows `requires_verify` as true for a delivery, delegate a Claude verification and exclude Gemini and Codex from it. Otherwise land it. The gate requires a review for changes under `risk_paths`, over 400 lines or 8 files, binary files, rework rounds and recorded findings that reach the threshold. KV-07 has the full list.
 - A rejection normally goes back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
 - Use a formal tiebreak only to resolve a specific dispute after Claude's review settles. Target the original implement handoff, exclude Gemini and Claude, and use a fresh Codex session. Its settled verdict governs under KV-18. It cannot provide two independent approvals. The owner and tiebreaker share a model family and recorded decisions.
-- Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after settlement even on exit 0. A recorded `failed_settle_head` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
-- Land only on the local candidate branch. Record the tested commit, checks and interventions. Keep the fixture setup commit out of the product branch when importing accepted changes.
+- Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after landing even on exit 0. A recorded `failed_land_base` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
+- Land only on the local candidate branch. Record the landed commit, checks and interventions. Keep the fixture setup commit out of the product branch when importing accepted changes.
 
 ## Four independent stimuli
 
@@ -101,7 +101,7 @@ export KVASIR_ACTIVE_STM=STM-1,STM-2,STM-3,STM-4
 
 The launcher accepts one to four distinct IDs without spaces or wildcards. Open each stimulus as Codex, publish its own source and brief, and delegate its implementation before starting the watcher. Use globally unique handoff IDs and draft names. Give the owner a separate assignment and review scope for each stimulus. Keep the write scopes disjoint, including review files. If one task needs an API or fixture from another, land the prerequisite first.
 
-The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Each stimulus has its own integration branch. Kvasir serializes settlements and landings. The first settlement of a stimulus merges it into the current target and tests the result. Landing repeats the tests only if the target has moved since, so the watcher wakes the owner to land before it settles more work. Inspect each stimulus separately and confirm every expected change survives in the final target.
+The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Landings run one at a time. Each merges its stimulus into the current target and tests the result once, on top of everything that landed before it. Inspect each stimulus separately and confirm every expected change survives in the final target.
 
 ## Mixed implementation and review
 
@@ -111,7 +111,7 @@ Each review starts fresh. A returning Claude implementer can resume only after t
 
 ## Optional focused integration
 
-The sample configuration runs every `cmd` and `internal` test at each settlement and on each landing retest. When developing Kvasir itself, the operator can opt in to [integration-focused.sh](../../../scripts/integration-focused.sh) for a shorter local pass. It lints the whole project, compiles all `cmd` and `internal` tests and runs only the named tests, uncached.
+The sample configuration runs every `cmd` and `internal` test at each landing. When developing Kvasir itself, the operator can opt in to [integration-focused.sh](../../../scripts/integration-focused.sh) for a shorter local pass. It lints the whole project, compiles all `cmd` and `internal` tests and runs only the named tests, uncached.
 
 Before committing the setup and dispatching work, install the helper next to the pinned wrappers. This keeps it outside every worker's write scope.
 
@@ -124,7 +124,7 @@ Then replace `integration_cmd` in the isolated copy of kvasir.toml. This example
 ```toml
 integration_cmd = ["sh", "-ec", '''
 exec "${KVASIR_REPO:?}/../bin/integration-focused" \
-    TestOwnerCrashAfterRedIntegration TestOwnerWatchStopJoinsActiveWakes \
+    TestOwnerCrashAfterFailedLand TestOwnerWatchStopJoinsActiveWakes \
     TestHungWakeRetriesAreBounded TestWakeTimeoutEvidenceFromRealProcess TestWakeTimeoutKillsDescendants \
     TestHungProviderProcessIsKilled TestHungWorkerLeavesLeaseToSweep
 ''']
@@ -134,11 +134,11 @@ Each argument is an exact top-level test name, not a pattern. The command fails 
 
 A focused pass says nothing about the tests it left out. Keep the full default for changes to bus transitions, locking, Git integration, shared fixtures or dependencies, and whenever the affected tests are unclear. Before promoting to `main`, always run the complete CI suite on the exact combined commit. No focused result replaces it.
 
-To compare timings, run both commands on the same commit in `$run/repo/.kvasir/integration-worktree` while no settlement or landing is running. Repeat each one and compare the later runs, when the build and lint caches are warm.
+To compare timings, run both commands on the same commit in `$run/repo/.kvasir/integration-worktree` while no landing is running. Repeat each one and compare the later runs, when the build and lint caches are warm.
 
 ```sh
 export KVASIR_REPO="$run/repo"
-time "$run/bin/integration-focused" TestOwnerCrashAfterRedIntegration TestHungWakeRetriesAreBounded TestHungProviderProcessIsKilled
+time "$run/bin/integration-focused" TestOwnerCrashAfterFailedLand TestHungWakeRetriesAreBounded TestHungProviderProcessIsKilled
 time sh -ec '"$1/golangci-lint" run ./cmd/... ./internal/... && "$1/go" test -count=1 -tags nosync ./cmd/... ./internal/...' sh "$run/bin"
 ```
 

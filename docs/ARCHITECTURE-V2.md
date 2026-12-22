@@ -35,8 +35,8 @@
 
 ### 2. Symmetrical Stimulus Owner
 - Whichever family receives an external stimulus becomes the **Stimulus Owner** (`stimulus_id: STM-NNN`).
-- It partitions work into slices, keeps slices matching its strengths in-family, and fires async `delegate` handoffs for slices better suited to other families.
-- **Only the Stimulus Owner merges/integrates** finished worktree branches back into the target branch—preventing N-way merge chaos.
+- It splits larger work into several stimuli of one slice each, keeps those matching its strengths in-family, and fires async `delegate` handoffs for those better suited to other families.
+- **Only the Stimulus Owner lands** a finished worktree branch on the target branch—preventing N-way merge chaos.
 
 ### 3. Capability-Based Routing & Ranked Failover
 - Handoffs specify either `to: <family>` or `capability: <tag>` (e.g., `wide-refactor`, `adversarial-audit`, `spec-design`, `ci-packaging`).

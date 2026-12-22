@@ -51,12 +51,12 @@ Governing principles:
 
 ### 3. Say it once, in the section that owns it
 - [SPEC-3.1] **No restated definitions, formulas, or conclusions.** Cross-reference the owning `KV-xx` ID instead ("There shouldn't be two places to update").
-- [SPEC-3.2] **Put each rule in the section that owns and enforces it:** storage/locking in §1, config/modes in §2, records/lattice/scopes in §3, queue/leases/fencing/transitions in §4, delivery/verification/settlement in §5, formal invariants in §6, telemetry in §7.
-- [SPEC-3.4] **Reuse identical wording for parallel constructs** (`verify` and `tiebreak`; `settle` and `land`; `expire`, `fail`, and `release`).
+- [SPEC-3.2] **Put each rule in the section that owns and enforces it:** storage/locking in §1, config/modes in §2, records/lattice/scopes in §3, queue/leases/fencing/transitions in §4, delivery/verification/landing in §5, formal invariants in §6, telemetry in §7.
+- [SPEC-3.4] **Reuse identical wording for parallel constructs** (`verify` and `tiebreak`; `expire`, `fail`, and `release`).
 - [SPEC-3.5] **Cross-reference by explicit `KV-xx` ID or named section**, never "see above" or "see below".
 
 ### 4. Compatibility & schema clarity
-- [SPEC-4.1] **Every state mutation and persisted field has an explicit home.** No rule may reference an unstored variable (`v_a`, `last_now_ns`, `tested_commit`, etc.) unless it is either listed in §3's record table or explicitly marked *derived*.
+- [SPEC-4.1] **Every state mutation and persisted field has an explicit home.** No rule may reference an unstored variable (`v_a`, `last_now_ns`, `landed_commit`, etc.) unless it is either listed in §3's record table or explicitly marked *derived*.
 - [SPEC-4.2] **Forward-compatible defaults.** Optional config blocks and nullable fields state their exact behavior when unset.
 
 ### 5. Terminology and naming

@@ -21,9 +21,9 @@ That run showed that agents can handle rejection and rework on their own under t
 - **Assign work.** Any participating family can own a task. The owner defines the objective, acceptance checks and permitted files, then delegates work. You configure which families can take which roles.
 - **Run workers.** The local Go CLI tracks assignments in `.kvasir/`. The watcher wakes headless workers and retries failed launches. Workers claim time-limited leases, renew them as they make progress, and commit changes in separate Git worktrees.
 - **Share context.** Agents exchange [source snapshots, briefs and reports](docs/examples/context/) without reading each other’s private session files. Reviewers start fresh and examine the task and diff before the implementer’s rationale.
-- **Review and land.** The owner can request rework or a tiebreaker. When the required reviews and checks pass, `settle` integrates the change and `land` advances the local target branch. Publishing remains a separate decision.
+- **Review and land.** The owner can request rework or a tiebreaker. Once the required reviews pass, `land` merges the change onto the current target branch, runs the checks on the result and publishes exactly that commit. Publishing remains a separate decision.
 
-The [protocol specification](spec/PROTOCOL-V2.md) defines the coordination rules. Version 0.1.3 is in review. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
+The [protocol specification](spec/PROTOCOL-V2.md) defines the coordination rules. Version 0.2.0 is in review. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
 
 ## Run the offline demo
 

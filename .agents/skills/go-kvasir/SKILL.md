@@ -34,7 +34,7 @@ cmd/kvasir          flags, output, exit codes
 
 ## Rules that protect data
 
-- Take `merge.lock` before `bus.lock`, never the reverse. `settle` and `land` take `merge.lock` before they read any state, release `bus.lock` while git and the checks run, then check the state again before committing (`KV-03`, `KV-19`).
+- Take `merge.lock` before `bus.lock`, never the reverse. `land` takes `merge.lock` before it reads any state, releases `bus.lock` while git and the checks run, then checks the state again before committing (`KV-03`, `KV-19`).
 - Open `.kvasir/` through `*os.Root`. Write to a temporary file, `platform.Sync`, rename, then `platform.SyncDir`.
 - Only a human can `resume` or `reset`.
 

@@ -97,7 +97,7 @@ Manufacturing (lean / the Toyota Production System) is a second design source, i
 | C-12 | Dead-letter queue | — | Route poisoned/timed-out handoffs to `dlq/` with diagnostics instead of looping or vanishing | Absorbing quarantine state `dlq` (`KV-15`, `KV-22`) | — | `candidate` |
 | C-13 | Fencing tokens | — | Monotonic `claim_epoch` on every claim/takeover so a slow expired agent cannot clobber a newer worker's branch/result | Monotonic fencing token `claim_epoch ∈ ℕ` (`KV-13`, `KV-21`, `KV-22`) | — | `candidate` |
 | C-14 | Bulkhead isolation | Compartmentalization / tissue boundaries | Per-family concurrency & quota caps so one wedged/rate-limited family never starves other families | Per-family capacity bulkhead `max_wip` (`KV-12`) | `loose` | `candidate` |
-| C-15 | Saga / compensating rollback | — | Keep parallel family worktree slices on isolated branches until all slices pass integration before merging | Partial commutative monoid `(ΔS, ⊕, 0)` + `kvasir/<stm>/integration` `land` (`KV-10`, `KV-19`) | — | `candidate` |
+| C-15 | Saga / compensating rollback | — | Keep each slice on its own branch until its merge with the current target passes the checks | Partial commutative monoid `(ΔS, ⊕, 0)` + one tested `land` (`KV-10`, `KV-19`) | — | `candidate` |
 
 ## L. Candidates from manufacturing (lean / Toyota Production System)
 
@@ -107,7 +107,7 @@ A multi-family agent setup is a small *software factory*: work moves through sta
 
 | ID | Lean term | Mechanism | Systems term | Cross-ref | Math object (`μ`) | Implied behavior for Kvasir | In v2? | Status |
 |---|---|---|---|---|---|---|---|---|
-| L-01 | Jidoka (autonomation) | A machine stops itself on an abnormality and restarts only after the cause is fixed | Fail-fast · stop-the-line | A-06, B-05 | Hard refusal / non-advancing red `settle` & `land` (`KV-19`) | A slice whose gate fails halts and is not integrated "with a note"; the Stimulus Owner pauses integration of dependent slices until it is fixed | `partly` (escalate on stall) | `candidate` |
+| L-01 | Jidoka (autonomation) | A machine stops itself on an abnormality and restarts only after the cause is fixed | Fail-fast · stop-the-line | A-06, B-05 | Hard refusal / non-advancing failed `land` (`KV-19`) | A slice whose gate fails halts and is not integrated "with a note"; the target stays put until the slice is reworked | `partly` (escalate on stall) | `candidate` |
 | L-02 | Andon cord | Any worker can stop the line, and the stop is visible to everyone | Stop-the-line signal · incident declaration | B-02, mode `incident` | Universal `halt` -> `incident` transition (`KV-08`) | Any family, not only the Stimulus Owner, can switch a stimulus to `incident` and halt its slices; `kvasir status` shows who pulled it and why | `partly` (modes exist; who may switch is undefined) | `candidate` |
 | L-03 | Poka-yoke (mistake-proofing) | A fixture makes the wrong action impossible (*control*) or immediately visible (*warning*) | Blocking hook vs report-only lint · invalid states unrepresentable | B-01, A-11, B-11 | 4-rung constraint hierarchy (Control > Warning > Detection > Rung 0) | `distill` must output a check, and should prefer the control form (blocking hook, type, schema) over the warning form (report-only lint) | `partly` (post-stall learning) | `candidate` |
 | L-04 | Kanban · WIP limit | Pull system: work enters a station only when the station has capacity | Bounded queue · admission control · backpressure | C-01, C-14; FORMAL-MODEL §4.5 | Erlang C shared pool + WIP caps + Little's law `L = λW` (`KV-12`) | Cap open slices per stimulus and per family; when a family's queue is full, `delegate` fails over or waits instead of piling up. Little's law (lead time = WIP ÷ throughput) says lead time falls only by cutting WIP or raising throughput | `no` | `candidate` |
@@ -194,7 +194,7 @@ Renames that carry the most misleading intuition: **A-05** (homeostasis → quie
 
 ## E. Resolved Design Questions *(closed at v0.1 spec freeze)*
 
-- **CLI naming:** `kvasir` uses plain systems English from Day 1 (`open`, `delegate`, `claim`, `renew`, `deliver`, `settle`, `rework`, `land`, `escalate`, `halt`, `resume`, `reset`); no legacy neuro CLI verbs are carried over from `impulse.py`.
+- **CLI naming:** `kvasir` uses plain systems English from Day 1 (`open`, `delegate`, `claim`, `renew`, `deliver`, `rework`, `land`, `escalate`, `halt`, `resume`, `reset`); no legacy neuro CLI verbs are carried over from `impulse.py`.
 - **Provenance separation:** `spec/PROTOCOL-V2.md` contains zero biological/manufacturing narrative (`SPEC-1.4`); design provenance and `μ` mappings live strictly in `docs/VOCABULARY.md` and `docs/GLOSSARY.md`.
 - **Stewardship:** Shared append-only across model families and the owner, with explicit provenance headers on every new section.
 

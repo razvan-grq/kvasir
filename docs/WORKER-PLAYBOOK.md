@@ -1,6 +1,6 @@
 # Kvasir Worker Playbook (Headless Multi-Family Sessions)
 
-Shared operating guide for **Codex**, **Claude**, and **Gemini / Antigravity** workers participating in a Kvasir-coordinated stimulus (`spec/PROTOCOL-V2.md` `0.1.3`).
+Shared operating guide for **Codex**, **Claude**, and **Gemini / Antigravity** workers participating in a Kvasir-coordinated stimulus (`spec/PROTOCOL-V2.md` `0.2.0`).
 
 ## 1. Boundaries & Permissions
 - **Vendor isolation (`KV-02`):** Never read or write another family's private directory (`.claude/`, `.gemini/`, `.codex/`, etc.). Coordinate solely through `kvasir`, your assigned git worktree, and `KVASIR_CONTEXT_DIR`.
@@ -35,13 +35,14 @@ Each role runs in a named provider session. The adapter stores the provider's ow
 
 1. **Owner (`<family>-<repo>-<stm>-owner`):**
    - Publish `source.json` and `briefs/<id>-r<round>.json` *before* calling `kvasir delegate`.
-   - On `delivered`, `review_settled`, `dlq`, `land_ready`, `failed_settle`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `settle`, `land`, or `escalate`.
-   - After a failed `settle` or `land`, inspect `failed_settle_head` / `failed_land_commit` before taking corrective action—never retry the same blocked merge unchanged. `failed_settle_head` is the integration head and only blocks a repeat. The commit that the failed settle ran on is `settle_base` in its `events.jsonl` line.
-   - A failed landing can leave the integration branch at a failed merge while `tested_commit` still names the previous green commit. If the current integration head matches `failed_land_commit`, inspect the difference and delegate a corrective slice or escalate. If the ref cannot be verified, repeat `kvasir status` and inspect the branch before acting. A successful correction can make a previous failure record stale.
+   - A stimulus has one slice. Open more stimuli for bigger work.
+   - On `delivered`, `review_settled`, `dlq`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `land`, or `escalate`.
+   - `land` merges the slice onto the current target, runs the checks and publishes the result in one step. If it reports that the target moved during the checks, run it again.
+   - A failed `land` leaves the slice `delivered` and records the target commit it was tested on as `failed_land_base`. Never retry it unchanged. Publish a brief with the conflict or check failure and `rework` it, or `escalate` when no rounds are left.
 2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it):**
    - **Claude Code note:** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
-   - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed settle the bus pins `base_commit` to the current target, or to the integration head once a slice of the stimulus has settled. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
+   - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed `land` the bus pins `base_commit` to the current target. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver` with explicit `--fidelity` and `--permanence` stating the evidence you actually have. Both flags are required and have no default. To check a specific passing run at delivery, [capture a receipt](../README.md#record-a-check-before-delivery) after committing and include its ID with `--check`.
 3. **Verifier / Tiebreaker (`<family>-<repo>-<stm>-verify-<id>` / `...-tiebreak-<id>`, fresh per review handoff):**
    - **Source-first rule:** Read `source.json`, acceptance cases, review brief, and the delivered git diff **before** reading the implementer's rationale. Initial review prompts intentionally omit implementation rationale.
@@ -148,16 +149,25 @@ Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kv
   ```
   Verify the configured target branch is no longer attached (`git worktree list --porcelain`), then bootstrap and run `kvasir watch`.
 - **Verifying a landed ref:** Confirm the landed commit directly via `git rev-parse refs/heads/<target_branch>` and test a clean archive/checkout of that ref. A detached `HEAD` or unrelated branch at the old SHA is safe and untouched by `land`.
-- **Recovering from a refusal:** If `kvasir land` fails with `KV-19` naming the holding worktree, the stimulus remains `active` with no `pending_head`, `failed_land_commit`, or false settlement. Switch or detach that checkout and re-run:
+- **Recovering from a refusal:** If `kvasir land` fails with `KV-19` naming the holding worktree, the stimulus remains `active` with no `pending_head` or `failed_land_base`. Switch or detach that checkout and re-run:
   ```bash
   kvasir land --stm <stm> --actor <owner>
   ```
   No re-delivery or bus edits are required.
 - **Concurrency caveat:** `git update-ref` CAS checks the target commit SHA only—it does not lock worktree checkout membership against an independent concurrent `git checkout <target_branch>` started between the worktree check and ref update. Avoid attaching `target_branch` in external shells while `kvasir land` is running.
 
+### Slow checks and containers
+
+`land` runs `integration_cmd` inside the owner's turn, one stimulus at a time. Before a round in a repository whose checks take minutes or start containers:
+
+- **Time limits.** Set `integration_timeout_s` above the slowest full run, including a first image pull. A run that exceeds it counts as a failed check and costs a round. Start the watcher with a `--wake-timeout` that covers waiting for one landing ahead, a full run and the owner's own work. The default is 10 minutes. A landing that is killed midway changes nothing on the target. Check the owner CLI's own limit for a single shell command too.
+- **Waiting.** A second `land` waits for the one ahead for up to `integration_timeout_s`, then exits `75`. Override it with `kvasir --lock-wait <duration>`. An owner family with `max_wip = 1` lands one stimulus at a time and does not wait.
+- **Clean trees.** The integration worktree is reset with `git clean -fdx` before each run, and every worker starts in a fresh worktree. Untracked files such as `.env` and build output are not there. `integration_cmd` must create what it needs. Caches outside the repository survive.
+- **Containers.** Workers test at the same time. Use random host ports and no fixed container names, or run one worker at a time. A timeout kills the command but not containers that Docker already started, so remove leftovers at the start of `integration_cmd`.
+
 <a id="9-unfinished-owner-decisions-after-settled-reviews-gr-83"></a>
 
 ## 9. Unfinished Owner Decisions After Settled Reviews
 - After a `review_settled` owner turn exits `0`, `kvasir wake-worker` re-checks the live bus for the exact review/parent decision. If the same decision remains actionable, it exits `5` with `INCOMPLETE_OWNER_DECISION`; if post-turn verification fails, it exits `1` with `OWNER_POST_CHECK_FAILED`. Both preserve the provider's real exit code (`0`) in the per-attempt diagnostic.
 - `kvasir watch` suppresses automatic replay of that unchanged `rev:<handoff>:r<round>:e<epoch>` key for the life of the current watcher (distinct later rounds/epochs still wake). Suppression is in-memory only and resets on watcher restart.
-- Before acting or restarting, inspect `kvasir status`, `kvasir doctor`, `.kvasir/context/<stm>/decisions.jsonl`, published briefs, and the diagnostic file named in the watcher log. Never assume an owner exit `0` completed `rework`, `settle`, `delegate`, or `escalate`.
+- Before acting or restarting, inspect `kvasir status`, `kvasir doctor`, `.kvasir/context/<stm>/decisions.jsonl`, published briefs, and the diagnostic file named in the watcher log. Never assume an owner exit `0` completed `rework`, `land`, `delegate`, or `escalate`.

@@ -2,7 +2,7 @@
 
 This guide helps operators and contributors find the right part of the [protocol specification](../spec/PROTOCOL-V2.md). It adds no rules. If it disagrees with the specification, follow the specification and report the mismatch.
 
-The specification is version 0.1.3 and is **in review**. The [TLA+ report](TLA-REPORT.md) is historical evidence for 0.1.2, so do not cite it for behavior added in 0.1.3. The [current model](../spec/tla/KvasirProtocol.tla) and its [runner](../spec/tla/verify.sh) target 0.1.3.
+The specification is version 0.2.0 and is **in review**. The [TLA+ report](TLA-REPORT.md) is historical evidence for 0.1.2, so do not cite it for current behavior. The [current model](../spec/tla/KvasirProtocol.tla) and its [runner](../spec/tla/verify.sh) target 0.2.0.
 
 New to the vocabulary? Start with the [glossary](GLOSSARY.md). For commands and day-to-day steps, use the [worker playbook](WORKER-PLAYBOOK.md).
 
@@ -13,13 +13,12 @@ Section numbers (§) are those of the specification.
 | Task | Read | Then |
 |---|---|---|
 | Set up a repository | [§2](../spec/PROTOCOL-V2.md#2-configuration-kvasirtoml-holdouts--operating-modes): the `kvasir.toml` example, then KV-06 | [Safe landing setup](WORKER-PLAYBOOK.md#8-safe-local-landing--working-branch-setup-gr-81) |
-| Split work into handoffs | KV-10 and KV-11 in [§3](../spec/PROTOCOL-V2.md#3-data-model-evidence-lattice--write-disjointness) | KV-12 for work limits and priority |
+| Split work into stimuli and handoffs | KV-10 and KV-11 in [§3](../spec/PROTOCOL-V2.md#3-data-model-evidence-lattice--scopes) | KV-12 for work limits and priority |
 | Claim, renew or give up work | [§4.1](../spec/PROTOCOL-V2.md#41-handoff-transitions), then KV-12 to KV-15 | KV-05 for the worktree you receive |
-| Deliver an implementation | KV-17 in [§5](../spec/PROTOCOL-V2.md#5-delivery-verification-holdouts-settlement--landing), KV-09 for the evidence floor | KV-07 to see whether review becomes mandatory |
+| Deliver an implementation | KV-17 in [§5](../spec/PROTOCOL-V2.md#5-delivery-verification-holdouts--landing), KV-09 for the evidence floor | KV-07 to see whether review becomes mandatory |
 | Review or break a tie | KV-11 for eligibility, KV-10 and KV-17 for files you may add | KV-18 for how verdicts combine |
-| Settle a slice | KV-18, then **KV-19.1** | §4.1 `settle` row |
-| Rework after a rejection or red settle | §4.1 `rework` row, KV-17 | KV-18 for the reproducer |
-| Land a stimulus | **KV-19.2**, then the `land` row in [§4.2](../spec/PROTOCOL-V2.md#42-stimulus--bus-transitions) | KV-03 for the checked-out target refusal |
+| Rework after a rejection or failed land | §4.1 `rework` row, KV-17 | KV-18 for the reproducer |
+| Land a stimulus | KV-18, then **KV-19** and the `land` row in [§4.2](../spec/PROTOCOL-V2.md#42-stimulus--bus-transitions) | KV-03 for the checked-out target refusal |
 | Stop, resume or escalate | KV-07, KV-08 and KV-20 | §4.2 `halt`, `resume` and `escalate` rows |
 | Recover from a crash, clock jump or retry storm | KV-03, KV-04 and KV-16 | [Protocol notes](PROTOCOL-NOTES.md) for accepted trade-offs |
 | Read or validate the event log | [§7](../spec/PROTOCOL-V2.md#7-telemetry-schema-eventsjsonl) and KV-25 | [Event fields](#event-fields) below |
@@ -31,7 +30,7 @@ Section numbers (§) are those of the specification.
 - **§2** holds the configuration example and KV-06, which says which fields are required and which have defaults. The example shows optional fields too. Launcher settings such as `wake_tier` are outside the protocol; see the [playbook](WORKER-PLAYBOOK.md#model-and-effort-per-tier).
 - **§3** has the record table: value types, bus, stimulus and handoff. Look up a field there, then find what changes it in §4.
 - **§4** has the two transition tables. §4.1 covers handoffs; §4.2 covers stimuli and the bus. Read a row across: verb, actor, guards, result. The guards name the rules to follow next.
-- **§5** expands the `deliver`, `settle` and `land` rows into steps.
+- **§5** expands the `deliver` and `land` rows into steps.
 - **§6** states properties that hold across the other sections. It adds no commands.
 - **§7** defines what each verb writes to the log.
 
@@ -40,13 +39,13 @@ Section numbers (§) are those of the specification.
 The convention is at the top of the specification, before §1. A refused call changes nothing, with the exception stated there for expired leases during `claim`. Two points are easy to miss:
 
 - Recovery under KV-03 runs when any verb takes the bus lock, before that verb's own guards. A refused call can therefore follow a completed recovery.
-- A red `settle` or `land` is a recorded outcome, not a refusal. It changes state and appends an event.
+- A failed `land` is a recorded outcome, not a refusal. It changes state and appends an event.
 
 A refusal message usually names a rule ID. [`errors.go`](../internal/bus/errors.go) lists the exit codes. The ID can name a related rule: refusing to land on a checked-out target reports KV-19, although the inspection requirement is in KV-03.
 
 ## Crosswalk
 
-These are starting points, not proof of full coverage. Paths and names were checked at commit `fd8b922`.
+These are starting points, not proof of full coverage. Paths and names were checked on 23 December 2026.
 
 - **Code** names a function in the linked file.
 - **Tests** are Go test functions. Run one with `go test -run '^Name$' ./internal/bus`, changing the package as shown. Tests with issue-based names are omitted because those names may change. "No test cited" can therefore mean that one exists under such a name.
@@ -57,11 +56,11 @@ These are starting points, not proof of full coverage. Paths and names were chec
 
 | Rule | Topic | Code | Tests and model | Actor duty or gap |
 |---|---|---|---|---|
-| KV-01 | Stimulus owner | `OpenStimulus`, `Delegate` in [`lifecycle.go`](../internal/bus/lifecycle.go); `checkSettleGuards`, `checkLandGuards` in [`integrate.go`](../internal/bus/integrate.go); `validateRework` in [`control.go`](../internal/bus/control.go) | `TestEndToEndReviewSettleAndLand` (`internal/bus`), owner path only | Actor names are declared, not authenticated. No Go test asserts that a non-owner is refused |
+| KV-01 | Stimulus owner | `OpenStimulus`, `Delegate` in [`lifecycle.go`](../internal/bus/lifecycle.go); `checkLandGuards` in [`integrate.go`](../internal/bus/integrate.go); `validateRework` in [`control.go`](../internal/bus/control.go) | `TestEndToEndReviewAndLand` (`internal/bus`), owner path only | Actor names are declared, not authenticated. No Go test asserts that a non-owner is refused |
 | KV-02 | Vendor isolation | None: the bus does not validate it | None | **Actor duty.** Stay out of other families' private directories and the primary checkout |
-| KV-03 | Storage, locks, recovery | `commitTxn`, `replayTxnIfPresent` in [`store.go`](../internal/bus/store.go); `withBusLock`, `withMergeLock`, `recoverPendingHeads` in [`bus.go`](../internal/bus/bus.go) | `TestMergeLockBoundedWaitReturns75`, `TestPendingLandAdvancedTarget`, `TestUnlockedGitAndStaleDelivery` (`internal/bus`); `RecoverPendingHead`, `LandStaysRetryable`, `Mut11` | The model does not cover file locks or disk sync |
+| KV-03 | Storage, locks, recovery | `commitTxn`, `replayTxnIfPresent` in [`store.go`](../internal/bus/store.go); `withBusLock`, `withMergeLock`, `recoverPendingHeads` in [`bus.go`](../internal/bus/bus.go) | `TestMergeLockBoundedWaitReturns75`, `TestPendingLandAdvancedTarget`, `TestUnlockedGitAndStaleDelivery` (`internal/bus`); `RecoverPendingHead`, `Mut11` | The model does not cover file locks or disk sync |
 | KV-04 | Event order and clock | `busNow`, `nextClock` in [`bus.go`](../internal/bus/bus.go) | `TestProtocol13TraceChecks`, `TestResetTranslatesLiveDeadlines` (`internal/bus`) | The model does not cover real timestamps |
-| KV-05 | Worktrees and refs | `claimAttempt`, `worktreeStart` in [`lifecycle.go`](../internal/bus/lifecycle.go); `validateAllowedRef`, `CreateWorktree` in [`git.go`](../internal/worktree/git.go) | `TestClaimSetupRejectsExistingWorktree` (`internal/worktree`); `TestReworkOnPinnedIntegration` (`cmd/kvasir`) | Raw `git` commands bypass the ref restriction. No Go test asserts refusal of a disallowed ref |
+| KV-05 | Worktrees and refs | `claimAttempt`, `worktreeStart` in [`lifecycle.go`](../internal/bus/lifecycle.go); `validateAllowedRef`, `CreateWorktree` in [`git.go`](../internal/worktree/git.go) | `TestClaimSetupRejectsExistingWorktree` (`internal/worktree`); `TestReworkOnMovedTarget` (`cmd/kvasir`) | Raw `git` commands bypass the ref restriction. No Go test asserts refusal of a disallowed ref |
 
 ### §2 Configuration and operating modes
 
@@ -75,9 +74,9 @@ These are starting points, not proof of full coverage. Paths and names were chec
 
 | Rule | Topic | Code | Tests and model | Actor duty or gap |
 |---|---|---|---|---|
-| KV-09 | Evidence floor and staleness | `AtLeast`, `Join`, `MinEvidence` in [`evidence.go`](../internal/model/evidence.go); `computeEvidenceStale` in [`integrate.go`](../internal/bus/integrate.go) | `TestEvidenceProductLatticeLawsExhaustive`, `TestMinEvidenceFloorsAndJSONV2Validation` (`internal/model`) | **Actor duty.** State only evidence you have; the bus checks the declared level, not its truth. A `settle` completed by recovery always logs `evidence_stale` as false |
-| KV-10 | Scopes and write overlap | `ParseScopeEntry`, `ScopesOverlap`, `TestPathsContainScope` in [`scope.go`](../internal/model/scope.go); `validateDelegateScopes` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestParseScopeEntryValidation`, `TestScopeOverlapContainmentAndTestPaths` (`internal/model`); `KV23_WriteDisjointness` | Owners choose the scopes. Reviews have empty write scopes in the model |
-| KV-11 | Duplicates, review lineage, rounds | `findByDedupeKey`, `initImplementHandoff`, `initReviewHandoff`, `checkAndConsumeChildBudget` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestEndToEndReviewSettleAndLand`, `TestDelegateRejectsExistingHandoffID` (`internal/bus`); `DelegateVerify`, `DelegateTiebreak`, `KV11_SliceBudget`, `Mut07`, `Mut14` | Owners must pass the required exclusions; the bus refuses a review without them |
+| KV-09 | Evidence floor | `AtLeast`, `Join`, `MinEvidence` in [`evidence.go`](../internal/model/evidence.go) | `TestEvidenceProductLatticeLawsExhaustive`, `TestMinEvidenceFloorsAndJSONV2Validation` (`internal/model`) | **Actor duty.** State only evidence you have; the bus checks the declared level, not its truth |
+| KV-10 | Scopes | `ParseScopeEntry`, `ScopesOverlap`, `TestPathsContainScope` in [`scope.go`](../internal/model/scope.go); `validateDelegateScopes` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestParseScopeEntryValidation`, `TestScopeOverlapContainmentAndTestPaths` (`internal/model`) | Owners choose the scopes. The bus does not compare the scopes of different stimuli; a clash shows up as a merge conflict in `land`. Reviews have empty write scopes in the model |
+| KV-11 | Duplicates, review lineage, rounds | `findByDedupeKey`, `initImplementHandoff`, `initReviewHandoff`, `checkAndConsumeChildBudget` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestEndToEndReviewAndLand`, `TestDelegateRejectsExistingHandoffID`, `TestStimulusHasOneSlice` (`internal/bus`); `DelegateVerify`, `DelegateTiebreak`, `KV23_SingleSlice`, `Mut07`, `Mut14` | Owners must pass the required exclusions; the bus refuses a review without them |
 
 ### §4 Queue, leases and state machines
 
@@ -87,25 +86,24 @@ These are starting points, not proof of full coverage. Paths and names were chec
 | KV-13 | Epoch fence | `requireHolderFence` in [`lifecycle.go`](../internal/bus/lifecycle.go); `authorizeHandoffEscalate` in [`control.go`](../internal/bus/control.go) | `TestUnlockedGitAndStaleDelivery` (`internal/bus`); `KV22_EpochFence`, `Mut01`, `Mut02` | Holders must pass their own epoch and stop once they lose the claim |
 | KV-14 | Lease and renewal cap | `commitClaim`, `commitRenew`, `resolveLeaseBounds` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestRenewAfterExpiry` (`internal/bus`); `Renew`, `Mut04` | No Go test asserts refusal at the renewal count or hard deadline |
 | KV-15 | Retry rotation and dead letters | `reofferOrDLQ`, `applyReofferFields` in [`control.go`](../internal/bus/control.go) | `TestDelegateRejectsExistingHandoffID`, `TestPreClaimExpireSweepHaltResetAndRace` (`internal/bus`); `SR07_NoPrematureDLQ`, `Mut05`, `Mut06` | The model does not cover backoff durations |
-| KV-16 | Drain and clock reset | `Reset`, `validateHumanReset`, `shiftDeadlines`, `maybeAutoDrain` in [`control.go`](../internal/bus/control.go) | `TestResetTranslatesLiveDeadlines`, `TestResetTranslatesWakeGrace`, `TestDrainUsesPendingEvents` (`internal/bus`); `KV16_ResetRemaining`, `KV16_ResetLease`, `Mut22` | A person must decide to run the manual reset. Deadline shifting is new in 0.1.3 |
+| KV-16 | Drain and clock reset | `Reset`, `validateHumanReset`, `shiftDeadlines`, `maybeAutoDrain` in [`control.go`](../internal/bus/control.go) | `TestResetTranslatesLiveDeadlines`, `TestResetTranslatesWakeGrace`, `TestDrainUsesPendingEvents` (`internal/bus`); `KV16_ResetRemaining`, `KV16_ResetLease`, `Mut22` | A person must decide to run the manual reset |
 
-### §5 Delivery, review, settlement and landing
+### §5 Delivery, review and landing
 
 | Rule | Topic | Code | Tests and model | Actor duty or gap |
 |---|---|---|---|---|
-| KV-17 | Delivery guards and rework base | `deliveryDiff`, `checkDeliverScope` in [`lifecycle.go`](../internal/bus/lifecycle.go); `settleBase` in [`integrate.go`](../internal/bus/integrate.go); `Diff` in [`git.go`](../internal/worktree/git.go) | `TestReworkAfterPeerBreakage` (`internal/bus`); `TestReworkOnPinnedIntegration` (`cmd/kvasir`); `TestDiffSpecialEntries`, `TestMixedBinaryDiff` (`internal/worktree`); `KV17_ReworkBase`, `Mut21` | **Actor duty.** Merge the pinned base before testing. The bus checks ancestry, not when you ran tests. Base pinning is new in 0.1.3 |
+| KV-17 | Delivery guards and rework base | `deliveryDiff`, `checkDeliverScope` in [`lifecycle.go`](../internal/bus/lifecycle.go); `commitRework` in [`control.go`](../internal/bus/control.go); `Diff` in [`git.go`](../internal/worktree/git.go) | `TestReworkAfterPeerLanding` (`internal/bus`); `TestReworkOnMovedTarget` (`cmd/kvasir`); `TestDiffSpecialEntries`, `TestMixedBinaryDiff` (`internal/worktree`); `KV17_ReworkBase`, `Mut21` | **Actor duty.** Merge the pinned base before testing. The bus checks ancestry, not when you ran tests |
 | KV-18 | Review verdicts | `ReviewGateSatisfied`, `RejectingReproducerCommit` in [`review.go`](../internal/model/review.go) | `TestReviewGateKV18TruthTable` (`internal/model`); `KV18_ReviewGateSafety`, `Mut08` | The bus cannot tell whether an approval involved real testing |
-| **KV-19.1** | `settle` | `Settle`, `settlePhase1`, `settleBase`, `requireRecordedHead`, `recheckSettleCommit` in [`integrate.go`](../internal/bus/integrate.go) | `TestSettleRejectsMidRunReworkAndReviewSpawn`, `TestSettleCleansEveryEpoch`, `TestFirstSettleRunsOnCurrentTarget`, `TestSettleRefusesUnrecordedIntegrationHead` (`internal/bus`); `SettledWorkIntegrated`, `ReviewWorkIntegrated`, `KV19_SettleOnTarget`, `Mut09`, `Mut15` to `Mut18`, `Mut23` | No Go test runs `holdout_cmd` through `settle`. Cleanup keeps a review ref that is not merged |
-| **KV-19.2** | `land` | `Land`, `landPhase1`, `recheckLandCommit`, `prepareTarget` in [`integrate.go`](../internal/bus/integrate.go) | `TestLandRefusesRedCommitQueuedRetry`, `TestLandPropagatesAncestryError` (`internal/bus`); `LandedHeadNeverFailedLand`, `KV19_TargetKeepsCommits`, `KV19_FastLandIsTested`, `Mut13`, `Mut19`, `Mut24`, `Mut25`; `CombinationTested`, `NoRetest`, `Mut26` to `Mut28` (parallel) | Keep the target branch out of every checkout. No Go test runs `holdout_cmd` through `land` |
-| KV-20 | Completion and escalation | `Escalate`, `cascadeEscalateWithVerb` in [`control.go`](../internal/bus/control.go) | `TestTraceRejectsInvalidTransitions` (`internal/bus`), log replay only; `KV20_SettledSoundness`, `SM3_NoLiveHandoffsWhenEscalated`, `Mut10` | A holder can escalate the whole stimulus. The cited Go test does not check saved handoff records |
+| **KV-19** | `land` | `Land`, `landPhase1`, `mergeAndCheck`, `recheckLand`, `advanceTarget` in [`integrate.go`](../internal/bus/integrate.go) | `TestLandChecksOnceOnCurrentTarget`, `TestLandRefusesRedCommitQueuedRetry`, `TestStatefulModelDST` (`internal/bus`); `SettledWorkIntegrated`, `ReviewWorkIntegrated`, `KV19_LandOnTarget`, `KV19_TargetKeepsCommits`, `KV19_LandedIsTested`, `Mut09`, `Mut15` to `Mut19`, `Mut23` to `Mut25`; `CombinationTested`, `Mut26`, `Mut27` (parallel) | Keep the target branch out of every checkout. No Go test runs `holdout_cmd` through `land`. Cleanup keeps a review ref that is not merged |
+| KV-20 | Completion and escalation | `Escalate`, `cascadeEscalate` in [`control.go`](../internal/bus/control.go) | `TestTraceRejectsInvalidTransitions` (`internal/bus`), log replay only; `KV20_SettledSoundness`, `SM3_NoLiveHandoffsWhenEscalated`, `Mut10` | A holder can escalate the whole stimulus. The cited Go test does not check saved handoff records |
 
 ### §6 Formal invariants
 
 | Rule | Topic | Code | Tests and model | Actor duty or gap |
 |---|---|---|---|---|
-| KV-21 | One holder, rising epochs | `commitClaim` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV21_ExclusiveHolderAndWIP`, `KV21_MonotonicEpochs`, `Mut02` | The Go test uses 25 fixed seeds and one stimulus |
+| KV-21 | One holder, rising epochs | `commitClaim` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV21_ExclusiveHolderAndWIP`, `KV21_MonotonicEpochs`, `Mut02` | The Go test uses 25 fixed seeds and three stimuli |
 | KV-22 | Fencing and final states | `requireHolderFence` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV22_EpochFence`, `KV22_ImmutableTerminals`, `Mut01` | The Go test checks final handoff statuses, not whole records or stimulus statuses |
-| KV-23 | Write isolation and termination | `checkWriteDisjointness`, `checkOpenLimits` in [`lifecycle.go`](../internal/bus/lifecycle.go); `PotentialTuple` in [`records.go`](../internal/model/records.go) | `TestConfigValidationWSJFAndPotentialOrder` (`internal/model`); `KV23_WriteDisjointness`, `KV23_OmegaDecreases`, `Mut06`, `Mut07`, `Mut09`, `Mut14` | The bus does not compute the full measure at run time. The Go test covers only claim, renew and deliver steps. The active-stimulus limit is not modeled |
+| KV-23 | Single slice and termination | `checkOpenLimits`, `findImplement` in [`lifecycle.go`](../internal/bus/lifecycle.go); `PotentialTuple` in [`records.go`](../internal/model/records.go) | `TestConfigValidationWSJFAndPotentialOrder` (`internal/model`); `KV23_SingleSlice`, `KV23_OmegaDecreases`, `Mut06`, `Mut07`, `Mut09`, `Mut14` | The bus does not compute the full measure at run time. The Go test covers only claim, renew and deliver steps. The active-stimulus limit is not modeled |
 | KV-24 | Progress | `SweepExpired` in [`bus.go`](../internal/bus/bus.go), called by the watcher | `TestWatcherRunDeterministicSynctest` (`internal/watch`), sweep timing only; `KV24_L1_NoStrandedReady`, `KV24_L2_StimulusConverges`, `Mut03`, `Mut04`, `Mut20` | Progress depends on the assumptions in the rule: healthy families, owners who act, and `watch` or later claims to expire leases. The code cannot enforce them |
 
 ### §7 Telemetry
@@ -116,20 +114,20 @@ These are starting points, not proof of full coverage. Paths and names were chec
 
 ## Event fields
 
-The §7 table is the schema. Start with its **Every Event** row, then add the row for the verb. The rows below explain fields that may be absent. Older logs without them remain valid.
+The §7 table is the schema. Start with its **Every Event** row, then add the row for the verb. The rows below explain fields that may be absent. Logs written before 0.2.0 are not readable.
 
 | Field | Appears on | If absent |
 |---|---|---|
-| `has_binary` | `deliver`, `settle` | Means false. The writer omits it when false |
-| `rework_base` | `rework` after a failed settle | No pinned base was recorded. It must not be null or empty |
-| `settle_base` | `settle` | The log is older, or crash recovery completed the settle. It must not be null or empty |
+| `has_binary` | `deliver`, `land` | Means false. The writer omits it when false |
+| `rework_base` | `rework` after a failed land | No pinned base was recorded. It must not be null or empty |
+| `land_base` | `land` | Crash recovery completed the land. It must not be null or empty |
 | `clock_shift_ns` | `reset` by a person | Validated under the older reset rule. It must not be null |
 
 Current code differs from the table in these ways:
 
-- It writes `recovered: true` on a `settle` or `land` completed by crash recovery, and `reason` on `halt`. The §7 table lists neither use.
+- It writes `recovered: true` on a `land` completed by crash recovery, and `reason` on `halt`. The §7 table lists neither use.
 - It always writes `tokens_in` and `tokens_out` as `0`, `holdout_failed_count` as `null` and `touched_read` as `[]`. Treat these as not measured.
-- `setup_ms` and `wall_ms` are measured only for `settle` and `land`. On `deliver` they are `0`.
+- `setup_ms` and `wall_ms` are measured only for `land`. On `deliver` they are `0`.
 
 ## Keep this guide accurate
 
