@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -116,7 +115,7 @@ func (r *Registry) writeDiagnostic(d AttemptDiagnostic) (string, error) {
 		if err := r.ensureDiagnosticsDirLocked(); err != nil {
 			return err
 		}
-		if err := r.saveRawLocked(diagnosticsDirName+"/"+fileName, data, 0o600); err != nil {
+		if err := platform.ReplaceFile(r.root, diagnosticsDirName+"/"+fileName, data, 0o600); err != nil {
 			return err
 		}
 		r.pruneDiagnosticsLocked()
@@ -134,35 +133,6 @@ func (r *Registry) ensureDiagnosticsDirLocked() error {
 	}
 	// Ensure restricted mode even if directory pre-existed with looser permissions.
 	return os.Chmod(r.DiagnosticsDir(), 0o700)
-}
-
-func (r *Registry) saveRawLocked(rel string, data []byte, perm os.FileMode) error {
-	dir := path.Dir(rel)
-	base := path.Base(rel)
-	tmp := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano()))
-	f, err := r.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := platform.Sync(f); err != nil {
-		_ = f.Close()
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := r.root.Rename(tmp, rel); err != nil {
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	return platform.SyncDir(r.root, ".")
 }
 
 type diagFileInfo struct {

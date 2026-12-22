@@ -216,12 +216,7 @@ func ensureEvidenceAbsent(evRoot *os.Root, finalName string) error {
 }
 
 func writeEvidenceTempFile(evRoot *os.Root, tmpName string, data []byte) error {
-	f, err := evRoot.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-	if err != nil {
-		return errors.New("unable to create temporary receipt file")
-	}
-	if err := writeAndSyncFile(f, data, "receipt"); err != nil {
-		_ = evRoot.Remove(tmpName)
+	if err := platform.WriteFile(evRoot, tmpName, data, 0o600); err != nil {
 		return errors.New("unable to write temporary receipt file")
 	}
 	return nil

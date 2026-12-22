@@ -771,30 +771,7 @@ func (r *Registry) saveJSONLocked(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf(".%s.%d.tmp", name, time.Now().UnixNano())
-	f, err := r.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := platform.Sync(f); err != nil {
-		_ = f.Close()
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	if err := r.root.Rename(tmp, name); err != nil {
-		_ = r.root.Remove(tmp)
-		return err
-	}
-	return platform.SyncDir(r.root, ".")
+	return platform.ReplaceFile(r.root, name, data, 0o600)
 }
 
 func newUUIDv4() (string, error) {

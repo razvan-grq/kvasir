@@ -329,28 +329,8 @@ func tempFileName(finalName string) (string, error) {
 }
 
 func writeTempFile(execRoot *os.Root, tmpName string, data []byte, kind string) error {
-	f, err := execRoot.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("create temp %s file: %w", kind, err)
-	}
-	if err := writeAndSyncFile(f, data, kind); err != nil {
-		_ = execRoot.Remove(tmpName)
-		return err
-	}
-	return nil
-}
-
-func writeAndSyncFile(f *os.File, data []byte, kind string) error {
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
+	if err := platform.WriteFile(execRoot, tmpName, data, 0o600); err != nil {
 		return fmt.Errorf("write temp %s file: %w", kind, err)
-	}
-	if err := platform.Sync(f); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("sync temp %s file: %w", kind, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close temp %s file: %w", kind, err)
 	}
 	return nil
 }

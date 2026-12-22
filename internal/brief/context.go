@@ -168,19 +168,12 @@ func (s *Store) PublishSource(src SourceSnapshot) (SourceSnapshot, error) {
 		src.Revision = nextRev
 		src.UntrustedEvidence = true
 		src.PublishedAtNs = time.Now().UTC().UnixNano()
-		revDir := path.Join(string(src.Stm), "revisions")
-		revPath := path.Join(revDir, fmt.Sprintf("source-r%d.json", src.Revision))
+		revPath := path.Join(string(src.Stm), "revisions", fmt.Sprintf("source-r%d.json", src.Revision))
 		curPath := path.Join(string(src.Stm), "source.json")
 		if err := s.writeAtomicJSON(revPath, src); err != nil {
 			return err
 		}
-		if err := platform.SyncDir(s.root, revDir); err != nil {
-			return err
-		}
 		if err := s.writeAtomicJSON(curPath, src); err != nil {
-			return err
-		}
-		if err := platform.SyncDir(s.root, string(src.Stm)); err != nil {
 			return err
 		}
 		out = src
@@ -237,19 +230,12 @@ func (s *Store) PublishBrief(b Brief) (Brief, error) {
 		}
 		b.Version = s.nextBriefVersionLocked(b.Stm, b.HandoffID, b.Round)
 		b.PublishedAtNs = time.Now().UTC().UnixNano()
-		revDir := path.Join(string(b.Stm), "revisions")
-		revPath := path.Join(revDir, fmt.Sprintf("brief-%s-r%d-v%d.json", b.HandoffID, b.Round, b.Version))
+		revPath := path.Join(string(b.Stm), "revisions", fmt.Sprintf("brief-%s-r%d-v%d.json", b.HandoffID, b.Round, b.Version))
 		curPath := briefRelPath(b.Stm, b.HandoffID, b.Round)
 		if err := s.writeAtomicJSON(revPath, b); err != nil {
 			return err
 		}
-		if err := platform.SyncDir(s.root, revDir); err != nil {
-			return err
-		}
 		if err := s.writeAtomicJSON(curPath, b); err != nil {
-			return err
-		}
-		if err := platform.SyncDir(s.root, path.Dir(curPath)); err != nil {
 			return err
 		}
 		out = b
@@ -345,9 +331,6 @@ func (s *Store) PublishReport(r Report) (Report, error) {
 		}
 		r.PublishedAtNs = time.Now().UTC().UnixNano()
 		if err := s.writeAtomicJSON(rel, r); err != nil {
-			return err
-		}
-		if err := platform.SyncDir(s.root, path.Dir(rel)); err != nil {
 			return err
 		}
 		out = r
@@ -465,7 +448,7 @@ func (s *Store) AppendDecision(d Decision) error {
 		if len(data) > 0 && data[len(data)-1] != '\n' {
 			return errors.New("incomplete decision log, refusing to append")
 		}
-		return s.writeAtomic(rel, append(data, line...))
+		return platform.ReplaceFile(s.root, rel, append(data, line...), 0o644)
 	})
 }
 
@@ -551,36 +534,7 @@ func (s *Store) writeAtomicJSON(relPath string, v any) error {
 	if err != nil {
 		return err
 	}
-	return s.writeAtomic(relPath, data)
-}
-
-func (s *Store) writeAtomic(relPath string, data []byte) error {
-	dir := path.Dir(relPath)
-	base := path.Base(relPath)
-	tmp := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano()))
-	f, err := s.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = s.root.Remove(tmp)
-		return err
-	}
-	if err := platform.Sync(f); err != nil {
-		_ = f.Close()
-		_ = s.root.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = s.root.Remove(tmp)
-		return err
-	}
-	if err := s.root.Rename(tmp, relPath); err != nil {
-		_ = s.root.Remove(tmp)
-		return err
-	}
-	return nil
+	return platform.ReplaceFile(s.root, relPath, data, 0o644)
 }
 
 func (s *Store) readJSON(relPath string, dst any) error {

@@ -119,7 +119,7 @@ func writeContinuationRecord(repo string, rec continuationRecord) error {
 	defer func() { _ = root.Close() }()
 	tmp := "." + name + "." + rec.InvocationID + ".tmp"
 	defer func() { _ = root.Remove(tmp) }()
-	if err := writeSyncedFile(root, tmp, data); err != nil {
+	if err := platform.WriteFile(root, tmp, data, 0o600); err != nil {
 		return refuseContinuation("write continuation record: %w", err)
 	}
 	if err := root.Link(tmp, name); err != nil {
@@ -132,16 +132,4 @@ func writeContinuationRecord(repo string, rec continuationRecord) error {
 		return refuseContinuation("sync continuation records: %w", err)
 	}
 	return nil
-}
-
-func writeSyncedFile(root *os.Root, name string, data []byte) error {
-	f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = platform.Sync(f)
-	}
-	return errors.Join(err, f.Close())
 }

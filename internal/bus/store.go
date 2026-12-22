@@ -247,35 +247,10 @@ func (s *store) writeBytesAtomic(relPath string, data []byte) error {
 	if err := s.tickCrash(); err != nil {
 		return err
 	}
-	dir := path.Dir(relPath)
-	base := path.Base(relPath)
-	tmpName := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano()))
-	if dir == "." {
-		tmpName = fmt.Sprintf(".%s.%d.tmp", base, time.Now().UnixNano())
+	if err := platform.ReplaceFile(s.root, relPath, data, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", relPath, err)
 	}
-	f, err := s.root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
-	if err != nil {
-		return fmt.Errorf("create temp %s: %w", tmpName, err)
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = s.root.Remove(tmpName)
-		return fmt.Errorf("write temp %s: %w", tmpName, err)
-	}
-	if err := platform.Sync(f); err != nil {
-		_ = f.Close()
-		_ = s.root.Remove(tmpName)
-		return fmt.Errorf("sync temp %s: %w", tmpName, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = s.root.Remove(tmpName)
-		return fmt.Errorf("close temp %s: %w", tmpName, err)
-	}
-	if err := s.root.Rename(tmpName, relPath); err != nil {
-		_ = s.root.Remove(tmpName)
-		return fmt.Errorf("rename %s -> %s: %w", tmpName, relPath, err)
-	}
-	return platform.SyncDir(s.root, dir)
+	return nil
 }
 
 func (s *store) readJSON(relPath string, dst any) error {
