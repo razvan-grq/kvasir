@@ -21,7 +21,7 @@
 (*    guard (KV-18)                                                        *)
 (*  - Operating modes (cruise, strict, incident halt/resume) & metastable  *)
 (*    drain window (KV-07, KV-08, KV-16)                                   *)
-(*  - Eighteen single-guard boolean mutation toggles across 23 controls    *)
+(*  - 21 single-guard boolean mutation toggles across 25 controls          *)
 (***************************************************************************)
 
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -54,7 +54,7 @@ CONSTANTS
     MutDropFailedSettleGuard,   \* M09 (SM-1 / SR-23): ignore failed_settle_head guard on settle
     MutDropEscalationCascade,   \* M10 (SM-3 / KV-20): leave non-terminal peers active on escalate
     MutTwoRefGreenLand,         \* M11 (B-4 / KV-03): advance int_head before target_head crash on green land
-    MutDropCommitRecheck,       \* M12 (SR-05 / KV-19): skip bus.lock guard & CAS re-check on SettleCommit/LandCommit
+    MutDropCommitRecheck,       \* M12, Mut24 (SR-05 / KV-19): skip bus.lock guard & CAS re-check on SettleCommit/LandCommit
     MutDropFailedLandGuard,     \* M13 (SR-10 / TR-17): ignore int_head # failed_land_commit guard on land
     MutUnboundedSlices,         \* M14 (SM-6 / KV-23): allow delegate past MaxSlices budget
     MutDropSettleEpochRecheck,  \* M15 (TR-03, TR-24 / KV-19.1): skip h.claim_epoch == E_0 re-check on SettleCommit
@@ -64,6 +64,10 @@ CONSTANTS
     MutKeepStaleBase,           \* Mut21, Mut23: keep the old base on failed-settle rework and on settle
     MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
     NULL                        \* TLC model value
+
+\* Mut25: land without a retest although the target has moved. The control overrides this
+\* definition, so the other configurations do not list it.
+MutLandSkipsRetest == FALSE
 
 \* Fixed handoff identifier universe (extended by 1 slot only under MutUnboundedSlices)
 ImplSlots == IF MutUnboundedSlices THEN MaxSlices + 1 ELSE MaxSlices
@@ -720,7 +724,7 @@ LandGuards ==
     /\ (MutDropFailedLandGuard \/ int_head # failed_land_commit)
 
 LandBegin ==
-    LET fp     == (target_head \subseteq int_head)
+    LET fp     == MutLandSkipsRetest \/ (target_head \subseteq int_head)
         merged == int_head \cup target_head
     IN
     /\ ~MutPreLockLandVerify
@@ -1394,6 +1398,18 @@ KV19_SettleOnTargetAction ==
         (in_flight_merge'.op = "settle" => target_head \subseteq in_flight_merge'.merged)
 
 KV19_SettleOnTarget == [][KV19_SettleOnTargetAction]_vars
+
+\* KV-19.2: no transition drops a commit from the target, including one pushed during a land
+KV19_TargetKeepsCommits == [][target_head \subseteq target_head']_vars
+
+\* KV-19.2: a land that skips the retest moves the target to the exact tested head, which contains the target
+KV19_FastLandIsTestedAction ==
+    (in_flight_merge = NULL /\ in_flight_merge' # NULL) =>
+        ((in_flight_merge'.op = "land" /\ in_flight_merge'.fast_path) =>
+            /\ in_flight_merge'.merged = tested_commit
+            /\ target_head \subseteq tested_commit)
+
+KV19_FastLandIsTested == [][KV19_FastLandIsTestedAction]_vars
 
 KV21_MonotonicEpochsAction ==
     \A id \in AllIds :

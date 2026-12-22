@@ -5,11 +5,11 @@ set -euo pipefail
 # 1. Checks SHA-256 sync against spec/PROTOCOL-V2.md (0.1.3) + SANY syntax/semantics
 # 2. Runs 7 pairwise exhaustive Safety + Omega termination suites (must PASS)
 # 3. Runs 5 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 10/10 must PASS)
-# 4. Verifies 23 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
+# 4. Verifies 25 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (7 safety + 10 liveness + 23 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 23 mutations, skips MultiSliceReviews & liveness)
+#   bash spec/tla/verify.sh            # full suite (7 safety + 10 liveness + 25 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 25 mutations, skips MultiSliceReviews & liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
@@ -249,14 +249,14 @@ else
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (23/23 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (25/25 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.1.3 TLA+ BASELINES (7 SAFETY + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (23/23 + 23/23 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.1.3 TLA+ BASELINES (7 SAFETY + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (25/25 + 25/25 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.1.3 TLA+ BASELINES (6/6) AND MUTATION CONTROLS (23/23 + 23/23 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.1.3 TLA+ BASELINES (6/6) AND MUTATION CONTROLS (25/25 + 25/25 TOGGLE-OFF) VERIFIED."
 fi
