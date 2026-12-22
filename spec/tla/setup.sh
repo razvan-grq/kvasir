@@ -41,12 +41,10 @@ else
   fi
 fi
 
-# Verify the jar works
-if java -cp "$JAR_PATH" tlc2.TLC -h 2>&1 | head -3; then
-  echo ""
-  echo "Setup complete. JAR at: $JAR_PATH"
-else
-  echo "ERROR: tla2tools.jar appears corrupted. Delete it and re-run setup."
-  rm -f "$JAR_PATH"
+# TLC exits non-zero for -h, so look at its output instead.
+help_text=$(java -cp "$JAR_PATH" tlc2.TLC -h 2>&1 || true)
+if [[ "$help_text" != *TLC* ]]; then
+  echo "ERROR: $JAR_PATH does not run. Delete it and run this script again."
   exit 1
 fi
+echo "Setup complete. JAR at: $JAR_PATH"
