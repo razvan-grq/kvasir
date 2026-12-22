@@ -159,7 +159,7 @@ func validateOutcomeFields(o Outcome) error {
 		return err
 	}
 	if !isAllowedResult(o.Result) {
-		return fmt.Errorf("invalid outcome result %q: not in allowlist", o.Result)
+		return errors.New("outcome result is not in the allowlist")
 	}
 	return nil
 }

@@ -77,13 +77,13 @@ func (u Usage) HasAnyCounter() bool {
 
 func validateUsage(u Usage) error {
 	if !isAllowedUsageProvider(u.Provider) {
-		return fmt.Errorf("invalid usage provider %q: not in allowlist", u.Provider)
+		return errors.New("usage provider is not in the allowlist")
 	}
 	if !isAllowedUsageCoverage(u.Coverage) {
-		return fmt.Errorf("invalid usage coverage %q: not in allowlist", u.Coverage)
+		return errors.New("usage coverage is not in the allowlist")
 	}
 	if !isAllowedUsageAttribution(u.Attribution) {
-		return fmt.Errorf("invalid usage attribution %q: not in allowlist", u.Attribution)
+		return errors.New("usage attribution is not in the allowlist")
 	}
 	if u.ObservedEvents < 0 || u.RejectedEvents < 0 {
 		return fmt.Errorf("invalid usage event counts (%d observed, %d rejected): must be non-negative", u.ObservedEvents, u.RejectedEvents)
@@ -168,7 +168,7 @@ func validateProviderUnsupportedFields(u Usage) error {
 			nilCheck{"reported_cost_usd", u.ReportedCostUSD != nil},
 		)
 	default:
-		return fmt.Errorf("invalid usage provider %q: not in allowlist", u.Provider)
+		return errors.New("usage provider is not in the allowlist")
 	}
 }
 
@@ -225,7 +225,7 @@ func validateUsageCoverageConsistency(u Usage, hasAny bool) error {
 	case CoverageComplete:
 		return validateCompleteCoverage(u)
 	default:
-		return fmt.Errorf("invalid usage coverage %q: not in allowlist", u.Coverage)
+		return errors.New("usage coverage is not in the allowlist")
 	}
 }
 
