@@ -1,14 +1,13 @@
 --------------------------- MODULE KvasirProtocol ---------------------------
 (***************************************************************************)
 (* Formal TLA+ specification of the Kvasir v0.1 coordination bus kernel    *)
-(* (spec/PROTOCOL-V2.md 0.1.3, KV-01..KV-25).                              *)
+(* (spec/PROTOCOL-V2.md 0.2.0, KV-01..KV-25).                              *)
 (*                                                                         *)
 (* Models:                                                                 *)
-(*  - Stimulus lifecycle: open, delegate, two-phase settle & land          *)
-(*    (merge.lock -> bus.lock guard verification, snapshots & commit       *)
-(*    re-checks per KV-03 & KV-19 0.1.2, including E_0, B_0, H_0, I, T),   *)
-(*    pending_head crash/recovery kill points on settle, green land & red  *)
-(*    land, and full spec escalate (owner/human/holder)                    *)
+(*  - Stimulus lifecycle: open, delegate, one-slice land (merge.lock ->     *)
+(*    bus.lock guards, snapshots & commit re-checks per KV-03 & KV-19,     *)
+(*    including E_0, B_0, T), pending_head crash/recovery kill points,     *)
+(*    and full spec escalate (owner/human/holder)                          *)
 (*  - Shared capability pool (N=2 and N=3 capabilities), WIP bulkheads,    *)
 (*    tried_families rotation with wrap-around (KV-12, KV-15, SR-07)       *)
 (*  - Monotonic claim_epoch fencing across all five KV-13 holder verbs     *)
@@ -21,16 +20,13 @@
 (*    guard (KV-18)                                                        *)
 (*  - Operating modes (cruise, strict, incident halt/resume) & metastable  *)
 (*    drain window (KV-07, KV-08, KV-16)                                   *)
-(*  - 21 single-guard boolean mutation toggles across 25 controls          *)
+(*  - 20 single-guard boolean mutation toggles across 24 controls          *)
 (***************************************************************************)
 
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
     Families,                   \* e.g., {"f1", "f2", "f3"}
-    Scopes,                     \* e.g., {"s1", "s2"}
-    MaxSlices,                  \* limits.max_slices_per_stimulus (e.g., 1 or 2)
-    MaxWIPPerStimulus,          \* limits.max_wip_per_stimulus
     FamilyMaxWIP,               \* families.<f>.max_wip
     MaxRounds,                  \* limits.hard_max_rounds (e.g., 2)
     MaxReoffers,                \* limits.max_reoffers (e.g., 1)
@@ -51,26 +47,22 @@ CONSTANTS
     MutReleaseNoReofferCount,   \* M06 (SR-07 / KV-23): release leaves reoffer_count unchanged
     MutChildBudgetOnReview,     \* M07 (SR-09 / KV-23): do not decrement parent child_budget on tiebreak
     MutAllowStaleRoundReview,   \* M08 (SM-2 / KV-18): allow rework during active review & skip round/base check
-    MutDropFailedSettleGuard,   \* M09 (SM-1 / SR-23): ignore failed_settle_head guard on settle
+    MutDropFailedLandGuard,     \* M09 (SM-1 / SR-23): ignore failed_land_base guard on land
     MutDropEscalationCascade,   \* M10 (SM-3 / KV-20): leave non-terminal peers active on escalate
-    MutTwoRefGreenLand,         \* M11 (B-4 / KV-03): advance int_head before target_head crash on green land
-    MutDropCommitRecheck,       \* M12, Mut24 (SR-05 / KV-19): skip bus.lock guard & CAS re-check on SettleCommit/LandCommit
-    MutDropFailedLandGuard,     \* M13 (SR-10 / TR-17): ignore int_head # failed_land_commit guard on land
-    MutUnboundedSlices,         \* M14 (SM-6 / KV-23): allow delegate past MaxSlices budget
-    MutDropSettleEpochRecheck,  \* M15 (TR-03, TR-24 / KV-19.1): skip h.claim_epoch == E_0 re-check on SettleCommit
-    MutDropSettleBudgetRecheck, \* M16 (TR-04, TR-16, TR-24 / KV-19.1): skip h.child_budget == B_0 re-check on SettleCommit
-    MutPreLockLandVerify,       \* M17 (TR-22 / KV-19.2): check land §4.2 guards before merge.lock without re-verifying on acquire
+    MutRecoverUnwritten,        \* M11 (KV-03): recovery completes a land whose ref was never written
+    MutDropCommitRecheck,       \* M12, Mut24 (SR-05 / KV-19): skip bus.lock guard & CAS re-check on LandCommit
+    MutSecondSlice,             \* M14 (SM-6 / KV-11, KV-23): allow a second implement handoff
+    MutDropLandEpochRecheck,    \* M15 (TR-03, TR-24 / KV-19): skip h.claim_epoch == E_0 re-check on LandCommit
+    MutDropLandBudgetRecheck,   \* M16 (TR-04, TR-16, TR-24 / KV-19): skip h.child_budget == B_0 re-check on LandCommit
+    MutPreLockLandVerify,       \* M17 (TR-22 / KV-19): check land guards before merge.lock without re-verifying on acquire
     MutDropEscalateFairness,    \* M18 (TR-26 / KV-24): drop stuck-only owner/human escalate fairness in SpecLiteral
-    MutKeepStaleBase,           \* Mut21, Mut23: keep the old base on failed-settle rework and on settle
+    MutKeepStaleBase,           \* Mut21, Mut23: keep the old base on failed-land rework and on land
     MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
+    MutPublishUntested,         \* Mut25: when the target moved, publish the tested merge plus the new commits
     NULL                        \* TLC model value
 
-\* Mut25: land without a retest although the target has moved. The control overrides this
-\* definition, so the other configurations do not list it.
-MutLandSkipsRetest == FALSE
-
-\* Fixed handoff identifier universe (extended by 1 slot only under MutUnboundedSlices)
-ImplSlots == IF MutUnboundedSlices THEN MaxSlices + 1 ELSE MaxSlices
+\* Fixed handoff identifier universe (one implement slot, a second only under MutSecondSlice)
+ImplSlots == IF MutSecondSlice THEN 2 ELSE 1
 ImplIds == {<<"I", s>> : s \in 1..ImplSlots}
 VerifyIds == {<<"V", s, r>> : s \in 1..ImplSlots, r \in 1..MaxRounds}
 TiebreakIds == {<<"T", s, r>> : s \in 1..ImplSlots, r \in 1..MaxRounds}
@@ -103,19 +95,14 @@ CommitAtom(id, r, e) ==
     ELSE IF id[1] = "V" THEN 10000 + 1000 * id[2] + 100 * r + e
     ELSE 20000 + 1000 * id[2] + 100 * r + e
 
-\* Two capabilities on 1-slice 3-family suites ("cap2" + "cap3"); full pool on multi-slice
-CapSet ==
-    IF Cardinality(Families) >= 3 THEN
-        IF MaxSlices = 1 THEN {"cap2", "cap3"} ELSE {"cap3"}
-    ELSE {"cap2"}
+\* Two capabilities on 3-family suites
+CapSet == IF Cardinality(Families) >= 3 THEN {"cap2", "cap3"} ELSE {"cap2"}
 
 RankedSet(cap) ==
     IF cap = "cap2" THEN
         IF Cardinality(Families) <= 2 THEN Families
         ELSE CHOOSE S \in SUBSET Families : Cardinality(S) = 2
     ELSE Families
-
-NonEmptyScopes == (SUBSET Scopes) \ {{}}
 
 VARIABLES
     bus_mode,           \* "cruise" | "strict" | "incident"
@@ -126,19 +113,14 @@ VARIABLES
     drain_used,         \* BOOLEAN: bounds drain episodes when CapFaultsForLiveness = TRUE
     crash_used,         \* BOOLEAN: bounds SIGKILL episodes when CapFaultsForLiveness = TRUE
     stm_status,         \* "unopened" | "active" | "settled" | "escalated"
-    slice_count,        \* 0..ImplSlots (KV-11, SR-29)
-    int_head,           \* Set of integer commit atoms on refs/heads/kvasir/<stm>/integration
-    tested_commit,      \* Set of integer commit atoms or NULL
-    failed_land_commit, \* Set of integer commit atoms or NULL (SR-10)
-    pending_head,       \* NULL or [op, commit, hid, ref_written]
-    in_flight_merge,    \* NULL or [op, hid, snap_head, snap_target, snap_epoch, snap_budget, fast_path, merged]
+    pending_head,       \* NULL or [commit, hid]
+    in_flight_merge,    \* NULL or [hid, snap_target, snap_epoch, snap_budget, merged]
     h,                  \* Function [AllIds -> HandoffRecord]
     last_op,            \* Diagnostic tag classifying bus_step vs env_* for KV-23
     land_waiting        \* BOOLEAN (Mut19 / TR-22 only): pre-verified land call waiting to acquire merge.lock
 
 vars == <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-          stm_status, slice_count, int_head, tested_commit,
-          failed_land_commit, pending_head, in_flight_merge, h, last_op, land_waiting>>
+          stm_status, pending_head, in_flight_merge, h, last_op, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Helper Predicates & Functions                                           *)
@@ -152,8 +134,7 @@ BlankHandoff(id) == [
     exclude_families   |-> {},
     tried_families     |-> {},
     base_commit        |-> {},
-    failed_settle_head |-> NULL,
-    write_scope        |-> {},
+    failed_land_base   |-> NULL,
     round              |-> 1,
     child_budget       |-> IF id[1] = "I" THEN 2 ELSE 0,
     reoffer_count      |-> 0,
@@ -176,8 +157,8 @@ TerminalStatuses == {"settled", "escalated", "dlq"}
 FamilyClaimedCount(f) ==
     Cardinality({id \in AllIds : h[id].status = "claimed" /\ h[id].claimed_by = f})
 
-ActiveImplCount ==
-    Cardinality({id \in ImplIds : h[id].status \in ActiveStatuses})
+UsedImplCount ==
+    Cardinality({id \in ImplIds : h[id].status # "unused"})
 
 BaseEligible(id) ==
     RankedSet(h[id].cap) \ h[id].exclude_families
@@ -208,7 +189,7 @@ StrictReviewGateSatisfied(impl_id) ==
            /\ v_matches
            /\ v.verdict = "approve"
 
-\* Gate check used inside Settle (weakened to ignore round/base binding only under MutAllowStaleRoundReview)
+\* Gate check used inside Land (weakened to ignore round/base binding only under MutAllowStaleRoundReview)
 ReviewGateSatisfied(impl_id) ==
     IF ~MutAllowStaleRoundReview THEN
         StrictReviewGateSatisfied(impl_id)
@@ -233,17 +214,12 @@ ReviewOutcomes(id) ==
     THEN {<<"approve", "reproduced">>, <<"reject", "read">>, <<"reject", "reproduced">>}
     ELSE {<<"approve", "read">>, <<"approve", "reproduced">>, <<"reject", "reproduced">>}
 
-WriteDisjointFromPeers(new_id, parent_id, scope) ==
-    \A other \in AllIds :
-        (other # new_id /\ other # parent_id /\ h[other].status \in ActiveStatuses)
-        => (scope \cap h[other].write_scope = {})
-
 -----------------------------------------------------------------------------
 (* Potential Function Omega & Dershowitz-Manna Order (KV-23)               *)
 -----------------------------------------------------------------------------
 
 TupleOf(rec) ==
-    << MaxRounds - rec.round,
+    <<MaxRounds - rec.round,
        2 - StageNum(rec.kind),
        rec.child_budget,
        (MaxReoffers + 1) - rec.reoffer_count,
@@ -268,8 +244,8 @@ PsiStrictlyDecreases(h_old, h_new) ==
             \/ (id \in Dropped)
             \/ (\E p \in Dropped : LexLess(TupleOf(h_new[id]), TupleOf(h_old[p])))
 
-FailedSettleClearCount(h_map, i_head) ==
-    Cardinality({id \in ImplIds : h_map[id].status = "delivered" /\ h_map[id].failed_settle_head # i_head})
+LandableCount(h_map) ==
+    Cardinality({id \in ImplIds : h_map[id].status = "delivered" /\ h_map[id].failed_land_base = NULL})
 
 BusStepTag(state_changed) ==
     IF state_changed \/ last_op # "bus_step" THEN "bus_step" ELSE "bus_step_dup"
@@ -280,32 +256,14 @@ BusStepTag(state_changed) ==
 
 RecoverPendingHead ==
     /\ pending_head # NULL
-    /\ IF (IF pending_head.op = "land_green"
-           THEN pending_head.commit \subseteq target_head
-           ELSE pending_head.commit = int_head) THEN
-           /\ IF pending_head.op = "settle" THEN
-                  LET hid == pending_head.hid IN
-                  /\ h' = [h EXCEPT ![hid].status = "settled", ![hid].zombies = {}]
-                  /\ tested_commit' = pending_head.commit
-                  /\ stm_status' = stm_status
-                  /\ failed_land_commit' = failed_land_commit
-              ELSE IF pending_head.op = "land_green" THEN
-                  /\ h' = h
-                  /\ tested_commit' = tested_commit
-                  /\ stm_status' = "settled"
-                  /\ failed_land_commit' = failed_land_commit
-              ELSE \* "land_red"
-                  /\ h' = h
-                  /\ tested_commit' = tested_commit
-                  /\ stm_status' = stm_status
-                  /\ failed_land_commit' = pending_head.commit
-           /\ pending_head' = NULL
-       ELSE
-           /\ pending_head' = NULL
-           /\ UNCHANGED <<h, tested_commit, stm_status, failed_land_commit>>
+    /\ IF MutRecoverUnwritten \/ pending_head.commit \subseteq target_head
+       THEN /\ h' = [h EXCEPT ![pending_head.hid].status = "settled", ![pending_head.hid].zombies = {}]
+            /\ stm_status' = "settled"
+       ELSE UNCHANGED <<h, stm_status>>
+    /\ pending_head' = NULL
     /\ last_op' = "env_recover"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   slice_count, int_head, in_flight_merge, land_waiting>>
+                   in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Protocol Transitions (§4.1 & §4.2)                                      *)
@@ -317,39 +275,29 @@ OpenStimulus ==
     /\ stm_status = "unopened"
     /\ bus_mode # "incident"
     /\ stm_status' = "active"
-    /\ slice_count' = 0
-    /\ int_head' = target_head
-    /\ tested_commit' = target_head
-    /\ failed_land_commit' = NULL
     /\ last_op' = "open"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    pending_head, in_flight_merge, h, land_waiting>>
 
-\* §4.1 delegate (implement) — KV-10, KV-11, KV-12, SM-6
-DelegateImplement(slot, cap, scope) ==
+\* §4.1 delegate (implement) — KV-11, KV-12, SM-6
+DelegateImplement(slot, cap) ==
     LET id == <<"I", slot>> IN
     /\ pending_head = NULL
     /\ stm_status = "active"
     /\ bus_mode # "incident"
     /\ ~draining
-    /\ slot = slice_count + 1
-    /\ slot <= ImplSlots
-    /\ (MutUnboundedSlices \/ slice_count < MaxSlices)
-    /\ ActiveImplCount < MaxWIPPerStimulus
-    /\ h[id].status = "unused"
+    /\ slot = UsedImplCount + 1
+    /\ (MutSecondSlice \/ UsedImplCount = 0)
     /\ RankedSet(cap) # {}
-    /\ WriteDisjointFromPeers(id, NULL, scope)
     /\ h' = [h EXCEPT ![id] = [BlankHandoff(id) EXCEPT
                 !.status       = "ready",
                 !.cap          = cap,
-                !.base_commit  = int_head,
-                !.write_scope  = scope,
+                !.base_commit  = target_head,
                 !.round        = 1,
                 !.child_budget = 2]]
-    /\ slice_count' = slice_count + 1
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 delegate (verify) — KV-11, SR-09
 DelegateVerify(slot) ==
@@ -374,12 +322,11 @@ DelegateVerify(slot) ==
                     !.cap              = h[pid].cap,
                     !.exclude_families = excl,
                     !.base_commit      = h[pid].delivered_commit,
-                    !.write_scope      = {},
                     !.round            = r,
                     !.child_budget     = 0]]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 delegate (tiebreak) — KV-11, SR-09, SR-13
 DelegateTiebreak(slot) ==
@@ -408,12 +355,11 @@ DelegateTiebreak(slot) ==
                     !.cap              = h[pid].cap,
                     !.exclude_families = excl,
                     !.base_commit      = h[pid].delivered_commit,
-                    !.write_scope      = {},
                     !.round            = r,
                     !.child_budget     = 0]]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 claim — KV-05, KV-12, KV-13, KV-14, SR-32
 Claim(id, f) ==
@@ -436,7 +382,7 @@ Claim(id, f) ==
                 ![id].renew_count  = 0]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 renew by current live holder — KV-13, KV-14 (saturates at MaxRenewals + 1 for finite lasso on Mut04)
 Renew(id) ==
@@ -452,7 +398,7 @@ Renew(id) ==
                 ![id].lease_fresh = TRUE]
     /\ last_op' = BusStepTag(h[id].renew_count <= MaxRenewals)
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 deliver (implement) by active holder — KV-07, KV-13, KV-14, KV-17 (including reflexive base_commit when is_noop)
 DeliverImplement(id, gate_fires, is_noop) ==
@@ -473,7 +419,7 @@ DeliverImplement(id, gate_fires, is_noop) ==
                 ![id].renew_count      = 0]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 deliver (verify | tiebreak -> straight to settled!) by active holder — SR-09, KV-17
 DeliverReview(id, verd, fid) ==
@@ -498,7 +444,7 @@ DeliverReview(id, verd, fid) ==
                 ![id].zombies          = {}]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* Shared KV-15 transition helper for expire, fail, and release
 ReofferOrDLQ(id, inc_reoffer) ==
@@ -563,7 +509,7 @@ ZombieDeliver(id, zf, ze) ==
                    ![id].zombie_mutated   = TRUE]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieRenew(id, zf, ze) ==
     /\ pending_head = NULL
@@ -577,7 +523,7 @@ ZombieRenew(id, zf, ze) ==
                 ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieReleaseOrFail(id, zf, ze) ==
     LET h1 == ReofferOrDLQ(id, TRUE) IN
@@ -588,7 +534,7 @@ ZombieReleaseOrFail(id, zf, ze) ==
     /\ h' = [h1 EXCEPT ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieEscalate(id, zf, ze) ==
     LET h1 == CascadeEscalateHandoffs(id) IN
@@ -601,7 +547,7 @@ ZombieEscalate(id, zf, ze) ==
     /\ h' = [h1 EXCEPT ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                       pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 release / fail — KV-13, KV-15, SR-07
 ReleaseOrFail(id, is_release) ==
@@ -611,7 +557,7 @@ ReleaseOrFail(id, is_release) ==
     /\ h' = ReofferOrDLQ(id, ~(is_release /\ MutReleaseNoReofferCount))
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 expire — KV-14, KV-15, SR-06
 Expire(id) ==
@@ -622,307 +568,110 @@ Expire(id) ==
     /\ h' = ReofferOrDLQ(id, TRUE)
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
-(* Two-Phase Settle & Land Under merge.lock -> bus.lock (KV-03, KV-19)     *)
+(* Two-Phase Land Under merge.lock -> bus.lock (KV-03, KV-19)              *)
 -----------------------------------------------------------------------------
 
-\* KV-19.1: until a slice has settled, settle and rework start from the current target
-NoSettledSlice == \A id \in ImplIds : h[id].status # "settled"
-SettleBase == IF NoSettledSlice /\ ~MutKeepStaleBase THEN target_head ELSE int_head
-
-\* §4.1 / KV-19.1 Phase 1: verify pre-guards, snapshot H_0, epoch, child_budget & merged commit, acquire merge.lock
-SettleBegin(id) ==
-    LET merged == SettleBase \cup h[id].delivered_commit \cup ApprovingReviewCommits(id) IN
-    /\ pending_head = NULL
-    /\ in_flight_merge = NULL
+\* KV-19.1 guards
+LandGuards(id) ==
     /\ id \in ImplIds
     /\ stm_status = "active"
     /\ bus_mode # "incident"
     /\ h[id].status = "delivered"
     /\ (MutAllowStaleRoundReview \/ ~HasActiveReview(id, h[id].round))
-    /\ (MutDropFailedSettleGuard \/ int_head # h[id].failed_settle_head)
+    /\ (MutDropFailedLandGuard \/ h[id].failed_land_base = NULL)
     /\ (~h[id].requires_verify \/ ReviewGateSatisfied(id))
+
+\* KV-19.1 & KV-19.2: merge.lock is held, bus.lock is not. Snapshot E_0, B_0 and T, merge onto T.
+StartMerge(id) ==
+    /\ pending_head = NULL
+    /\ in_flight_merge = NULL
     /\ in_flight_merge' = [
-           op          |-> "settle",
            hid         |-> id,
-           snap_head   |-> int_head,
-           snap_target |-> {},
+           snap_target |-> target_head,
            snap_epoch  |-> h[id].claim_epoch,
            snap_budget |-> h[id].child_budget,
-           fast_path   |-> FALSE,
-           merged      |-> merged]
+           merged      |-> (IF MutKeepStaleBase THEN h[id].base_commit ELSE target_head)
+                               \cup h[id].delivered_commit \cup ApprovingReviewCommits(id)]
     /\ last_op' = "env_merge_begin"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, h, land_waiting>>
+                   stm_status, pending_head, h>>
 
-\* KV-19.1 (0.1.1) bus.lock re-check predicate (exact spec wording; M15 drops E_0 check, M16 drops B_0 check)
-SettleRecheckHolds ==
+LandBegin(id) ==
+    /\ ~MutPreLockLandVerify
+    /\ LandGuards(id)
+    /\ StartMerge(id)
+    /\ UNCHANGED land_waiting
+
+\* Mut19 (TR-22): verify the guards under bus.lock BEFORE waiting for merge.lock
+LandVerifyPreLock(id) ==
+    /\ MutPreLockLandVerify
+    /\ ~land_waiting
+    /\ pending_head = NULL
+    /\ LandGuards(id)
+    /\ land_waiting' = TRUE
+    /\ last_op' = "env_merge_begin"
+    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+                   stm_status, pending_head, in_flight_merge, h>>
+
+\* Mut19 (TR-22): acquire merge.lock later and snapshot without verifying the guards again
+LandBeginPreLock(id) ==
+    /\ MutPreLockLandVerify
+    /\ land_waiting
+    /\ id \in ImplIds
+    /\ h[id].status = "delivered"
+    /\ StartMerge(id)
+    /\ land_waiting' = FALSE
+
+\* KV-19.3 bus.lock re-check (M15 drops the E_0 check, M16 drops the B_0 check)
+LandRecheckHolds ==
     LET id == in_flight_merge.hid IN
     /\ bus_mode # "incident"
     /\ stm_status = "active"
     /\ h[id].status = "delivered"
-    /\ (MutDropSettleEpochRecheck \/ h[id].claim_epoch = in_flight_merge.snap_epoch)
-    /\ (MutDropSettleBudgetRecheck \/ h[id].child_budget = in_flight_merge.snap_budget)
+    /\ (MutDropLandEpochRecheck \/ h[id].claim_epoch = in_flight_merge.snap_epoch)
+    /\ (MutDropLandBudgetRecheck \/ h[id].child_budget = in_flight_merge.snap_budget)
     /\ (MutAllowStaleRoundReview \/ ~HasActiveReview(id, h[id].round))
-    /\ int_head = in_flight_merge.snap_head
+    /\ (MutPublishUntested \/ target_head = in_flight_merge.snap_target)
 
-\* §4.1 / KV-19.1 Phase 2: acquire bus.lock, re-check guards, commit green/crash/red, release merge.lock
-SettleCommit(tests_pass, crash_phase) ==
+\* KV-19.3: acquire bus.lock, re-check, then publish, crash around the ref update or record the failure
+LandCommit(tests_pass, crash_phase) ==
     LET id     == in_flight_merge.hid
-        merged == in_flight_merge.merged
-        h0     == in_flight_merge.snap_head
+        commit == IF MutPublishUntested THEN in_flight_merge.merged \cup target_head ELSE in_flight_merge.merged
     IN
     /\ pending_head = NULL
     /\ in_flight_merge # NULL
-    /\ in_flight_merge.op = "settle"
-    /\ (MutDropCommitRecheck \/ SettleRecheckHolds)
-    /\ in_flight_merge' = NULL
-    /\ IF tests_pass THEN
-           IF crash_phase = "none" THEN
-               /\ int_head' = merged
-               /\ tested_commit' = merged
-               /\ h' = [h EXCEPT ![id].status = "settled", ![id].zombies = {}]
-               /\ pending_head' = NULL
-               /\ crash_used' = crash_used
-               /\ last_op' = "bus_step"
-           ELSE IF crash_phase = "before_ref" THEN
-               /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-               /\ int_head' = int_head
-               /\ tested_commit' = tested_commit
-               /\ h' = h
-               /\ pending_head' = [op |-> "settle", commit |-> merged, hid |-> id, ref_written |-> FALSE]
-               /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-               /\ last_op' = "env_crash"
-           ELSE \* "after_ref"
-               /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-               /\ int_head' = merged
-               /\ tested_commit' = tested_commit
-               /\ h' = h
-               /\ pending_head' = [op |-> "settle", commit |-> merged, hid |-> id, ref_written |-> TRUE]
-               /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-               /\ last_op' = "env_crash"
-       ELSE
-           /\ crash_phase = "none"
-           /\ int_head' = int_head
-           /\ tested_commit' = tested_commit
-           /\ h' = [h EXCEPT ![id].failed_settle_head = h0]
-           /\ pending_head' = NULL
-           /\ crash_used' = crash_used
-           /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used,
-                   stm_status, slice_count, failed_land_commit, land_waiting>>
-
-\* §4.2 / KV-19.2 (0.1.2) Phase 1: acquire merge.lock, then under bus.lock verify §4.2 guards and snapshot I & T
-LandGuards ==
-    /\ stm_status = "active"
-    /\ bus_mode # "incident"
-    /\ \A id \in AllIds : h[id].status \notin ActiveStatuses
-    /\ \E id \in ImplIds : h[id].status = "settled"
-    /\ tested_commit = int_head
-    /\ (MutDropFailedLandGuard \/ int_head # failed_land_commit)
-
-LandBegin ==
-    LET fp     == MutLandSkipsRetest \/ (target_head \subseteq int_head)
-        merged == int_head \cup target_head
-    IN
-    /\ ~MutPreLockLandVerify
-    /\ pending_head = NULL
-    /\ in_flight_merge = NULL
-    /\ LandGuards
-    /\ in_flight_merge' = [
-           op          |-> "land",
-           hid         |-> NULL,
-           snap_head   |-> int_head,
-           snap_target |-> target_head,
-           snap_epoch  |-> 0,
-           snap_budget |-> 0,
-           fast_path   |-> fp,
-           merged      |-> merged]
-    /\ last_op' = "env_merge_begin"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, h, land_waiting>>
-
-\* Mut19 (TR-22): pre-0.1.2 order — verify §4.2 guards under bus.lock BEFORE waiting for merge.lock
-LandVerifyPreLock ==
-    /\ MutPreLockLandVerify
-    /\ ~land_waiting
-    /\ pending_head = NULL
-    /\ LandGuards
-    /\ land_waiting' = TRUE
-    /\ last_op' = "env_merge_begin"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit,
-                   pending_head, in_flight_merge, h>>
-
-\* Mut19 (TR-22): acquire merge.lock later and snapshot I, T without re-verifying LandGuards under bus.lock
-LandBeginPreLock ==
-    LET fp     == (target_head \subseteq int_head)
-        merged == int_head \cup target_head
-    IN
-    /\ MutPreLockLandVerify
-    /\ land_waiting
-    /\ pending_head = NULL
-    /\ in_flight_merge = NULL
-    /\ in_flight_merge' = [
-           op          |-> "land",
-           hid         |-> NULL,
-           snap_head   |-> int_head,
-           snap_target |-> target_head,
-           snap_epoch  |-> 0,
-           snap_budget |-> 0,
-           fast_path   |-> fp,
-           merged      |-> merged]
-    /\ land_waiting' = FALSE
-    /\ last_op' = "env_merge_begin"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit,
-                   pending_head, h>>
-
-\* KV-19.2 bus.lock re-check predicate (exact spec wording)
-LandRecheckHolds ==
-    /\ bus_mode # "incident"
-    /\ stm_status = "active"
-    /\ \A id \in AllIds : h[id].status \notin ActiveStatuses
-    /\ target_head = in_flight_merge.snap_target
-
-\* §4.2 / KV-19.2 Phase 2: acquire bus.lock, re-check guards, commit green/conflict/red (+ TR-14 red kill points)
-LandCommit(outcome, crash_phase) ==
-    LET fp     == in_flight_merge.fast_path
-        merged == in_flight_merge.merged
-    IN
-    /\ pending_head = NULL
-    /\ in_flight_merge # NULL
-    /\ in_flight_merge.op = "land"
     /\ (MutDropCommitRecheck \/ LandRecheckHolds)
     /\ in_flight_merge' = NULL
-    /\ IF fp THEN
-           /\ outcome = "green"
-           /\ IF crash_phase = "none" THEN
-                  /\ target_head' = merged
-                  /\ int_head' = int_head
-                  /\ tested_commit' = tested_commit
-                  /\ stm_status' = "settled"
-                  /\ failed_land_commit' = failed_land_commit
-                  /\ h' = h
-                  /\ pending_head' = NULL
-                  /\ crash_used' = crash_used
-                  /\ last_op' = "bus_step"
-              ELSE IF crash_phase = "before_ref" THEN
-                  /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                  /\ target_head' = target_head
-                  /\ int_head' = int_head
-                  /\ tested_commit' = tested_commit
-                  /\ stm_status' = stm_status
-                  /\ failed_land_commit' = failed_land_commit
-                  /\ h' = h
-                  /\ pending_head' = [op |-> "land_green", commit |-> merged, hid |-> NULL, ref_written |-> FALSE]
-                  /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                  /\ last_op' = "env_crash"
-              ELSE \* "after_ref"
-                  /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                  /\ target_head' = merged
-                  /\ int_head' = int_head
-                  /\ tested_commit' = tested_commit
-                  /\ stm_status' = stm_status
-                  /\ failed_land_commit' = failed_land_commit
-                  /\ h' = h
-                  /\ pending_head' = [op |-> "land_green", commit |-> merged, hid |-> NULL, ref_written |-> TRUE]
-                  /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                  /\ last_op' = "env_crash"
-       ELSE
-           IF outcome = "conflict" THEN
-               /\ crash_phase = "none"
-               /\ target_head' = target_head
-               /\ int_head' = int_head
-               /\ tested_commit' = tested_commit
-               /\ stm_status' = "escalated"
-               /\ failed_land_commit' = failed_land_commit
-               /\ h' = CascadeEscalateHandoffs(NULL)
-               /\ pending_head' = NULL
-               /\ crash_used' = crash_used
-               /\ last_op' = "bus_step"
-           ELSE IF outcome = "green" THEN
-               IF crash_phase = "none" THEN
-                   /\ target_head' = merged
-                   /\ int_head' = IF MutTwoRefGreenLand THEN merged ELSE int_head
-                   /\ tested_commit' = IF MutTwoRefGreenLand THEN merged ELSE tested_commit
-                   /\ stm_status' = "settled"
-                   /\ failed_land_commit' = failed_land_commit
-                   /\ h' = h
-                   /\ pending_head' = NULL
-                   /\ crash_used' = crash_used
-                   /\ last_op' = "bus_step"
-               ELSE IF crash_phase = "before_ref" THEN
-                   /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                   /\ target_head' = target_head
-                   /\ int_head' = IF MutTwoRefGreenLand THEN merged ELSE int_head
-                   /\ tested_commit' = tested_commit
-                   /\ stm_status' = stm_status
-                   /\ failed_land_commit' = failed_land_commit
-                   /\ h' = h
-                   /\ pending_head' = [op |-> "land_green", commit |-> merged, hid |-> NULL, ref_written |-> FALSE]
-                   /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                   /\ last_op' = "env_crash"
-               ELSE \* "after_ref"
-                   /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                   /\ target_head' = merged
-                   /\ int_head' = IF MutTwoRefGreenLand THEN merged ELSE int_head
-                   /\ tested_commit' = tested_commit
-                   /\ stm_status' = stm_status
-                   /\ failed_land_commit' = failed_land_commit
-                   /\ h' = h
-                   /\ pending_head' = [op |-> "land_green", commit |-> merged, hid |-> NULL, ref_written |-> TRUE]
-                   /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                   /\ last_op' = "env_crash"
-           ELSE \* outcome = "red"
-               /\ target_head' = target_head
-               /\ tested_commit' = tested_commit
-               /\ IF ~MutUnboundedSlices /\ slice_count >= MaxSlices THEN
-                      /\ crash_phase = "none"
-                      /\ int_head' = int_head
-                      /\ stm_status' = "escalated"
-                      /\ failed_land_commit' = failed_land_commit
-                      /\ h' = CascadeEscalateHandoffs(NULL)
-                      /\ pending_head' = NULL
-                      /\ crash_used' = crash_used
-                      /\ last_op' = "bus_step"
-                  ELSE
-                      /\ stm_status' = "active"
-                      /\ h' = h
-                      /\ IF crash_phase = "none" THEN
-                             /\ int_head' = merged
-                             /\ failed_land_commit' = merged
-                             /\ pending_head' = NULL
-                             /\ crash_used' = crash_used
-                             /\ last_op' = "bus_step"
-                         ELSE IF crash_phase = "before_ref" THEN
-                             /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                             /\ int_head' = int_head
-                             /\ failed_land_commit' = failed_land_commit
-                             /\ pending_head' = [op |-> "land_red", commit |-> merged, hid |-> NULL, ref_written |-> FALSE]
-                             /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                             /\ last_op' = "env_crash"
-                         ELSE \* "after_ref"
-                             /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
-                             /\ int_head' = merged
-                             /\ failed_land_commit' = failed_land_commit
-                             /\ pending_head' = [op |-> "land_red", commit |-> merged, hid |-> NULL, ref_written |-> TRUE]
-                             /\ crash_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
-                             /\ last_op' = "env_crash"
-    /\ UNCHANGED <<bus_mode, draining, ext_drifted, halt_used, drain_used, slice_count, land_waiting>>
+    /\ target_head' = IF tests_pass /\ crash_phase # "before_ref" THEN commit ELSE target_head
+    /\ IF crash_phase = "none" THEN
+           /\ stm_status' = IF tests_pass THEN "settled" ELSE stm_status
+           /\ h' = IF tests_pass
+                   THEN [h EXCEPT ![id].status = "settled", ![id].zombies = {}]
+                   ELSE [h EXCEPT ![id].failed_land_base = in_flight_merge.snap_target]
+           /\ UNCHANGED <<pending_head, crash_used>>
+           /\ last_op' = "bus_step"
+       ELSE \* "before_ref" | "after_ref"
+           /\ tests_pass
+           /\ AllowCrashes /\ (~CapFaultsForLiveness \/ ~crash_used)
+           /\ UNCHANGED <<stm_status, h>>
+           /\ pending_head' = [commit |-> commit, hid |-> id]
+           /\ crash_used' = CapFaultsForLiveness
+           /\ last_op' = "env_crash"
+    /\ UNCHANGED <<bus_mode, draining, ext_drifted, halt_used, drain_used, land_waiting>>
 
 \* KV-19 refusal on bus.lock re-check mismatch: zero .kvasir/ state, git ref, or seq mutation
 MergeRefuse ==
     /\ pending_head = NULL
     /\ in_flight_merge # NULL
     /\ ~MutDropCommitRecheck
-    /\ IF in_flight_merge.op = "settle" THEN ~SettleRecheckHolds ELSE ~LandRecheckHolds
+    /\ ~LandRecheckHolds
     /\ in_flight_merge' = NULL
     /\ last_op' = "env_merge_refuse"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, h, land_waiting>>
+                   stm_status, pending_head, h, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Rework & Escalation (§4.1 & §4.2, TR-06)                                *)
@@ -942,9 +691,9 @@ Rework(id) ==
                 ![id].round              = @ + 1,
                 ![id].child_budget       = 2,
                 ![id].requires_verify    = FALSE,
-                ![id].base_commit        = IF h[id].failed_settle_head # NULL /\ ~MutKeepStaleBase
-                                            THEN SettleBase ELSE @,
-                ![id].failed_settle_head = NULL,
+                ![id].base_commit        = IF h[id].failed_land_base # NULL /\ ~MutKeepStaleBase
+                                            THEN target_head ELSE @,
+                ![id].failed_land_base   = NULL,
                 ![id].claimed_by         = NULL,
                 ![id].lease_fresh        = FALSE,
                 ![id].holder_fault       = "none",
@@ -953,7 +702,7 @@ Rework(id) ==
                 ![id].zombies            = @ \cup {<<h[id].claimed_by, h[id].claim_epoch>>}]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 escalate (handoff, by stm.owner or human) — KV-20, TR-06
 EscalateHandoff(id) ==
@@ -964,7 +713,7 @@ EscalateHandoff(id) ==
     /\ h' = CascadeEscalateHandoffs(id)
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                       pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 escalate (handoff, by current live claimed_by holder) — KV-13, KV-20, TR-06
 EscalateByHolder(id) ==
@@ -976,7 +725,7 @@ EscalateByHolder(id) ==
     /\ h' = CascadeEscalateHandoffs(id)
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                       pending_head, in_flight_merge, land_waiting>>
 
 \* §4.2 escalate (stimulus-level, by stm.owner or human) — KV-20, SR-24, TR-06
 EscalateStimulus ==
@@ -986,7 +735,7 @@ EscalateStimulus ==
     /\ h' = CascadeEscalateHandoffs(NULL)
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   slice_count, int_head, tested_commit, failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                       pending_head, in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Mode, Drain & Environment Fault / Clock Actions (TR-13)                 *)
@@ -1001,8 +750,7 @@ Halt ==
     /\ halt_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
     /\ last_op' = "env_halt"
     /\ UNCHANGED <<draining, target_head, ext_drifted, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 Resume(new_mode) ==
     /\ pending_head = NULL
@@ -1011,8 +759,7 @@ Resume(new_mode) ==
     /\ bus_mode' = new_mode
     /\ last_op' = "env_resume"
     /\ UNCHANGED <<draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 ShiftDeadline(old, utc, due) ==
     IF MutKeepDeadlines THEN due ELSE IF due < old - utc THEN 0 ELSE due - (old - utc)
@@ -1039,8 +786,7 @@ DrainStart ==
     /\ drain_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
     /\ last_op' = "env_drain"
     /\ UNCHANGED <<bus_mode, target_head, ext_drifted, halt_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 DrainExpire ==
     /\ pending_head = NULL
@@ -1048,8 +794,7 @@ DrainExpire ==
     /\ draining' = FALSE
     /\ last_op' = "env_drain_end"
     /\ UNCHANGED <<bus_mode, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 TickLease(id) ==
     /\ pending_head = NULL
@@ -1058,8 +803,7 @@ TickLease(id) ==
     /\ h' = [h EXCEPT ![id].lease_fresh = FALSE]
     /\ last_op' = "env_tick"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 InjectWorkerFault(id, fault) ==
     /\ CapFaultsForLiveness
@@ -1070,8 +814,7 @@ InjectWorkerFault(id, fault) ==
     /\ h' = [h EXCEPT ![id].holder_fault = fault]
     /\ last_op' = "env_fault"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ExternalTargetAdvance ==
     /\ AllowTargetDrift
@@ -1081,8 +824,7 @@ ExternalTargetAdvance ==
     /\ ext_drifted' = TRUE
     /\ last_op' = "env_ext"
     /\ UNCHANGED <<bus_mode, draining, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 Terminated ==
     /\ pending_head = NULL
@@ -1090,8 +832,7 @@ Terminated ==
     /\ stm_status \in {"settled", "escalated"}
     /\ last_op' = "terminated"
     /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-                   stm_status, slice_count, int_head, tested_commit,
-                   failed_land_commit, pending_head, in_flight_merge, h, land_waiting>>
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Initial State & Next-State Relation                                     *)
@@ -1106,10 +847,6 @@ Init ==
     /\ drain_used = FALSE
     /\ crash_used = FALSE
     /\ stm_status = "unopened"
-    /\ slice_count = 0
-    /\ int_head = {}
-    /\ tested_commit = NULL
-    /\ failed_land_commit = NULL
     /\ pending_head = NULL
     /\ in_flight_merge = NULL
     /\ h = [id \in AllIds |-> BlankHandoff(id)]
@@ -1125,7 +862,7 @@ ZombieEscalateAny(id) == \E z \in h[id].zombies : ZombieEscalate(id, z[1], z[2])
 Next ==
     \/ RecoverPendingHead
     \/ OpenStimulus
-    \/ \E s \in 1..ImplSlots, cap \in CapSet, sc \in NonEmptyScopes : DelegateImplement(s, cap, sc)
+    \/ \E s \in 1..ImplSlots, cap \in CapSet : DelegateImplement(s, cap)
     \/ \E s \in 1..ImplSlots : DelegateVerify(s)
     \/ \E s \in 1..ImplSlots : DelegateTiebreak(s)
     \/ \E id \in AllIds, f \in Families : Claim(id, f)
@@ -1142,12 +879,8 @@ Next ==
     \/ \E id \in AllIds : ZombieEscalateAny(id)
     \/ \E id \in AllIds, ir \in (IF MutReleaseNoReofferCount THEN BOOLEAN ELSE {TRUE}) : ReleaseOrFail(id, ir)
     \/ \E id \in AllIds : Expire(id)
-    \/ \E id \in ImplIds : SettleBegin(id)
-    \/ \E tp \in BOOLEAN, cp \in {"none", "before_ref", "after_ref"} : SettleCommit(tp, cp)
-    \/ LandBegin
-    \/ LandVerifyPreLock
-    \/ LandBeginPreLock
-    \/ \E out \in {"green", "red", "conflict"}, cp \in {"none", "before_ref", "after_ref"} : LandCommit(out, cp)
+    \/ \E id \in ImplIds : LandBegin(id) \/ LandVerifyPreLock(id) \/ LandBeginPreLock(id)
+    \/ \E tp \in BOOLEAN, cp \in {"none", "before_ref", "after_ref"} : LandCommit(tp, cp)
     \/ MergeRefuse
     \/ \E id \in ImplIds : Rework(id)
     \/ \E id \in AllIds : EscalateHandoff(id)
@@ -1187,40 +920,32 @@ EscalateHandoffStuck(id) ==
     /\ h[id].status = "delivered"
     /\ ~HasActiveReview(id, h[id].round)
     /\ h[id].round = MaxRounds
-    /\ (h[id].failed_settle_head = int_head \/ ReviewStuck(id))
+    /\ (h[id].failed_land_base # NULL \/ ReviewStuck(id))
     /\ EscalateHandoff(id)
 
 EscalateStimulusStuck ==
     /\ in_flight_merge = NULL
     /\ bus_mode # "incident"
     /\ \A id \in AllIds : h[id].status \notin ActiveStatuses
-    /\ slice_count >= MaxSlices
-    /\ ((~(\E id \in ImplIds : h[id].status = "settled")) \/ (int_head = failed_land_commit))
+    /\ UsedImplCount > 0
     /\ EscalateStimulus
 
 OwnerFairStep ==
-    \/ \E s \in 1..MaxSlices :
-        LET sc == IF s = 1 THEN {CHOOSE x \in Scopes : TRUE}
-                  ELSE IF Cardinality(Scopes) > 1
-                       THEN {CHOOSE y \in Scopes : y # (CHOOSE x \in Scopes : TRUE)}
-                       ELSE {CHOOSE x \in Scopes : TRUE}
-        IN /\ (slice_count = 0 \/ int_head = failed_land_commit \/ ~(\E i \in ImplIds : h[i].status \in {"settled", "ready", "claimed", "delivered"}))
-           /\ DelegateImplement(s, DefaultCap, sc)
-    \/ \E s \in 1..MaxSlices :
+    \/ DelegateImplement(1, DefaultCap)
+    \/ \E s \in 1..ImplSlots :
         /\ h[<<"I", s>>].requires_verify
         /\ ~ReviewGateSatisfied(<<"I", s>>)
         /\ DelegateVerify(s)
-    \/ \E s \in 1..MaxSlices :
+    \/ \E s \in 1..ImplSlots :
         /\ h[<<"I", s>>].requires_verify
         /\ ~ReviewGateSatisfied(<<"I", s>>)
         /\ DelegateTiebreak(s)
-    \/ \E id \in ImplIds : SettleBegin(id)
+    \/ \E id \in ImplIds : LandBegin(id)
     \/ \E id \in ImplIds :
-        /\ (h[id].failed_settle_head = int_head \/ ReviewStuck(id))
+        /\ (h[id].failed_land_base # NULL \/ ReviewStuck(id))
         /\ Rework(id)
     \/ \E id \in ImplIds : EscalateHandoffStuck(id)
     \/ EscalateStimulusStuck
-    \/ LandBegin
 
 LiveWorkerDeliver(id) ==
     IF HandoffKindOf(id) = "implement"
@@ -1233,8 +958,7 @@ EnvWorkerFairness ==
     /\ WF_vars(OpenStimulus)
     /\ WF_vars(DrainExpire)
     /\ WF_vars(Resume("cruise"))
-    /\ WF_vars(SettleCommit(TRUE, "none"))
-    /\ WF_vars(LandCommit("green", "none"))
+    /\ WF_vars(LandCommit(TRUE, "none"))
     /\ WF_vars(MergeRefuse)
     /\ \A id \in ReachableIds :
         /\ WF_vars(\E f \in Families : Claim(id, f))
@@ -1248,19 +972,18 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 
 \* Literal KV-24 (0.1.2) liveness specification (TR-26): one WF per non-escalate stm.owner verb + stuck-only escalate fairness
 OwnerDelegateAny ==
-    \/ \E s \in 1..ImplSlots, cap \in CapSet, sc \in NonEmptyScopes : DelegateImplement(s, cap, sc)
+    \/ \E s \in 1..ImplSlots, cap \in CapSet : DelegateImplement(s, cap)
     \/ \E s \in 1..ImplSlots : DelegateVerify(s)
     \/ \E s \in 1..ImplSlots : DelegateTiebreak(s)
-OwnerSettleAny == \E id \in ImplIds : SettleBegin(id)
+OwnerLandAny == \E id \in ImplIds : LandBegin(id)
 OwnerReworkAny == \E id \in ImplIds : Rework(id)
-OwnerNonEscalateAny == OwnerDelegateAny \/ OwnerSettleAny \/ OwnerReworkAny \/ LandBegin
+OwnerNonEscalateAny == OwnerDelegateAny \/ OwnerLandAny \/ OwnerReworkAny
 OwnerEscalateAny == (\E id \in AllIds : EscalateHandoff(id)) \/ EscalateStimulus
 
 OwnerVerbFairness ==
     /\ WF_vars(OwnerDelegateAny)
-    /\ WF_vars(OwnerSettleAny)
+    /\ WF_vars(OwnerLandAny)
     /\ WF_vars(OwnerReworkAny)
-    /\ WF_vars(LandBegin)
 
 OwnerEscalateFairness ==
     IF MutDropEscalateFairness
@@ -1281,8 +1004,6 @@ TypeOK ==
     /\ bus_mode \in {"cruise", "strict", "incident"}
     /\ draining \in BOOLEAN
     /\ stm_status \in {"unopened", "active", "settled", "escalated"}
-    /\ slice_count \in 0..ImplSlots
-    /\ (in_flight_merge = NULL \/ in_flight_merge.op \in {"settle", "land"})
     /\ land_waiting \in BOOLEAN
     /\ \A id \in AllIds :
         /\ h[id].status \in {"unused", "ready", "claimed", "delivered", "settled", "escalated", "dlq"}
@@ -1290,9 +1011,9 @@ TypeOK ==
         /\ h[id].child_budget \in 0..2
         /\ h[id].claim_epoch \in Nat
 
-\* KV-11: Delegated implement slices never exceed limits.max_slices_per_stimulus
-KV11_SliceBudget ==
-    slice_count <= MaxSlices
+\* KV-11 & KV-23: A stimulus has at most one implement handoff
+KV23_SingleSlice ==
+    UsedImplCount <= 1
 
 \* KV-21 & L14: At most one active holder per handoff, ready records always have claimed_by = NULL, no active (holder, epoch) collides with a deposed zombie, and WIP caps hold
 KV21_ExclusiveHolderAndWIP ==
@@ -1302,7 +1023,6 @@ KV21_ExclusiveHolderAndWIP ==
             /\ h[id].claimed_by \in Families
             /\ <<h[id].claimed_by, h[id].claim_epoch>> \notin h[id].zombies
     /\ \A f \in Families : FamilyClaimedCount(f) <= FamilyMaxWIP
-    /\ ActiveImplCount <= MaxWIPPerStimulus
 
 \* KV-22 / KV-13: A deposed zombie worker NEVER mutates a handoff via deliver, renew, release, fail, or holder escalate
 KV22_EpochFence ==
@@ -1313,45 +1033,25 @@ KV18_ReviewGateSafety ==
     \A id \in ImplIds :
         (h[id].status = "settled" /\ h[id].requires_verify) => StrictReviewGateSatisfied(id)
 
-\* KV-19.1 (TR-03): Every settled implement handoff's final delivered_commit is integrated in kvasir/<stm>/integration
+\* KV-19 (TR-03): Every settled implement handoff's final delivered_commit is on the target
 SettledWorkIntegrated ==
     \A id \in ImplIds :
-        (h[id].status = "settled") => (h[id].delivered_commit \subseteq int_head)
+        (h[id].status = "settled") => (h[id].delivered_commit \subseteq target_head)
 
-\* KV-19.1 (TR-16): Every approving settled review's delivered_commit for a settled slice's round is in kvasir/<stm>/integration
+\* KV-19 (TR-16): Every approving settled review's delivered_commit for a settled slice's round is on the target
 ReviewWorkIntegrated ==
     \A id \in ImplIds :
-        (h[id].status = "settled") => (ApprovingReviewCommits(id) \subseteq int_head)
+        (h[id].status = "settled") => (ApprovingReviewCommits(id) \subseteq target_head)
 
-\* KV-20 (§15.2 one-way implication): A settled stimulus satisfies integration & handoff completion conditions
+\* KV-20: The stimulus settles together with its implement handoff and leaves nothing unfinished
 KV20_SettledSoundness ==
-    stm_status = "settled" =>
-        /\ int_head \subseteq target_head
-        /\ int_head = tested_commit
-        /\ \E id \in ImplIds : h[id].status = "settled"
-        /\ \A id \in AllIds : h[id].status \notin {"ready", "claimed", "delivered", "escalated"}
-
-\* KV-19.2 (TR-17): A stimulus never settles at an integration head whose land sync/test run failed
-LandedHeadNeverFailedLand ==
-    (stm_status = "settled") => (int_head # failed_land_commit)
-
-\* KV-03 / B-4 (TR-10): An active stimulus without a failed land commit or pending crash recovery preserves tested_commit == int_head
-LandStaysRetryable ==
-    (stm_status = "active" /\ pending_head = NULL /\ int_head # failed_land_commit) => (tested_commit = int_head)
+    /\ (stm_status = "settled") <=> (\E id \in ImplIds : h[id].status = "settled")
+    /\ stm_status = "settled" => \A id \in AllIds : h[id].status \notin {"ready", "claimed", "delivered", "escalated"}
 
 \* KV-20 / SM-3: An escalated stimulus leaves zero live (ready, claimed, delivered) handoffs behind
 SM3_NoLiveHandoffsWhenEscalated ==
     stm_status = "escalated" =>
         \A id \in AllIds : h[id].status \notin ActiveStatuses
-
-\* KV-23 / KV-10: Active peer handoffs in stm have pairwise disjoint write scopes
-KV23_WriteDisjointness ==
-    \A id1, id2 \in AllIds :
-        (id1 # id2
-         /\ id1 # h[id2].parent_id /\ id2 # h[id1].parent_id
-         /\ h[id1].status \in ActiveStatuses
-         /\ h[id2].status \in ActiveStatuses)
-        => (h[id1].write_scope \cap h[id2].write_scope = {})
 
 \* SR-07: No handoff enters dlq before exhausting MaxReoffers while at least one base-eligible family exists
 SR07_NoPrematureDLQ ==
@@ -1360,17 +1060,14 @@ SR07_NoPrematureDLQ ==
 
 SafetyInvariants ==
     /\ TypeOK
-    /\ KV11_SliceBudget
+    /\ KV23_SingleSlice
     /\ KV21_ExclusiveHolderAndWIP
     /\ KV22_EpochFence
     /\ KV18_ReviewGateSafety
     /\ SettledWorkIntegrated
     /\ ReviewWorkIntegrated
     /\ KV20_SettledSoundness
-    /\ LandedHeadNeverFailedLand
-    /\ LandStaysRetryable
     /\ SM3_NoLiveHandoffsWhenEscalated
-    /\ KV23_WriteDisjointness
     /\ SR07_NoPrematureDLQ
 
 -----------------------------------------------------------------------------
@@ -1386,30 +1083,22 @@ KV16_ResetLease == [][KV16_ResetLeaseAction]_vars
 KV17_ReworkBaseAction ==
     \A id \in ImplIds :
         (h[id].status = "delivered" /\ h'[id].status = "ready" /\ h'[id].round > h[id].round) =>
-            /\ h'[id].base_commit = (IF h[id].failed_settle_head = NULL THEN h[id].base_commit
-                                       ELSE IF NoSettledSlice THEN target_head ELSE int_head)
+            /\ h'[id].base_commit = (IF h[id].failed_land_base = NULL THEN h[id].base_commit ELSE target_head)
             /\ h'[id].delivered_commit = h[id].delivered_commit
 
 KV17_ReworkBase == [][KV17_ReworkBaseAction]_vars
 
-\* KV-19.1: the first settled slice is tested on the target it will land on
-KV19_SettleOnTargetAction ==
-    (in_flight_merge = NULL /\ in_flight_merge' # NULL /\ NoSettledSlice) =>
-        (in_flight_merge'.op = "settle" => target_head \subseteq in_flight_merge'.merged)
+\* KV-19.2: a land is tested on the target it will publish to
+KV19_LandOnTarget ==
+    [][(in_flight_merge = NULL /\ in_flight_merge' # NULL) => target_head \subseteq in_flight_merge'.merged]_vars
 
-KV19_SettleOnTarget == [][KV19_SettleOnTargetAction]_vars
-
-\* KV-19.2: no transition drops a commit from the target, including one pushed during a land
+\* KV-19.3: no transition drops a commit from the target, including one pushed during a land
 KV19_TargetKeepsCommits == [][target_head \subseteq target_head']_vars
 
-\* KV-19.2: a land that skips the retest moves the target to the exact tested head, which contains the target
-KV19_FastLandIsTestedAction ==
-    (in_flight_merge = NULL /\ in_flight_merge' # NULL) =>
-        ((in_flight_merge'.op = "land" /\ in_flight_merge'.fast_path) =>
-            /\ in_flight_merge'.merged = tested_commit
-            /\ target_head \subseteq tested_commit)
-
-KV19_FastLandIsTested == [][KV19_FastLandIsTestedAction]_vars
+\* KV-19.3: apart from outside pushes, the target only moves to the exact commit that was tested
+KV19_LandedIsTested ==
+    [][(target_head' # target_head /\ last_op' # "env_ext") =>
+           (in_flight_merge # NULL /\ target_head' = in_flight_merge.merged)]_vars
 
 KV21_MonotonicEpochsAction ==
     \A id \in AllIds :
@@ -1424,7 +1113,6 @@ KV22_ImmutableTerminalsAction ==
 KV07_IncidentFreezeAction ==
     (bus_mode = "incident" /\ bus_mode' = "incident" /\ last_op' # "env_recover") =>
         /\ (stm_status = "unopened" => stm_status' = "unopened")
-        /\ slice_count' = slice_count
         /\ \A id \in AllIds :
             /\ ~(h[id].status = "unused" /\ h'[id].status = "ready")
             /\ ~(h[id].status = "ready" /\ h'[id].status = "claimed")
@@ -1434,21 +1122,17 @@ KV07_IncidentFreezeAction ==
 
 OmegaDecreasesOnBusStep ==
     (last_op' \in {"bus_step", "bus_step_dup"}) =>
-        LET c1_old == IF slice_count <= MaxSlices THEN MaxSlices - slice_count ELSE 0
-            c1_new == IF slice_count' <= MaxSlices THEN MaxSlices - slice_count' ELSE 0
+        LET c1_old == IF UsedImplCount = 0 THEN 1 ELSE 0
+            c1_new == IF UsedImplCount' = 0 THEN 1 ELSE 0
             c2_old == IF stm_status = "active" THEN 1 ELSE 0
             c2_new == IF stm_status' = "active" THEN 1 ELSE 0
-            c4_old == IF int_head # failed_land_commit THEN 1 ELSE 0
-            c4_new == IF int_head' # failed_land_commit' THEN 1 ELSE 0
-            c5_old == FailedSettleClearCount(h, int_head)
-            c5_new == FailedSettleClearCount(h', int_head')
         IN \/ c1_new < c1_old
            \/ (c1_new = c1_old /\ c2_new < c2_old)
            \/ (c1_new = c1_old /\ c2_new = c2_old /\ PsiStrictlyDecreases(h, h'))
            \/ (c1_new = c1_old /\ c2_new = c2_old
                /\ (\A id \in AllIds : (h[id].status \in ActiveStatuses <=> h'[id].status \in ActiveStatuses)
                                       /\ (h[id].status \in ActiveStatuses => TupleOf(h'[id]) = TupleOf(h[id])))
-               /\ (c4_new < c4_old \/ (c4_new = c4_old /\ c5_new < c5_old)))
+               /\ LandableCount(h') < LandableCount(h))
 
 KV21_MonotonicEpochs == [][KV21_MonotonicEpochsAction]_vars
 KV22_ImmutableTerminals == [][KV22_ImmutableTerminalsAction]_vars
