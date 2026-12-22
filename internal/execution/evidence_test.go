@@ -700,6 +700,14 @@ func TestCheckReceiptRejectsSymlinksAndNonRegularFiles(t *testing.T) {
 	t.Run("symlinked evidence dir", testSymlinkedEvidenceDir)
 	t.Run("symlinked receipt file", testSymlinkedReceiptFile)
 	t.Run("directory at receipt path", testDirAtReceiptPath)
+	t.Run("fifo at receipt path", func(t *testing.T) {
+		repo := newRepoWithKvasir(t)
+		evMustMkdirAll(t, evDir(repo))
+		readFIFO(t, evPath(repo, evTestID), func() error {
+			_, err := execution.ReadCheckReceipt(repo, evTestID)
+			return err
+		})
+	})
 }
 
 func testSymlinkedKvasirDir(t *testing.T) {

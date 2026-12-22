@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -190,6 +191,20 @@ func TestRunCheckStreamsAndExit(t *testing.T) {
 			assertCheck(t, got, argv, tc.result, tc.exit)
 			assertStreams(t, got, strings.Repeat(outChunk, tc.stdout), strings.Repeat(errChunk, tc.stderr))
 		})
+	}
+}
+
+// Checks can print far more than fits in memory, so output is hashed as it arrives.
+func TestRunCheckDoesNotHoldOutput(t *testing.T) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := worktree.RunCheck(t.Context(), t.TempDir(), checkArgv(t, "emit", "8192", "0", "0"), time.Minute)
+	runtime.ReadMemStats(&after)
+	if err != nil || got.StdoutBytes != 32<<20 {
+		t.Fatalf("read %d bytes: %v", got.StdoutBytes, err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 8<<20 {
+		t.Fatalf("allocated %d bytes for 32 MiB of output", used)
 	}
 }
 

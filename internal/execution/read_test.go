@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/razvan-grq/kvasir/internal/execution"
 )
@@ -234,6 +236,34 @@ func TestReadAttemptRejectsSymlinksAndNonRegularFiles(t *testing.T) {
 	t.Run("symlinked outcome file", testReadSymlinkedOutcome)
 	t.Run("symlinked kvasir dir inside repo", testReadSymlinkedKvasirDir)
 	t.Run("directory at outcome path", testReadDirAtOutcomePath)
+	t.Run("fifo at outcome path", testReadFIFOAtOutcomePath)
+}
+
+func testReadFIFOAtOutcomePath(t *testing.T) {
+	repo := newRepoWithKvasir(t)
+	s := writeSampleStart(t, repo)
+	readFIFO(t, outcomePath(repo, s.InvocationID, s.Attempt), func() error {
+		_, err := execution.ReadAttempt(repo, s.InvocationID, s.Attempt)
+		return err
+	})
+}
+
+// readFIFO puts a FIFO at path. Opening one without a writer blocks, so read must refuse it first.
+func readFIFO(t *testing.T, path string, read func() error) {
+	t.Helper()
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- read() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("accepted a fifo")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("read blocked on a fifo")
+	}
 }
 
 func testReadSymlinkedStart(t *testing.T) {
