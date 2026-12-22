@@ -15,6 +15,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 // LaunchTarget identifies a wake independently of paths and provider output.
@@ -89,17 +90,7 @@ func (t LaunchTarget) record(repo, code string) error {
 	if err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf(".%s.%d.tmp", t.file(), time.Now().UnixNano())
-	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Remove(tmp) }()
-	_, err = f.Write(data)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	return root.Rename(tmp, t.file())
+	return platform.ReplaceFile(root, t.file(), data, 0o600)
 }
 
 func launchCode(ctx context.Context, err error) string {

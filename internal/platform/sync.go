@@ -3,11 +3,11 @@
 package platform
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path"
-	"time"
 )
 
 // Sync flushes f to disk so its contents survive a power loss.
@@ -55,7 +55,7 @@ func WriteFile(root *os.Root, name string, data []byte, perm os.FileMode) error 
 // contents, never a mix.
 func ReplaceFile(root *os.Root, name string, data []byte, perm os.FileMode) error {
 	dir := path.Dir(name)
-	tmp := path.Join(dir, fmt.Sprintf(".%s.%d.tmp", path.Base(name), time.Now().UnixNano()))
+	tmp := path.Join(dir, fmt.Sprintf(".%s.%s.tmp", path.Base(name), rand.Text()))
 	if err := WriteFile(root, tmp, data, perm); err != nil {
 		return err
 	}
