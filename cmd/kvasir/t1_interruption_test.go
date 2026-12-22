@@ -116,11 +116,23 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 	if !strings.Contains(settleOut, `"status":"settled"`) {
 		t.Fatalf("expected settled handoff, got %s", settleOut)
 	}
+	matchReport := []string{"context", "match-report", "--stm", t1StmID, "--id", t1RevID, "--round", "1", "--epoch", "1", "--commit", string(revDraft.Commit)}
+	t1MustRunOK(t, fx, matchReport...)
 	t1Git(t, fx, fx.repo, "checkout", "--detach", "HEAD")
 	t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude")
 	assertJSONOK(t, t1MustRunOK(t, fx, "--json", "doctor"))
 
 	assertT1ControlRefsAndState(t, fx, implDraft.Commit, revDraft.Commit)
+
+	report := fmt.Sprintf("%s-r1-e1-%s.json", t1RevID, revDraft.Commit)
+	if err := os.Remove(filepath.Join(fx.repo, ".kvasir", "context", t1StmID, "reports", report)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), fx.bin, append([]string{"--repo", fx.repo}, matchReport...)...)
+	cmd.Env = fx.baseEnv
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "no matching report") {
+		t.Fatalf("match-report without its report: err=%v\n%s", err, out)
+	}
 }
 
 func TestT1ReviewRejectsBrokenImplementation(t *testing.T) {

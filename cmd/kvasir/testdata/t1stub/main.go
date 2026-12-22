@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	reviewTestCmd   = "go test -count=1 ./..."
 	implReadySource = "package p\n\n// T1Ready reports whether the implementation is ready.\nfunc T1Ready() bool { return true }\n"
 	reviewTestSrc   = "package p\n\nimport \"testing\"\n\nfunc TestT1Control(t *testing.T) {\n\tif !T1Ready() {\n\t\tt.Fatal(\"expected T1Ready() to return true\")\n\t}\n}\n"
 )
@@ -119,17 +121,84 @@ func runVerifyDeliver() error {
 	if err != nil {
 		return err
 	}
-	testOut, testErr := runCmdOutput("go", "test", "-count=1", "./...")
-	verdict := "approve"
-	var findings []brief.FindingNote
-	if testErr != nil {
-		verdict = "reject"
-		findings = []brief.FindingNote{{
-			ID: "T1_CONTROL_TEST_FAILED", Expected: "T1Ready returns true",
-			Reproducer: "go test -count=1 ./...", Summary: testOut,
-		}}
+	testOut, findings := runReviewTest()
+	return publishAndDeliver("verify", commit, reviewVerdict(findings), []string{reviewTestCmd}, testOut, findings)
+}
+
+func runReviewTest() (string, []brief.FindingNote) {
+	testOut, err := runCmdOutput("go", "test", "-count=1", "./...")
+	if err == nil {
+		return testOut, nil
 	}
-	return publishAndDeliver("verify", commit, verdict, []string{"go test -count=1 ./..."}, testOut, findings)
+	return testOut, []brief.FindingNote{{
+		ID: "T1_CONTROL_TEST_FAILED", Expected: "T1Ready returns true", Reproducer: reviewTestCmd, Summary: testOut,
+	}}
+}
+
+func reviewVerdict(findings []brief.FindingNote) string {
+	if len(findings) > 0 {
+		return "reject"
+	}
+	return "approve"
+}
+
+// runVerifyInterrupt publishes the review report and exits without delivering.
+func runVerifyInterrupt() error {
+	commit, err := commitReviewTest()
+	if err != nil {
+		return err
+	}
+	draftPath, err := resolveDraftPath()
+	if err != nil {
+		return err
+	}
+	testOut, findings := runReviewTest()
+	if err := writeDraft(draftPath, commit, "t1 verify report", []string{reviewTestCmd}, testOut, findings); err != nil {
+		return err
+	}
+	if err := runKvasir(os.Getenv("KVASIR_T1_BIN"), "context", "publish-report", "--file", draftPath); err != nil {
+		return err
+	}
+	if readyPath := os.Getenv("KVASIR_T1_READY_FILE"); readyPath != "" {
+		if err := writeReadyMarker(readyPath, commit, draftPath); err != nil {
+			return err
+		}
+	}
+	_, _ = fmt.Fprintln(os.Stdout, `{"session_id":"t1-verify-interrupt-conv","conversation_id":"t1-verify-interrupt-conv","status":"SUCCESS"}`)
+	return nil
+}
+
+// runVerifyContinue delivers the verdict of the report published before the
+// interruption, from the worktree the reviewer still holds.
+func runVerifyContinue() error {
+	round, err := strconv.Atoi(os.Getenv("KVASIR_ROUND"))
+	if err != nil {
+		return err
+	}
+	epoch, err := strconv.ParseUint(os.Getenv("KVASIR_EPOCH"), 10, 64)
+	if err != nil {
+		return err
+	}
+	commit, err := runCmdOutput("git", "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	store, err := brief.OpenExisting(os.Getenv("KVASIR_REPO"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	report, err := store.MatchAcceptedReport(model.StimulusID(os.Getenv("KVASIR_STM")), model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
+		round, model.ClaimEpoch(epoch), model.CommitHash(commit))
+	if err != nil {
+		return err
+	}
+	verdict := reviewVerdict(report.Findings)
+	if err := deliverHandoff(os.Getenv("KVASIR_T1_BIN"), commit, verdict); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(os.Stdout, `{"mode":"verify-continue","status":"SUCCESS","verdict":%q}`+"\n", verdict)
+	return nil
 }
 
 func publishAndDeliver(kind, commit, verdict string, testsRun []string, results string, findings []brief.FindingNote) error {
