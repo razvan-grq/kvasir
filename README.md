@@ -108,10 +108,6 @@ The view distinguishes reported zeroes from missing counters. A v1 outcome has n
 
 The command reads `.kvasir/executions/` without taking bus or merge locks, changing files or starting providers. An initialized repository with no records returns an empty view. Missing `.kvasir/` exits with code 78. A corrupt record, orphaned outcome or unsafe directory entry exits with code 5. Preserve the affected files for inspection before retrying.
 
-### Try a local model
-
-The optional [Ollama probe](docs/examples/ollama/README.md) runs a fixed synthetic request against a local server. It has no tools or bus role. It requires an installed model and a local-only backend.
-
 ## Record a check before delivery
 
 Commit your changes in the claim worktree. From the primary checkout, use the actual handoff, holder and epoch from `kvasir status`. For example, to run the Go tests under a held implementation claim, run
@@ -153,7 +149,7 @@ Only an implementer with no published report can use `--no-report` instead of th
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 added local execution records and the [usage view](#inspect-local-attempts-and-usage). Step 3 separates launch identity from observations and adds the standalone Ollama probe. Step 4 adds [check receipts](#record-a-check-before-delivery) and [explicit continuation](#continue-an-interrupted-claim). Step 5 adds a [protocol reading guide](docs/PROTOCOL-GUIDE.md). Step 6 checks saved state against the event log and extends recovery coverage. Step 7 improves failed landing guidance and provider timeout handling and adds [focused local checks](docs/examples/self-hosted/README.md#optional-focused-integration). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 added local execution records and the [usage view](#inspect-local-attempts-and-usage). Step 3 separates launch identity from observations. Step 4 adds [check receipts](#record-a-check-before-delivery) and [explicit continuation](#continue-an-interrupted-claim). Step 5 adds a [protocol reading guide](docs/PROTOCOL-GUIDE.md). Step 6 checks saved state against the event log and extends recovery coverage. Step 7 improves failed landing guidance and provider timeout handling and adds [focused local checks](docs/examples/self-hosted/README.md#optional-focused-integration). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 

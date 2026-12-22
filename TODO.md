@@ -29,7 +29,7 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Record launch settings and explicit model observations separately. Keep older records readable.
 - [x] Compare actor, role, harness, executor and session mode with [usage --identity](README.md#inspect-local-attempts-and-usage). Preserve missing observations and distinguish requested from served models.
 - [x] Fingerprint the adapter prompt and available shared instructions without retaining their text.
-- [x] Exercise a [standalone open-model probe](docs/examples/ollama/README.md) against local Ollama.
+- [x] Exercise a standalone open-model probe against local Ollama (removed on 22 December 2026, last in `b344a04`).
 - [ ] Qualify additional provider-specific identity evidence. The bus continues to enforce review exclusions by family.
 
 ## Step 4 — Evidence and recovery
