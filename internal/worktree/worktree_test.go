@@ -95,12 +95,12 @@ func TestDecodeConfigGuards(t *testing.T) {
 		t.Fatalf("unknown key should be tolerated: %v", err)
 	}
 
-	// GR-06: holdout_cmd MUST NOT appear at top level of kvasir.toml.
+	// KV-06: holdout_cmd MUST NOT appear at top level of kvasir.toml.
 	if _, err := worktree.DecodeConfig("holdout_cmd = [\"true\"]\n"+base, "main"); err == nil {
 		t.Fatal("expected holdout_cmd in kvasir.toml to be rejected")
 	}
 
-	// GR-13: explicitly empty capability role override MUST be rejected.
+	// KV-06: explicitly empty capability role override MUST be rejected.
 	emptyOv := base + "\n[capabilities.core]\nverify = []\n"
 	if _, err := worktree.DecodeConfig(emptyOv, "main"); err == nil {
 		t.Fatal("expected explicitly empty capabilities.core.verify to be rejected")
@@ -237,7 +237,7 @@ func TestGitAdapterMergeConflictDetection(t *testing.T) {
 	if !res.Conflict {
 		t.Fatalf("expected Conflict=true, got %+v", res)
 	}
-	// GR-26: ResolveCommit accepts HEAD -> 40/64 hex and rejects option-like input.
+	// ResolveCommit accepts HEAD -> 40/64 hex and rejects option-like input.
 	resolved, err := ga.ResolveCommit(t.Context(), "HEAD")
 	if err != nil || (len(resolved) != 40 && len(resolved) != 64) {
 		t.Fatalf("ResolveCommit(HEAD) = %q, %v", resolved, err)

@@ -13,7 +13,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-func gr83ReviewFixture() (*fakeStore, *structuredFake, *fakeClock) {
+func rejectedReviewFixture() (*fakeStore, *structuredFake, *fakeClock) {
 	clk := &fakeClock{}
 	clk.now.Store(100 * 1e9)
 	fix := model.CommitHash("7fb5ef58b67293b91e960be8065ed745bc984f7c")
@@ -48,7 +48,7 @@ func advanceToSettledReview(t *testing.T, w *watch.Watcher, fs *fakeStore, sf *s
 	sf.events = nil
 }
 
-func TestGR83WatcherStopsReplayWithoutFalseSuccess(t *testing.T) {
+func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 	cases := []struct {
 		name    string
 		errMsg  string
@@ -67,7 +67,7 @@ func TestGR83WatcherStopsReplayWithoutFalseSuccess(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fs, sf, clk := gr83ReviewFixture()
+			fs, sf, clk := rejectedReviewFixture()
 			var logBuf bytes.Buffer
 			w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(3), watch.WithLogger(&logBuf))
 			advanceToSettledReview(t, w, fs, sf)
@@ -101,7 +101,7 @@ func TestGR83WatcherStopsReplayWithoutFalseSuccess(t *testing.T) {
 	}
 }
 
-func TestGR83WatcherOrdinaryOwnerFailuresAndMarkerTextRetry(t *testing.T) {
+func TestOrdinaryOwnerFailuresRetryDespiteMarkerText(t *testing.T) {
 	cases := []struct {
 		name string
 		err  string
@@ -113,7 +113,7 @@ func TestGR83WatcherOrdinaryOwnerFailuresAndMarkerTextRetry(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fs, sf, clk := gr83ReviewFixture()
+			fs, sf, clk := rejectedReviewFixture()
 			w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(2))
 			advanceToSettledReview(t, w, fs, sf)
 			sf.failErr = errors.New(tc.err)
@@ -131,7 +131,7 @@ func TestGR83WatcherOrdinaryOwnerFailuresAndMarkerTextRetry(t *testing.T) {
 	}
 }
 
-func TestGR83PausePreservesSuppressionAndRetiresObsolete(t *testing.T) {
+func TestPausePreservesSuppressionAndRetiresObsolete(t *testing.T) {
 	errs := []struct {
 		name string
 		msg  string
@@ -142,7 +142,7 @@ func TestGR83PausePreservesSuppressionAndRetiresObsolete(t *testing.T) {
 	for _, pauseMode := range []string{"drain", "incident"} {
 		for _, tc := range errs {
 			t.Run(pauseMode+"/"+tc.name, func(t *testing.T) {
-				assertGR83PauseCase(t, pauseMode, tc.msg)
+				assertPauseCase(t, pauseMode, tc.msg)
 			})
 		}
 	}
@@ -158,9 +158,9 @@ func mustTickAt(t *testing.T, w *watch.Watcher, clk *fakeClock, sec int64) {
 	}
 }
 
-func assertGR83PauseCase(t *testing.T, pauseMode, errMsg string) {
+func assertPauseCase(t *testing.T, pauseMode, errMsg string) {
 	t.Helper()
-	fs, sf, clk := gr83ReviewFixture()
+	fs, sf, clk := rejectedReviewFixture()
 	var logBuf bytes.Buffer
 	w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(3), watch.WithLogger(&logBuf))
 	advanceToSettledReview(t, w, fs, sf)
@@ -193,7 +193,7 @@ func assertGR83PauseCase(t *testing.T, pauseMode, errMsg string) {
 	}
 }
 
-func TestGR83PathSubstringsDoNotBypassOwnerHold(t *testing.T) {
+func TestPathSubstringsDoNotBypassOwnerHold(t *testing.T) {
 	markers := []string{"SESSION_BUSY", "CONTEXT_MISSING"}
 	rules := []struct {
 		name string
@@ -207,7 +207,7 @@ func TestGR83PathSubstringsDoNotBypassOwnerHold(t *testing.T) {
 		for _, m := range markers {
 			for _, r := range rules {
 				t.Run(m+"/"+r.name, func(t *testing.T) {
-					fs, sf, clk := gr83ReviewFixture()
+					fs, sf, clk := rejectedReviewFixture()
 					var logBuf bytes.Buffer
 					w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(budget), watch.WithLogger(&logBuf))
 					advanceToSettledReview(t, w, fs, sf)
@@ -230,7 +230,7 @@ func TestGR83PathSubstringsDoNotBypassOwnerHold(t *testing.T) {
 	}
 }
 
-func TestGR83ExecNotifierJSONEnvelopeParsing(t *testing.T) {
+func TestExecNotifierJSONEnvelopeParsing(t *testing.T) {
 	cases := []struct {
 		name       string
 		script     string
@@ -270,9 +270,9 @@ func TestGR83ExecNotifierJSONEnvelopeParsing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fs, _, _ := gr83ReviewFixture()
+			fs, _, _ := rejectedReviewFixture()
 			var logBuf bytes.Buffer
-			runGR83JSONExecCase(t, fs, tc.script, tc.maxRetries, tc.wantWakes, &logBuf)
+			runJSONExecCase(t, fs, tc.script, tc.maxRetries, tc.wantWakes, &logBuf)
 		})
 	}
 }
@@ -301,7 +301,7 @@ func (c *countingExecNotifier) NotifyAlert(ctx context.Context, ev watch.WakeEve
 	return c.inner.NotifyAlert(ctx, ev, cmd)
 }
 
-func runGR83JSONExecCase(t *testing.T, fs *fakeStore, script string, maxRetries, wantWakes int, logBuf *bytes.Buffer) {
+func runJSONExecCase(t *testing.T, fs *fakeStore, script string, maxRetries, wantWakes int, logBuf *bytes.Buffer) {
 	t.Helper()
 	clk := &fakeClock{}
 	clk.now.Store(100 * 1e9)

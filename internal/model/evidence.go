@@ -42,7 +42,7 @@ func (f Fidelity) Valid() bool {
 	return f.Rank() >= 0
 }
 
-// MarshalText rejects invalid Fidelity values before encoding (GR-03).
+// MarshalText rejects invalid Fidelity values before encoding.
 func (f Fidelity) MarshalText() ([]byte, error) {
 	if !f.Valid() {
 		return nil, fmt.Errorf("invalid fidelity %q", f)
@@ -100,7 +100,7 @@ func (p Permanence) Valid() bool {
 	return p.Rank() >= 0
 }
 
-// MarshalText rejects invalid Permanence values before encoding (GR-03).
+// MarshalText rejects invalid Permanence values before encoding.
 func (p Permanence) MarshalText() ([]byte, error) {
 	if !p.Valid() {
 		return nil, fmt.Errorf("invalid permanence %q", p)

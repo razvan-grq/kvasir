@@ -146,7 +146,7 @@ type EventHeader struct {
 
 // Event models one JSON line in .kvasir/events.jsonl (PROTOCOL-V2.md §7, KV-25).
 // Its MarshalJSON emits the exact required KV-25 field set for Verb (including explicit
-// null and [] values where required, never silently dropping them via omitzero; GR-02).
+// null and [] values where required, never silently dropping them via omitzero).
 type Event struct {
 	Seq          Seq              `json:"seq"`
 	TsNs         int64            `json:"ts_ns"`
@@ -309,7 +309,7 @@ func (e Event) deliveryWire() deliveryFields {
 	}
 }
 
-// MarshalJSON writes the exact KV-25 §7 key set for e.Verb, preserving explicit nulls and [] (GR-02).
+// MarshalJSON writes the exact KV-25 §7 key set for e.Verb, preserving explicit nulls and [].
 func (e Event) MarshalJSON() ([]byte, error) {
 	hdr := e.header()
 	switch e.Verb {

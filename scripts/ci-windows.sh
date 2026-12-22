@@ -15,20 +15,20 @@ TMP="$out" TEMP="$out" TMPDIR="$out" "$out/kvasir.exe" demo
 # internal/session/regressions_test.go uses syscall.Kill even at compile time.
 go test -count=1 ./internal/model ./internal/bus ./internal/brief ./internal/execution
 # These three notifier fixtures execute /bin/sh scripts.
-go test -count=1 ./internal/watch -skip '^TestGR83(2LongStderrExecNotifierBudgetsAndMarkers|2LongStderrWrongExitAndTrailingNoiseRetry|ExecNotifierJSONEnvelopeParsing)$'
+go test -count=1 ./internal/watch -skip '^TestExecNotifier(LongStderrHoldsOwnerWake|UnconfirmedOwnerRuleRetries|JSONEnvelopeParsing)$'
 # The holdout fixture puts raw backslashes in TOML. The merge runner invokes POSIX test.
 go test -count=1 ./internal/worktree -skip '^Test(HoldoutFileProvider|GitAdapterDiffRenameAndMerge)$'
 
 # Exclude specific fixtures so new cmd tests run by default. Linux runs all.
 # POSIX integration commands (true, test, sh and cmp).
-skip='BinaryDelivery|CLIEndToEndLifecycleAndDoctor|GR81CLISafeLandEndToEnd|PruneDirtyTerminal|PruneLaunchEvidence|RedIntegrationOutput|ReworkOnPinnedIntegration|FirstClaimExample'
+skip='BinaryDelivery|CLIEndToEndLifecycleAndDoctor|LandRefusesCheckedOutTargetUntilFreed|PruneDirtyTerminal|PruneLaunchEvidence|RedIntegrationOutput|ReworkOnPinnedIntegration|FirstClaimExample'
 # Shell launcher scripts and a shell wrapper for Git.
-skip+='|GR811CLISecondInspectionRefusal|GR78AndGR80CLIIncompleteAndCompletedTurn|GR78CLICompletedDeliverReturnsZero|GR78CLIWatchBoundaryOwnerRetryAndWorkerIncomplete'
-skip+='|GR83CLIAndWatchBoundaryIncompleteAndResolved|WakeWorkerPassesFamilyTierToProvider|OfflineSetup'
+skip+='|LandRefusesOnSecondWorktreeInspection|WakeWorkerIncompleteTurnFailsAndPreservesEdits|WakeWorkerCompletedDeliveryExitsZero|WatchRetriesOwnerFailureButNotIncompleteWorker'
+skip+='|WatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds|WakeWorkerPassesFamilyTierToProvider|OfflineSetup'
 skip+='|StatusAndWakeMissingLauncherBlocker|StatusAndWakeIncompleteOwnerDecisionBlocker|StatusSuccessfulVerifiedLandingAndDiffInspection|StatusDistinguishesRunningWaitingBlockedAndUnknown|StatusRemembersLaunchFailure'
 # These build an extensionless executable. DemoIsolation also sends os.Interrupt.
 skip+='|DemoIsolation|StatusIsStrictlyReadOnlyAndPreservesJSONContract'
 # Go on Windows checks TMP before TEMP. The demo directory test overrides TEMP.
 unset TMP
-# The T1 process-group case skips itself on Windows (GR-56).
+# The T1 process-group case skips itself: Windows kills only the direct wrapper process.
 go test -count=1 ./cmd/... -skip "^Test(${skip})$"

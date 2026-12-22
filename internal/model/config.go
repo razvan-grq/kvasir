@@ -28,7 +28,7 @@ func (p Priority) Validate() error {
 }
 
 // CompareWSJF compares p and other by exact rational ratio cost_of_delay / duration_est
-// using 128-bit unsigned multiplication to prevent int64 overflow (GR-10, KV-12).
+// using 128-bit unsigned multiplication to prevent int64 overflow (KV-12).
 // Returns +1 if p > other, -1 if p < other, 0 if equal.
 func (p Priority) CompareWSJF(other Priority) int {
 	lhi, llo := bits.Mul64(uint64(max(p.CostOfDelay, 0)), uint64(max(other.DurationEst, 0)))

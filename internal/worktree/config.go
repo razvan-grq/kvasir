@@ -33,7 +33,7 @@ func (l *TOMLConfigLoader) Load(ctx context.Context, targetBranch string) (model
 }
 
 // DecodeConfig parses kvasir.toml with unknown-key tolerance (CS-08), rejects top-level
-// holdout_cmd (KV-06, GR-06), rejects explicitly empty capability role overrides (GR-13),
+// holdout_cmd (KV-06), rejects explicitly empty capability role overrides,
 // and validates against targetBranch.
 func DecodeConfig(data, targetBranch string) (model.Config, error) {
 	var cfg model.Config
@@ -54,7 +54,7 @@ func DecodeConfig(data, targetBranch string) (model.Config, error) {
 }
 
 // rejectEmptyCapabilityOverrides distinguishes an absent override key (inherits [roles])
-// from an explicitly set empty array such as verify = [] (GR-13, KV-06).
+// from an explicitly set empty array such as verify = [] (KV-06).
 func rejectEmptyCapabilityOverrides(md toml.MetaData, cfg model.Config) error {
 	for _, capTag := range slices.Sorted(maps.Keys(cfg.Capabilities)) {
 		ov := cfg.Capabilities[capTag]

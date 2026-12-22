@@ -37,7 +37,7 @@ func (b *Bus) Settle(ctx context.Context, id model.HandoffID, actor model.Family
 		}
 		merged, passed, holdoutPassed, timings, err := b.runSettleMergeAndTests(ctx, snap)
 		if err != nil {
-			// GR-20: transient git error releases both locks without setting failed_settle_head.
+			// A transient git error releases both locks without setting failed_settle_head.
 			return err
 		}
 		settled, err := b.settlePhase2(ctx, snap, actor, merged, passed, holdoutPassed, timings, &out)
@@ -169,7 +169,7 @@ func (b *Bus) isPeerStale(ctx context.Context, h, peer model.Handoff) (bool, err
 }
 
 // computeEvidenceStale flags only settled implement peers whose commit was NOT already
-// contained in h.BaseCommit (GR-22, KV-09).
+// contained in h.BaseCommit (KV-09).
 func (b *Bus) computeEvidenceStale(ctx context.Context, h model.Handoff, all []model.Handoff) (bool, error) {
 	for i := range all {
 		stale, err := b.isPeerStale(ctx, h, all[i])
@@ -421,7 +421,7 @@ func (b *Bus) LandWithFailedHead(ctx context.Context, stmID model.StimulusID, ac
 		}
 		merged, outcome, holdoutPassed, timings, err := b.runLandMergeAndTests(ctx, snap)
 		if err != nil {
-			// GR-20: transient git error releases both locks without escalating stimulus.
+			// A transient git error releases both locks without escalating stimulus.
 			return err
 		}
 		if outcome == landGreen {
@@ -650,7 +650,7 @@ func (b *Bus) applyLandOutcome(
 	out *model.Stimulus,
 ) error {
 	if outcome == landConflict {
-		// GR-30: emit verb "land" with to_status "escalated" (not a fake owner escalate).
+		// A merge conflict emits verb "land" with to_status "escalated" (not a fake owner escalate).
 		if err := b.cascadeEscalateWithVerb(state, stm, nil, model.VerbLand, model.FamilyActor(actor), all); err != nil {
 			return err
 		}
@@ -795,7 +795,7 @@ func (b *Bus) commitRedLand(
 	return nil
 }
 
-// ValidateFamilyRegistered reports whether actor is registered in kvasir.toml (GR-32).
+// ValidateFamilyRegistered reports whether actor is registered in kvasir.toml.
 func ValidateFamilyRegistered(cfg model.Config, actor model.FamilyID) bool {
 	_, ok := cfg.Families[actor]
 	return ok

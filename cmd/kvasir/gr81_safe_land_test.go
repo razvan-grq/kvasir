@@ -12,7 +12,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func TestGR81CLISafeLandEndToEnd(t *testing.T) {
+func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 	mustRunOK(t, base, "init", "--branch", "main")
@@ -22,7 +22,7 @@ func TestGR81CLISafeLandEndToEnd(t *testing.T) {
 	mustRunOK(t, base, "claim", "--actor", "gemini")
 
 	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
-	commit := commitGR81Fix(t, wt)
+	commit := commitHelloFix(t, wt)
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
@@ -74,7 +74,7 @@ func TestGR81CLISafeLandEndToEnd(t *testing.T) {
 	}
 }
 
-func commitGR81Fix(t *testing.T, wt string) string {
+func commitHelloFix(t *testing.T, wt string) string {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(wt, "hello.txt"), []byte("v2\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestGR811CLISecondInspectionRefusal(t *testing.T) {
+func TestLandRefusesOnSecondWorktreeInspection(t *testing.T) {
 	dir := setupGitRepo(t)
 	base := []string{"--repo", dir, "--json"}
 	mustRunOK(t, base, "init", "--branch", "main")
@@ -146,7 +146,7 @@ func TestGR811CLISecondInspectionRefusal(t *testing.T) {
 		"--kind", "implement", "--cap", "core", "--write", "hello.txt,hello_test.go", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "gemini")
 	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
-	commit := commitGR81Fix(t, wt)
+	commit := commitHelloFix(t, wt)
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
 	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
@@ -160,7 +160,7 @@ func TestGR811CLISecondInspectionRefusal(t *testing.T) {
 	}
 	for _, mode := range []string{"second", "attach", "late"} {
 		t.Run(mode, func(t *testing.T) {
-			runGR811WrapperCase(t, dir, base, realGit, mode, oldMain)
+			runLandWithGitWrapper(t, dir, base, realGit, mode, oldMain)
 		})
 		if mode != "second" {
 			gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
@@ -173,7 +173,7 @@ func TestGR811CLISecondInspectionRefusal(t *testing.T) {
 	assertJSONOK(t, mustRunOK(t, base, "doctor"))
 }
 
-func runGR811WrapperCase(t *testing.T, dir string, base []string, realGit, mode, oldMain string) {
+func runLandWithGitWrapper(t *testing.T, dir string, base []string, realGit, mode, oldMain string) {
 	t.Helper()
 	stub := t.TempDir()
 	wrapper := filepath.Join(stub, "git")

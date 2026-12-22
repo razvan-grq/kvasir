@@ -116,7 +116,7 @@ func TestOrdinaryFailureDoesNotDiscardSessionOrReplay(t *testing.T) {
 	}
 }
 
-func TestGR59PreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
+func TestPreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 	fb := &fakeBus{
 		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
 		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
@@ -138,7 +138,7 @@ func TestGR59PreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 	}
 }
 
-func TestGR45PrimaryRepoExported(t *testing.T) {
+func TestWorkerEnvIncludesPrimaryRepoAndContext(t *testing.T) {
 	fb := &fakeBus{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
 		snap: bus.Snapshot{
@@ -238,7 +238,7 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 	}
 
 	// Positive: unambiguous anchored provider stderr matching expected session ID rebuilds once while authorized.
-	// Because fakeBus keeps H-A claimed, GR-78 reports ErrIncompleteTurn after the rebuilt exit 0.
+	// Because fakeBus keeps H-A claimed, the post-turn check reports ErrIncompleteTurn after the rebuilt exit 0.
 	frPos := &fakeRunner{results: []ExecResult{
 		{Started: true, Stderr: []byte("Error: No conversation found with session ID: round1-session\n"), Err: errors.New("exit status 1")},
 		{Started: true, Stdout: []byte(`{"session_id":"rebuilt-session"}`)},

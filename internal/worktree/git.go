@@ -73,7 +73,8 @@ func (g *GitAdapter) Head(ctx context.Context, ref string) (model.CommitHash, er
 	return model.CommitHash(strings.TrimSpace(string(out))), nil
 }
 
-// ResolveCommit resolves a revision string to a full 40- or 64-hex commit hash (GR-26).
+// ResolveCommit resolves a revision string to a full 40- or 64-hex commit hash,
+// never parsing option-like input as a git flag.
 func (g *GitAdapter) ResolveCommit(ctx context.Context, rev string) (model.CommitHash, error) {
 	out, err := g.runGit(ctx, g.repoDir, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
 	if err != nil {
@@ -246,7 +247,8 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 		if other == "" {
 			continue
 		}
-		// GR-28: disable user signing & hooks for bus-owned merges; GR-26: --end-of-options.
+		// Bus-owned merges disable user signing here and hooks in runGit;
+		// --end-of-options keeps other from being parsed as a flag.
 		if _, err := g.runGit(ctx, dir, "-c", "user.name=Kvasir", "-c", "user.email=kvasir@local",
 			"-c", "commit.gpgsign=false",
 			"merge", "--no-edit", "--no-ff", "--end-of-options", string(other)); err != nil {
@@ -299,7 +301,7 @@ func (g *GitAdapter) UpdateRef(ctx context.Context, ref string, commit model.Com
 }
 
 // CASUpdateRef atomically advances a KV-05-allowed ref from expected to next.
-// For the configured target branch, it refuses if any worktree currently has that exact ref checked out (GR-81).
+// For the configured target branch, it refuses if any worktree currently has that exact ref checked out.
 func (g *GitAdapter) CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error {
 	update, err := g.PrepareCASUpdateRef(ctx, ref, expected, next)
 	if err != nil {
@@ -329,7 +331,7 @@ func (g *GitAdapter) PrepareCASUpdateRef(ctx context.Context, ref string, expect
 }
 
 // WorktreesWithRef returns paths of all git worktrees whose HEAD is attached to the exact full ref
-// (e.g. refs/heads/main). Detached HEADs and other branches are ignored (GR-81).
+// (e.g. refs/heads/main). Detached HEADs and other branches are ignored.
 func (g *GitAdapter) WorktreesWithRef(ctx context.Context, ref string) ([]string, error) {
 	out, err := g.runGit(ctx, g.repoDir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func setupGR81SettledBus(t *testing.T) (*bus.Bus, *fakeGit, string) {
+func setupSettledBus(t *testing.T) (*bus.Bus, *fakeGit, string) {
 	t.Helper()
 	b, _, git, _, dir := openTestBus(t)
 	ctx := t.Context()
@@ -44,9 +44,9 @@ func setupGR81SettledBus(t *testing.T) (*bus.Bus, *fakeGit, string) {
 	return b, git, dir
 }
 
-func TestGR81LandRefusesCheckedOutAndRetries(t *testing.T) {
+func TestLandRefusesCheckedOutAndRetries(t *testing.T) {
 	ctx := t.Context()
-	b, git, dir := setupGR81SettledBus(t)
+	b, git, dir := setupSettledBus(t)
 	wt := "/tmp/my worktree with spaces"
 	git.checkedOut = map[string][]string{"refs/heads/main": {wt}}
 
@@ -54,7 +54,7 @@ func TestGR81LandRefusesCheckedOutAndRetries(t *testing.T) {
 	if bus.ExitCodeOf(err) != bus.ExitConflict || !strings.Contains(err.Error(), "refs/heads/main") || !strings.Contains(err.Error(), wt) {
 		t.Fatalf("expected KV-19 conflict naming target and worktree, got %v", err)
 	}
-	assertGR81ActiveUnchanged(t, b, git, dir, "c0", "m1")
+	assertActiveUnchanged(t, b, git, dir, "c0", "m1")
 
 	// Free target branch -> retry same stimulus succeeds with single land event.
 	delete(git.checkedOut, "refs/heads/main")
@@ -69,9 +69,9 @@ func TestGR81LandRefusesCheckedOutAndRetries(t *testing.T) {
 	assertValidTrace(t, dir)
 }
 
-func TestGR81LandRefusesAttachDuringTestsAndInspectionErr(t *testing.T) {
+func TestLandRefusesAttachDuringTestsAndInspectionErr(t *testing.T) {
 	ctx := t.Context()
-	b, git, dir := setupGR81SettledBus(t)
+	b, git, dir := setupSettledBus(t)
 	// Make target divergent so Land runs unlocked sync merge + tests.
 	git.addCommit("c0", "t1", bus.DiffSummary{TouchedWrite: []string{"other.go"}})
 	git.refs["refs/heads/main"] = "t1"
@@ -84,7 +84,7 @@ func TestGR81LandRefusesAttachDuringTestsAndInspectionErr(t *testing.T) {
 	if _, err := b.Land(ctx, "STM-1", "claude"); err == nil || !strings.Contains(err.Error(), "attached during merge") {
 		t.Fatalf("expected refusal when target attached during merge, got %v", err)
 	}
-	assertGR81ActiveUnchanged(t, b, git, dir, "t1", "m1")
+	assertActiveUnchanged(t, b, git, dir, "t1", "m1")
 
 	// Inspection error fails safely without moving ref or persisting pending_head.
 	git.onMerge = nil
@@ -92,7 +92,7 @@ func TestGR81LandRefusesAttachDuringTestsAndInspectionErr(t *testing.T) {
 	if _, err := b.Land(ctx, "STM-1", "claude"); err == nil || !strings.Contains(err.Error(), "failed to inspect git worktrees") {
 		t.Fatalf("expected safe refusal on inspection error, got %v", err)
 	}
-	assertGR81ActiveUnchanged(t, b, git, dir, "t1", "m1")
+	assertActiveUnchanged(t, b, git, dir, "t1", "m1")
 
 	// Divergent green sync land succeeds once inspection works and branch is free.
 	git.wtErr = nil
@@ -108,7 +108,7 @@ func TestGR81LandRefusesAttachDuringTestsAndInspectionErr(t *testing.T) {
 	assertValidTrace(t, dir)
 }
 
-func assertGR81ActiveUnchanged(t *testing.T, b *bus.Bus, git *fakeGit, dir string, wantTarget, wantTested model.CommitHash) {
+func assertActiveUnchanged(t *testing.T, b *bus.Bus, git *fakeGit, dir string, wantTarget, wantTested model.CommitHash) {
 	t.Helper()
 	snap, err := b.Status(t.Context())
 	if err != nil {
@@ -149,9 +149,9 @@ func readRawStimulus(t *testing.T, dir string) model.Stimulus {
 	return stm
 }
 
-func TestGR811SecondInspectionRefusalClearsPending(t *testing.T) {
+func TestLandSecondInspectionRefusalClearsPending(t *testing.T) {
 	ctx := t.Context()
-	b, git, dir := setupGR81SettledBus(t)
+	b, git, dir := setupSettledBus(t)
 
 	cases := []struct {
 		name string
@@ -192,8 +192,8 @@ func assertSecondRefusalCase(t *testing.T, b *bus.Bus, git *fakeGit, dir, name s
 	assertLandEventCount(t, dir, 0)
 }
 
-func TestGR811UncertainCASErrorPreservesPendingRecovery(t *testing.T) {
-	b, git, dir := setupGR81SettledBus(t)
+func TestLandUncertainCASErrorPreservesPendingRecovery(t *testing.T) {
+	b, git, dir := setupSettledBus(t)
 	assertStaleCASPreservesPending(t, b, git, dir)
 	assertPostUpdateErrorRecovers(t, b, git, dir)
 }

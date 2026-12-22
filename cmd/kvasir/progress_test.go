@@ -168,7 +168,7 @@ func assertLastActionVerb(t *testing.T, act *confirmedAction, wantVerb, wantHand
 }
 
 func TestStatusAndWakeIncompleteOwnerDecisionBlocker(t *testing.T) {
-	bin, repo := setupGR83RejectedFixture(t)
+	bin, repo := setupRejectedReviewFixture(t)
 	okLauncher := writeExecutableStub(t, "ok-launcher.sh", "#!/bin/sh\nexit 0\n")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
 
@@ -478,7 +478,7 @@ func TestStatusIsStrictlyReadOnlyAndPreservesJSONContract(t *testing.T) {
 		t.Fatalf("status on uninitialized repo must not create .kvasir/, stat err=%v", err)
 	}
 
-	bin, repo := setupGR83RejectedFixture(t)
+	bin, repo := setupRejectedReviewFixture(t)
 	_ = bin
 	reg, err := session.OpenRegistry(repo)
 	if err != nil {

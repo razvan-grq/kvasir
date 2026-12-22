@@ -75,11 +75,11 @@ func TestScopeOverlapContainmentAndTestPaths(t *testing.T) {
 	if busDir.Overlaps(sibling) {
 		t.Fatal("internal/bus/** must not overlap internal/busy/x.go")
 	}
-	// GR-04: fail closed on unparseable paths in OverlapsPath.
+	// Fail closed on unparseable paths in OverlapsPath.
 	if !busDir.OverlapsPath("../escape.go") {
 		t.Fatal("GR-04: OverlapsPath must fail closed (true) on invalid path")
 	}
-	// GR-05: ASCII-only folding keeps file-vs-file and dir-prefix consistent on Unicode long s.
+	// ASCII-only folding keeps file-vs-file and dir-prefix consistent on Unicode long s.
 	longS := model.MustParseScopeEntry("ſrc")
 	srcFile := model.MustParseScopeEntry("src")
 	srcDir := model.MustParseScopeEntry("src/**")
@@ -193,7 +193,7 @@ func FuzzScopeOverlapAndContainment(f *testing.F) {
 		if ea.ContainsFile(filePath) && !ea.OverlapsPath(filePath) {
 			t.Fatalf("ContainsFile(%q) true but OverlapsPath false on %q", filePath, rawA)
 		}
-		// GR-07: literal KV-10 reference oracle (ASCII-folded).
+		// Literal KV-10 reference oracle (ASCII-folded).
 		want := refKV10Overlap(rawA, rawB)
 		if ea.Overlaps(eb) != want {
 			t.Fatalf("Overlaps(%q, %q) = %v, reference oracle = %v", rawA, rawB, ea.Overlaps(eb), want)

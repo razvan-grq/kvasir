@@ -27,7 +27,7 @@ const (
 	sessionLockName  = "sessions.lock"
 )
 
-// Actionable sentinel errors mapped to exit codes and watch diagnostics (GR-57, GR-59, GR-60).
+// Actionable sentinel errors mapped to exit codes and watch diagnostics.
 var (
 	ErrSessionBusy             = errors.New("SESSION_BUSY: session already has an active invocation")
 	ErrCapacityFull            = errors.New("CAPACITY_FULL: no free execution capacity")
@@ -54,7 +54,7 @@ const (
 )
 
 // Entry maps a collision-free SessionKey (with human LogicalName) to provider session ID
-// and live invocation ownership state (GR-50, GR-52).
+// and live invocation ownership state.
 type Entry struct {
 	Key               string           `json:"key"`
 	LogicalName       string           `json:"logical_name"`
@@ -77,7 +77,7 @@ type Entry struct {
 	Launch LaunchOptions `json:"-"`
 }
 
-// CapacitySlot tracks one live execution slot shared across all wake-worker processes (GR-51, GR-71).
+// CapacitySlot tracks one live execution slot shared across all wake-worker processes.
 type CapacitySlot struct {
 	InvocationID string         `json:"invocation_id"`
 	Family       model.FamilyID `json:"family"`
@@ -89,7 +89,7 @@ type CapacitySlot struct {
 }
 
 // SlotGuard holds an exclusive per-slot lock file passed to the provider child via ExtraFiles
-// so capacity stays protected even if the wrapper dies before ChildPID is durably saved (GR-71).
+// so capacity stays protected even if the wrapper dies before ChildPID is durably saved.
 type SlotGuard struct {
 	file *os.File
 	name string
@@ -114,7 +114,7 @@ func (g *SlotGuard) Close() error {
 }
 
 // CanonicalRepoPath resolves symlinks and cleans repoPath so path aliases share one
-// session key while independent forks stay separate (GR-70).
+// session key while independent forks stay separate.
 func CanonicalRepoPath(repoPath string) (string, error) {
 	abs, err := filepath.Abs(repoPath)
 	if err != nil {
@@ -131,7 +131,7 @@ func CanonicalRepoPath(repoPath string) (string, error) {
 }
 
 // Key builds a collision-free exact identity key so H-1 and H_1 never collide and
-// symlink aliases to the same repository resolve to one key (GR-52, GR-70).
+// symlink aliases to the same repository resolve to one key.
 func Key(repoPath string, family model.FamilyID, stm model.StimulusID, role Role, hid model.HandoffID) string {
 	canon, err := CanonicalRepoPath(repoPath)
 	if err != nil {
@@ -145,7 +145,7 @@ func Key(repoPath string, family model.FamilyID, stm model.StimulusID, role Role
 	return string(raw)
 }
 
-// LogicalName returns the human-readable display name for a session (never used as the storage key, GR-52):
+// LogicalName returns the human-readable display name for a session (never used as the storage key):
 //   - Owner:       <family>-<repo>-<stm>-owner
 //   - Implementer: <family>-<repo>-<stm>-implement-<handoff>
 //   - Verifier:    <family>-<repo>-<stm>-verify-<handoff>
@@ -186,7 +186,7 @@ type Registry struct {
 	aliveFn  func(int) bool
 }
 
-// OpenRegistry opens or creates <primaryRepo>/.kvasir/sessions/ using the canonical repository path (GR-65, GR-70).
+// OpenRegistry opens or creates <primaryRepo>/.kvasir/sessions/ using the canonical repository path.
 func OpenRegistry(primaryRepo string) (*Registry, error) {
 	canonRepo, err := CanonicalRepoPath(primaryRepo)
 	if err != nil {
@@ -200,7 +200,7 @@ func OpenRegistry(primaryRepo string) (*Registry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sessions root: %w", err)
 	}
-	// Pre-create sessions.lock with ENOENT retry for Darwin APFS first-use concurrency (GR-65).
+	// Pre-create sessions.lock with ENOENT retry for Darwin APFS first-use concurrency.
 	lf, err := openLockFile(root, sessionLockName)
 	if err != nil {
 		_ = root.Close()
@@ -237,7 +237,7 @@ func (r *Registry) Close() error {
 func (r *Registry) RepoPath() string { return r.repoPath }
 
 // ReserveSlot reserves one cross-process family execution slot after reconciling registry.json
-// and capacity.json under sessions.lock and checking startup slot locks (GR-51, GR-71).
+// and capacity.json under sessions.lock and checking startup slot locks.
 func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, ownerTag string) error {
 	if maxWIP < 1 {
 		maxWIP = 1
@@ -285,7 +285,7 @@ func (r *Registry) ReserveSlot(family model.FamilyID, maxWIP int, invocationID, 
 }
 
 // AcquireSlotLock acquires an exclusive kernel flock for slotID and records LockFile on the slot
-// before spawning the provider subprocess so SIGKILL before SetChildPID cannot free capacity (GR-71).
+// before spawning the provider subprocess so SIGKILL before SetChildPID cannot free capacity.
 func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 	if err := validateSlotID(slotID); err != nil {
 		return nil, err
@@ -310,7 +310,7 @@ func (r *Registry) AcquireSlotLock(slotID string) (*SlotGuard, error) {
 			_ = f.Close()
 			return fmt.Errorf("%w: previous child %d still alive on slot %s", ErrCapacityFull, slots[idx].ChildPID, slotID)
 		}
-		// GR-71: clear any exited prior attempt's PID before starting a new guarded attempt
+		// Clear any exited prior attempt's PID before starting a new guarded attempt
 		// so a crash before durable SetChildPID falls back to probeSlotLockAlive.
 		slots[idx].ChildPID = 0
 		slots[idx].LockFile = lockName
@@ -351,7 +351,7 @@ func openAndLockSlotFile(root *os.Root, lockName string) (*os.File, error) {
 }
 
 // ReleaseSlot frees the cross-process execution slot held by invocationID while reconciling
-// other entries and protecting any surviving children (GR-51, GR-71).
+// other entries and protecting any surviving children.
 func (r *Registry) ReleaseSlot(invocationID string) error {
 	if invocationID == "" {
 		return nil
@@ -416,7 +416,7 @@ func (r *Registry) reconcileCapacityLocked(entries map[string]Entry, slots []Cap
 	return slots, changed
 }
 
-// Acquire claims exclusive execution of the exact SessionKey with a unique InvocationID token (GR-50, GR-52).
+// Acquire claims exclusive execution of the exact SessionKey with a unique InvocationID token.
 // Refuses with ErrSessionBusy if either ActivePID or a surviving ChildPID is still alive.
 func (r *Registry) Acquire(meta Entry) (Entry, error) {
 	if meta.Key == "" {
@@ -456,7 +456,7 @@ func (r *Registry) slotIsAlive(s CapacitySlot) bool {
 	if s.ChildPID != 0 && r.aliveFn(s.ChildPID) {
 		return true
 	}
-	// Startup window before durable ChildPID write: probe the child-inherited flock (GR-71).
+	// Startup window before durable ChildPID write: probe the child-inherited flock.
 	if s.ChildPID == 0 && s.LockFile != "" {
 		return probeSlotLockAlive(r.root, s.LockFile)
 	}
@@ -491,7 +491,7 @@ func (r *Registry) entryHasLiveProcess(e Entry) bool {
 	return r.slotIsAlive(slot)
 }
 
-// BindWorktree updates worktree and epoch on the session owned by invocationID (GR-50).
+// BindWorktree updates worktree and epoch on the session owned by invocationID.
 func (r *Registry) BindWorktree(key, invocationID, worktreeDir string, epoch model.ClaimEpoch) error {
 	return r.mutateOwned(key, invocationID, func(cur *Entry) {
 		cur.WorktreeDir = worktreeDir
@@ -500,13 +500,13 @@ func (r *Registry) BindWorktree(key, invocationID, worktreeDir string, epoch mod
 }
 
 // SetChildPID atomically records childPID on both the session entry and its capacity slot
-// so surviving provider children keep capacity after adapter death (GR-50, GR-71).
+// so surviving provider children keep capacity after adapter death.
 func (r *Registry) SetChildPID(key, invocationID string, childPID int) error {
 	return r.setChildPIDLocked(key, invocationID, childPID)
 }
 
 // ClearChildPID clears a prior exited attempt's ChildPID from both registry.json and
-// capacity.json under sessions.lock before launching an authorized rebuild (GR-71).
+// capacity.json under sessions.lock before launching an authorized rebuild.
 // Refuses with ErrSessionBusy if the prior child is still alive.
 func (r *Registry) ClearChildPID(key, invocationID string) error {
 	return r.setChildPIDLocked(key, invocationID, 0)
@@ -565,7 +565,7 @@ func matchCapacitySlotIndex(slots []CapacitySlot, cur Entry) int {
 	})
 }
 
-// Release releases the active invocation owned by invocationID and stores providerSessionID if non-empty (GR-50).
+// Release releases the active invocation owned by invocationID and stores providerSessionID if non-empty.
 func (r *Registry) Release(key, invocationID, providerSessionID string) error {
 	return r.withRegistryLock(func(entries map[string]Entry) error {
 		cur, ok := entries[key]
@@ -611,7 +611,7 @@ func (r *Registry) ResetProviderID(key, invocationID string) error {
 }
 
 // Clear clears dead invocation metadata for manual takeover.
-// Always refuses if ActivePID or ChildPID is still alive (GR-50).
+// Always refuses if ActivePID or ChildPID is still alive.
 func (r *Registry) Clear(keyOrName string) error {
 	return r.withRegistryLock(func(entries map[string]Entry) error {
 		resolvedKey, err := resolveKeyLocked(entries, keyOrName)
@@ -715,7 +715,7 @@ func (r *Registry) withFileLock(fn func() error) error {
 }
 
 // openLockFile retries transient fs.ErrNotExist errors from concurrent
-// openat(O_CREAT|O_NOFOLLOW) races on Darwin APFS while propagating all other errors immediately (GR-65).
+// openat(O_CREAT|O_NOFOLLOW) races on Darwin APFS while propagating all other errors immediately.
 func openLockFile(root *os.Root, rel string) (*os.File, error) {
 	var lastErr error
 	for range 16 {

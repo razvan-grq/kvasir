@@ -133,7 +133,7 @@ func openProbeBus(t *testing.T) (*Bus, *probeClock, *probeGit) {
 	return b, clk, git
 }
 
-func TestGR19DelegateAfterDrainAndReleaseBackoff(t *testing.T) {
+func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	b, clk, _ := openProbeBus(t)
 	ctx := t.Context()
 
@@ -175,7 +175,7 @@ func TestGR19DelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	}
 }
 
-func TestGR20GitErrorDoesNotEscalateOrMarkRed(t *testing.T) {
+func TestGitErrorDoesNotEscalateOrMarkRed(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	ctx := t.Context()
 
@@ -225,7 +225,7 @@ func assertLandTransientAndConflict(t *testing.T, b *Bus, git *probeGit) {
 	if snap.Stimuli[0].Status != model.StimulusActive {
 		t.Fatalf("GR-20: transient git error escalated stimulus to %s", snap.Stimuli[0].Status)
 	}
-	// GR-30: real conflict emits verb "land" with to_status "escalated".
+	// A real conflict emits verb "land" with to_status "escalated".
 	git.mergeErr = nil
 	git.conflict = true
 	stm, err := b.Land(ctx, "STM-1", "claude")
@@ -242,7 +242,7 @@ func assertLandTransientAndConflict(t *testing.T, b *Bus, git *probeGit) {
 	}
 }
 
-func TestGR21TxnCrashRecoveryAndGR22EvidenceStale(t *testing.T) {
+func TestTxnCrashRecoveryAndEvidenceStale(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	ctx := t.Context()
 
@@ -267,7 +267,7 @@ func TestGR21TxnCrashRecoveryAndGR22EvidenceStale(t *testing.T) {
 		t.Fatalf("GR-21: trace invalid after recovery: %v", err)
 	}
 
-	// GR-22: H-2 delegated AFTER H-1 settled (H-1 commit is ancestor of H-2 base) -> evidence_stale=false.
+	// H-2 delegated AFTER H-1 settled (H-1 commit is ancestor of H-2 base) -> evidence_stale=false.
 	b.git = lockProbe{probeGit: git, b: b, t: t}
 	assertEvidenceStaleFalseAfterSettledBase(t, b, git)
 	if _, err := b.Land(ctx, "STM-1", "claude"); err != nil {
@@ -317,7 +317,7 @@ func mustDeliverAndSettle(t *testing.T, b *Bus, git *probeGit, id model.HandoffI
 	}
 }
 
-func TestGR36TornEventTailRecovery(t *testing.T) {
+func TestTornEventTailRecovery(t *testing.T) {
 	b, _, _ := openProbeBus(t)
 	ctx := t.Context()
 

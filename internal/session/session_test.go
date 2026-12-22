@@ -262,7 +262,7 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 	e, _ := reg.Acquire(Entry{Key: key, LogicalName: LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV"), Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1"})
 	_ = reg.Release(key, e.InvocationID, "stale-old-id")
 
-	// Add live H-REV entry to fakeBus so reverifyBeforeRebuild confirms ownership (GR-49)!
+	// Add live H-REV entry to fakeBus so reverifyBeforeRebuild confirms ownership.
 	fb.snap.Handoffs = []model.Handoff{{
 		ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Capability: "core",
 		Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed,

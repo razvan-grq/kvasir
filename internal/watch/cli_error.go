@@ -20,8 +20,8 @@ type lineRuleMeta struct {
 }
 
 // stderrRuleTracker observes stderr as it streams in and retains only the
-// bounded line prefix needed to identify the authoritative trailing CLI rule
-// (GR-83.2), regardless of how long the diagnostic message line is.
+// bounded line prefix needed to identify the authoritative trailing CLI rule,
+// regardless of how long the diagnostic message line is.
 type stderrRuleTracker struct {
 	cur          []byte
 	inLine       bool
@@ -111,7 +111,7 @@ type cliErrorBodyWire struct {
 }
 
 // execWakeError carries bounded stderr plus authoritative rule tokens parsed
-// while streaming without persisting raw stdout or full stderr (GR-83.2, GR-83.3).
+// while streaming without persisting raw stdout or full stderr.
 type execWakeError struct {
 	structured bool
 	err        error

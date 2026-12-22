@@ -2,6 +2,8 @@
 
 > **Historical record.** It records checks on the Step 3.5 candidate in December 2026. Paths under `notes/` are local evidence that is not in the repository. It is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
 
+> **Current test names.** In [the session regression suite](../internal/session/regressions_test.go), GR-45 is now covered by `TestWorkerEnvIncludesPrimaryRepoAndContext` and GR-59 by `TestPreflightPreventsClaimAndReleasesUnstartableSwitch`. The table below retains the original names.
+
 > Scope: `TODO.md` Step 3.5 **Sections A–C** only. **Section D** (`GR-24`, `GR-42`..`GR-44`, `GR-35`, `GR-31`) remains separate and untouched. **Step 4** has not started. `spec/PROTOCOL-V2.md` (`0.1.2`, frozen) and `events.jsonl` wire schema are unchanged.
 
 ## 1. Installed Provider CLIs (Read-Only Probe)

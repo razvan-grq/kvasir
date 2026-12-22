@@ -12,7 +12,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func TestGR832StderrRuleTrackerStreamingAndNegatives(t *testing.T) {
+func TestStderrRuleTrackerFindsOnlyTrailingRule(t *testing.T) {
 	longPad := strings.Repeat("a/b/", 800) // 3200 bytes > 1024-byte tail limit
 	cases := []struct {
 		name      string
@@ -48,7 +48,7 @@ func TestGR832StderrRuleTrackerStreamingAndNegatives(t *testing.T) {
 	}
 }
 
-func TestGR832LongStderrExecNotifierBudgetsAndMarkers(t *testing.T) {
+func TestExecNotifierLongStderrHoldsOwnerWake(t *testing.T) {
 	rules := []struct {
 		name    string
 		rule    string
@@ -64,14 +64,14 @@ func TestGR832LongStderrExecNotifierBudgetsAndMarkers(t *testing.T) {
 			for _, m := range markers {
 				name := fmt.Sprintf("b%d/%s/%s", budget, r.name, m)
 				t.Run(name, func(t *testing.T) {
-					assertGR832LongStderrCase(t, budget, r.rule, r.code, m, r.wantLog)
+					assertLongStderrHold(t, budget, r.rule, r.code, m, r.wantLog)
 				})
 			}
 		}
 	}
 }
 
-func assertGR832LongStderrCase(t *testing.T, budget int, rule string, code int, marker, wantLog string) {
+func assertLongStderrHold(t *testing.T, budget int, rule string, code int, marker, wantLog string) {
 	t.Helper()
 	pad := strings.Repeat("x", 1500)
 	script := fmt.Sprintf(`[ "$KVASIR_WAKE_TYPE" = delivered ] && exit 0; printf 'error [%s]: %s/%s/diag.json\nFix: inspect %s\n' >&2; exit %d`, rule, pad, marker, pad, code)
@@ -91,10 +91,10 @@ func assertGR832LongStderrCase(t *testing.T, budget int, rule string, code int, 
 	if !strings.Contains(out, wantLog) || strings.Contains(out, "deferred (") || strings.Contains(out, "exhausted ") || strings.Contains(out, "handled wake") {
 		t.Fatalf("GR-83.2: unexpected log %q", out)
 	}
-	assertGR832LongStderrError(t, cn.lastErr, rule)
+	assertLongStderrError(t, cn.lastErr, rule)
 }
 
-func assertGR832LongStderrError(t *testing.T, err error, rule string) {
+func assertLongStderrError(t *testing.T, err error, rule string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), "error ["+rule+"]: ") {
 		t.Fatalf("GR-83.2: error must preserve rule %s when stderr truncated, got %v", rule, err)
@@ -104,7 +104,7 @@ func assertGR832LongStderrError(t *testing.T, err error, rule string) {
 	}
 }
 
-func TestGR832LongStderrWrongExitAndTrailingNoiseRetry(t *testing.T) {
+func TestExecNotifierUnconfirmedOwnerRuleRetries(t *testing.T) {
 	pad := strings.Repeat("z", 1500)
 	cases := []struct {
 		name   string

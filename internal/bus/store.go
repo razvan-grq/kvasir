@@ -190,7 +190,7 @@ func releaseLock(f *os.File) {
 }
 
 // commitTxn persists txn.json atomically as the single commit point, replays all
-// file writes, deletes, and the idempotent event append, then clears txn.json (GR-21).
+// file writes, deletes, and the idempotent event append, then clears txn.json.
 func (s *store) commitTxn(txn *txnRecord) error {
 	if _, err := s.eventTail(false); err != nil {
 		return err
@@ -358,7 +358,7 @@ func (s *store) saveStimulus(stm model.Stimulus) error {
 }
 
 // loadHandoff reads dlq/ FIRST so a crash between writing dlq/ and removing handoffs/
-// never returns a stale non-terminal copy (GR-21).
+// never returns a stale non-terminal copy.
 func (s *store) loadHandoff(id model.HandoffID) (model.Handoff, error) {
 	hp, err := handoffPath(id)
 	if err != nil {
@@ -399,7 +399,7 @@ func (s *store) listStimuli() ([]model.Stimulus, error) {
 	return out, nil
 }
 
-// listHandoffs deduplicates dlq/ over handoffs/ so a crash mid-move never yields duplicates (GR-21).
+// listHandoffs deduplicates dlq/ over handoffs/ so a crash mid-move never yields duplicates.
 func (s *store) listHandoffs(includeDLQ bool) ([]model.Handoff, error) {
 	dead, err := s.listHandoffsIn(dlqDir)
 	if err != nil {

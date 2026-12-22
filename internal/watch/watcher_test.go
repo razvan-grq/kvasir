@@ -119,7 +119,7 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 		t.Fatalf("at t=0 want [gemini], got %+v", fn.wakes)
 	}
 
-	// GR-19: advance ONLY Watcher's clock (bus.json LastNowNs stays stale at 100s!).
+	// Advance ONLY Watcher's clock (bus.json LastNowNs stays stale at 100s!).
 	clk.now.Store(115 * 1e9)
 	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatalf("Tick 15: %v", err)

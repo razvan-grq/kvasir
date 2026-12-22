@@ -56,7 +56,7 @@ func resolveExcludePath(repoDir string) (string, error) {
 	return p, nil
 }
 
-// ensureGitExclude resolves info/exclude via git rev-parse so linked worktrees and submodules work (GR-33).
+// ensureGitExclude resolves info/exclude via git rev-parse so linked worktrees and submodules work.
 func ensureGitExclude(repoDir string) (bool, error) {
 	excludePath, err := resolveExcludePath(repoDir)
 	if err != nil {
