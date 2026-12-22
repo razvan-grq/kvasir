@@ -24,7 +24,7 @@ func testNow() time.Time {
 
 func int64Ptr(v int64) *int64 { return &v }
 
-func TestGR78IncompleteTurnAndTransitions(t *testing.T) {
+func TestWorkerZeroExitRequiresClaimTransition(t *testing.T) {
 	fam := model.FamilyID("codex")
 	other := model.FamilyID("claude")
 	cases := []struct {
@@ -106,7 +106,7 @@ func TestGR78IncompleteTurnAndTransitions(t *testing.T) {
 	}
 }
 
-func TestGR79DiagnosticsSignalsRedactionAndBounds(t *testing.T) {
+func TestAttemptDiagnosticKeepsSignalsAndRedactsSecrets(t *testing.T) {
 	reg := mustOpenReg(t, t.TempDir())
 	secret := "sk-supersecret1234567890"
 	rawUUID := "11111111-2222-4333-8444-555555555555"
@@ -153,7 +153,7 @@ func assertRedactedParsedDiag(t *testing.T, path string, parsed AttemptDiagnosti
 	}
 }
 
-func TestGR79DiagnosticsEmptyMalformedLargeParallelAndUnwritable(t *testing.T) {
+func TestAttemptDiagnosticSignalStatesRetentionAndWriteFailure(t *testing.T) {
 	reg := mustOpenReg(t, t.TempDir())
 	eDiag := buildAttemptDiagnostic(Entry{InvocationID: "empty"}, 1, false, testNow(), testNow(), ExecResult{Started: true}, false, "incomplete_claimed")
 	mDiag := buildAttemptDiagnostic(Entry{InvocationID: "mal"}, 1, false, testNow(), testNow(), ExecResult{Started: true, Stdout: []byte("not json\n")}, false, "incomplete_claimed")
@@ -221,7 +221,7 @@ func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	}
 }
 
-func TestGR80PromptsSelfContainedAndRoleScoped(t *testing.T) {
+func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 	src := brief.SourceSnapshot{Stm: "STM-9", Revision: 2, OwnerObjective: "Fix edge case", AcceptanceCases: []string{"case-a", "case-b"}}
 	br := brief.Brief{
 		Stm: "STM-9", HandoffID: "H-7", Round: 2, ObjectiveRevision: 2, Kind: model.KindImplement,
@@ -263,7 +263,7 @@ func TestGR80PromptsSelfContainedAndRoleScoped(t *testing.T) {
 	}
 }
 
-func TestGR78RebuildThenIncompleteAndOwnerWake(t *testing.T) {
+func TestRebuildThenIncompleteTurnAndOwnerWake(t *testing.T) {
 	fam := model.FamilyID("claude")
 	fb := &fakeBus{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
@@ -315,7 +315,7 @@ func assertRebuildDiagPair(t *testing.T, dir string) {
 	}
 }
 
-func TestGR79DiagnosticByteCapAllMetadata(t *testing.T) {
+func TestAttemptDiagnosticByteCapAllMetadata(t *testing.T) {
 	reg := mustOpenReg(t, t.TempDir())
 	cases := []struct {
 		name      string

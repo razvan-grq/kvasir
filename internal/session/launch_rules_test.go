@@ -58,7 +58,7 @@ func TestValidateFamilyLaunchAppliesOverride(t *testing.T) {
 	}
 }
 
-// An unusable tier fails the wake before any slot, claim or provider run (GR-59).
+// An unusable tier fails the wake before any slot, claim or provider run.
 func TestReadyWakeRejectsInvalidLaunchBeforeClaim(t *testing.T) {
 	fb := &fakeBus{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{

@@ -233,7 +233,7 @@ func assertAttemptOutcome(t *testing.T, repo, id string, attempt int, wantLost b
 }
 
 func TestExecutionOwnerRebuildAndOutcomeCodes(t *testing.T) {
-	pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 	sb := &seqBus{
 		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
 			"gemini": {MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-m", Effort: "medium"}}},
@@ -250,7 +250,7 @@ func TestExecutionOwnerRebuildAndOutcomeCodes(t *testing.T) {
 		return ExecResult{Started: true, Stdout: []byte(`{"conversation_id":"new-owner-conv","status":"SUCCESS"}`)}
 	}}
 
-	if err := ad.HandleWake(t.Context(), gr83ReviewEvent()); !errors.Is(err, ErrIncompleteOwnerDecision) {
+	if err := ad.HandleWake(t.Context(), settledReviewEvent()); !errors.Is(err, ErrIncompleteOwnerDecision) {
 		t.Fatalf("expected ErrIncompleteOwnerDecision, got %v", err)
 	}
 	ids := listExecutionIDs(t, ad.primaryRepo)

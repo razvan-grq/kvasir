@@ -35,7 +35,7 @@ type Provider interface {
 }
 
 // LossMatcher is an optional Provider extension matching resume failures
-// against the exact expected provider session ID (GR-66).
+// against the exact expected provider session ID.
 type LossMatcher interface {
 	IsSessionLostFor(sessionID string, res ExecResult) bool
 }
@@ -199,7 +199,7 @@ func (p geminiProvider) BuildInvocation(req InvocationRequest) (string, []string
 		// Explicit conversation ID only — NEVER pass --continue.
 		args = append(args, "--conversation", req.ProviderSessionID)
 	}
-	// GR-75: agy 1.6.1 parses --print as taking the prompt as its value.
+	// agy 1.6.1 parses --print as taking the prompt as its value.
 	args = append(args, "--print="+req.Prompt)
 	return p.bin, args, req.ProviderSessionID, nil
 }
@@ -244,7 +244,7 @@ func BuildOwnerPrompt(stm model.Stimulus, wakeType, contextDir, reason string) s
 }
 
 // BuildImplementPrompt formats a self-contained implementer prompt including repository
-// guidance pointers, commit/report/deliver ordering, and rework pointer when applicable (GR-80).
+// guidance pointers, commit/report/deliver ordering, and rework pointer when applicable.
 func BuildImplementPrompt(h model.Handoff, family model.FamilyID, src brief.SourceSnapshot, br brief.Brief, contextDir, worktreeDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: implementer (%s) for %s handoff %s round %d epoch %d.\n", family, h.Stm, h.ID, h.Round, h.ClaimEpoch)
@@ -280,7 +280,7 @@ func BuildImplementPrompt(h model.Handoff, family model.FamilyID, src brief.Sour
 }
 
 // BuildReviewPrompt formats a self-contained verifier/tiebreaker prompt WITHOUT implementation
-// rationale, preserving the source-first rule and exact completion steps (GR-80).
+// rationale, preserving the source-first rule and exact completion steps.
 func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPromptContext, contextDir, worktreeDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: %s (%s) for %s handoff %s round %d epoch %d.\n", h.Kind, family, h.Stm, h.ID, h.Round, h.ClaimEpoch)

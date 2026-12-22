@@ -28,7 +28,7 @@ const (
 )
 
 // AttemptDiagnostic stores a bounded, redacted, allowlisted record for one provider attempt
-// under <primaryRepo>/.kvasir/sessions/diagnostics/ (GR-79). It intentionally excludes raw
+// under <primaryRepo>/.kvasir/sessions/diagnostics/. It intentionally excludes raw
 // transcripts, hidden reasoning, prompts, credentials, env dumps, and raw session IDs.
 type AttemptDiagnostic struct {
 	SchemaVersion  int              `json:"schema_version"`

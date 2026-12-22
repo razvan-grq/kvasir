@@ -993,7 +993,7 @@ func TestR3OwnerStartConflictPreventsLaunch(t *testing.T) {
 // attempt-2 start path during attempt 1. The rebuild must not launch, attempt
 // 1 keeps its session-loss outcome, and resources are released.
 func TestR3OwnerRebuildAttempt2StartConflictPreventsSecondLaunch(t *testing.T) {
-	pre := gr83BaseSnap(model.ModeCruise, model.VerdictReject, true)
+	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 	ad, sb, reg := r3OwnerAdapter(t, pre)
 	seedPriorSession(t, ad, reg, RoleOwner, "STM-0776", "", "old-owner-r3")
 	exit3 := exitCodeErr(t, 3)
@@ -1006,7 +1006,7 @@ func TestR3OwnerRebuildAttempt2StartConflictPreventsSecondLaunch(t *testing.T) {
 		return ExecResult{Started: true, Stderr: []byte("error: conversation \"old-owner-r3\" not found\n"), Err: exit3}
 	}}
 	ad.runner = hr
-	err := ad.HandleWake(t.Context(), gr83ReviewEvent())
+	err := ad.HandleWake(t.Context(), settledReviewEvent())
 	if !errors.Is(err, execution.ErrStartExists) || hr.calls != 1 {
 		t.Fatalf("attempt-2 start conflict must stop the rebuild: calls=%d err=%v", hr.calls, err)
 	}

@@ -21,7 +21,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-// EnvRepo points every worker and owner subprocess at the primary repository root (GR-45).
+// EnvRepo points every worker and owner subprocess at the primary repository root.
 const EnvRepo = "KVASIR_REPO"
 
 // EnvTier tells the worker which tier (1, 2 or 3) kvasir launched it at.
@@ -48,13 +48,13 @@ type Runner interface {
 	Run(ctx context.Context, bin string, args []string, dir string, extraEnv []string) ExecResult
 }
 
-// PIDCallbackRunner is an optional extension notifying the caller of the spawned child PID (GR-50).
+// PIDCallbackRunner is an optional extension notifying the caller of the spawned child PID.
 type PIDCallbackRunner interface {
 	RunWithPID(ctx context.Context, bin string, args []string, dir string, extraEnv []string, onStart func(pid int)) ExecResult
 }
 
 // GuardedRunner is an optional extension passing an inherited slot-lock fd to the child
-// subprocess so wrapper death before SetChildPID cannot free family capacity (GR-71).
+// subprocess so wrapper death before SetChildPID cannot free family capacity.
 type GuardedRunner interface {
 	RunWithGuard(ctx context.Context, bin string, args []string, dir string, extraEnv []string, extraFiles []*os.File, onStart func(pid int)) ExecResult
 }
@@ -73,7 +73,7 @@ func (r OSRunner) RunWithPID(ctx context.Context, bin string, args []string, dir
 }
 
 // RunWithGuard starts bin directly with optional extraFiles inherited across exec so a kernel
-// slot flock stays held by the child from fork until exit (GR-71).
+// slot flock stays held by the child from fork until exit.
 func (OSRunner) RunWithGuard(ctx context.Context, bin string, args []string, dir string, extraEnv []string, extraFiles []*os.File, onStart func(int)) ExecResult {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
@@ -194,7 +194,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 	if err != nil {
 		return err
 	}
-	// GR-69: validate exact actionable owner decision (mode, stimulus, handoff, head) before reserving capacity.
+	// Validate exact actionable owner decision (mode, stimulus, handoff, head) before reserving capacity.
 	if _, ok := resolveOwnerDecision(snap, ev, ctxDir); !ok {
 		return nil // stale wake hint — discard
 	}
@@ -221,7 +221,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		return err
 	}
 	entry.Launch = a.launchFor(cfg, ev.Family, nil)
-	// GR-69: recheck live bus state after acquiring slot and session lock.
+	// Recheck live bus state after acquiring slot and session lock.
 	freshSnap, err := a.bus.Status(ctx)
 	if err != nil {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
@@ -242,14 +242,14 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 	if err != nil {
 		return err
 	}
-	// GR-59: preflight known setup failures BEFORE claiming so reoffer budget is not burned.
+	// Preflight known setup failures BEFORE claiming so reoffer budget is not burned.
 	if err := a.preflightLauncher(cfg, ev.Family); err != nil {
 		return err
 	}
 	if err := a.preflightHintedBrief(ctx, ev); err != nil {
 		return err
 	}
-	// GR-51: reserve cross-process execution capacity BEFORE calling claim.
+	// Reserve cross-process execution capacity BEFORE calling claim.
 	slotID, err := a.reserveFamilySlot(cfg, ev.Family, "ready:"+string(ev.HandoffID))
 	if err != nil {
 		return err
@@ -271,7 +271,7 @@ func (a *WorkerAdapter) handleReadyWake(ctx context.Context, ev watch.WakeEvent)
 }
 
 // preflightLauncher checks the provider binary and the family's tier models and efforts
-// before any slot or claim is taken (GR-59).
+// before any slot or claim is taken.
 func (a *WorkerAdapter) preflightLauncher(cfg model.Config, family model.FamilyID) error {
 	if err := a.preflightBinary(); err != nil {
 		return err
@@ -329,7 +329,7 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 	}
 	ctxDir, prompt, err := a.prepareWorkerPrompt(family, h)
 	if err != nil {
-		// GR-59: genuinely unstartable authorized claim (e.g. KV-12 switched to B with missing brief) MUST release.
+		// Genuinely unstartable authorized claim (e.g. KV-12 switched to B with missing brief) MUST release.
 		releaseClaim("context check failed")
 		return fmt.Errorf("%w: %w", ErrContextMissing, err)
 	}
@@ -362,7 +362,7 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 	}
 	started, diagRef, err := a.invokeWithRebuildTracked(ctx, entry, wtDir, ctxDir, ev, prompt, &h, nil)
 	if err != nil && !started {
-		// GR-59: release ONLY when provider never started; after start, preserve epoch for partial progress.
+		// Release ONLY when provider never started; after start, preserve epoch for partial progress.
 		releaseClaim("provider failed to start")
 		return err
 	}
@@ -429,7 +429,7 @@ func (a *WorkerAdapter) prepareWorkerPrompt(family model.FamilyID, h model.Hando
 		}
 		return ctxDir, BuildReviewPrompt(h, family, rc, ctxDir, wtDir), nil
 	}
-	// GR-54: verify embedded stm, handoff, round, kind, and objective_revision.
+	// Verify embedded stm, handoff, round, kind, and objective_revision.
 	src, br, err := a.ctxStore.CheckBriefForAssignment(h.Stm, h.ID, h.Round, h.Kind)
 	if err != nil {
 		return "", "", err
@@ -464,7 +464,7 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	assigned *model.Handoff,
 	decision *ownerDecision,
 ) (bool, string, error) {
-	// GR-45: always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
+	// Always export primary KVASIR_REPO so commands from worktrees hit the primary bus.
 	extraEnv := append(ev.EnvVars(), EnvRepo+"="+a.primaryRepo, brief.EnvContextDir+"="+ctxDir)
 	if entry.Launch.Tier > 0 {
 		extraEnv = append(extraEnv, EnvTier+"="+strconv.Itoa(entry.Launch.Tier))
@@ -476,7 +476,7 @@ func (a *WorkerAdapter) invokeWithRebuildTracked(
 	if diagRef, err := a.executeAttempt(ctx, run, prompt); err != nil {
 		return false, diagRef, err
 	}
-	// GR-49, GR-66, GR-69, GR-74: rebuild ONLY on unambiguous provider-specific session-loss
+	// Rebuild ONLY on unambiguous provider-specific session-loss
 	// evidence matching this session ID, NEVER on incidental output or ordinary failure.
 	run.lost = run.res.Err != nil && run.entry.ProviderSessionID != "" && isSessionLostForEntry(a.provider, run.entry.ProviderSessionID, run.res)
 	if run.lost {
@@ -552,7 +552,7 @@ func (a *WorkerAdapter) finishInvoke(
 	assignedID string,
 	lost bool,
 ) (bool, string, error) {
-	// GR-66: never persist an extracted stdout ID from a failed turn; keep the stored mapping intact.
+	// Never persist an extracted stdout ID from a failed turn; keep the stored mapping intact.
 	sessionID := ""
 	if res.Err == nil {
 		sessionID = a.provider.ExtractSessionID(res.Stdout)
@@ -633,7 +633,7 @@ func (a *WorkerAdapter) persistAttemptDiagnostic(
 	return path
 }
 
-// reverifyBeforeRebuild reloads live bus state for BOTH workers (GR-49) and owners (GR-69)
+// reverifyBeforeRebuild reloads live bus state for BOTH workers and owners
 // before replaying in a fresh session. Obsolete work returns (false, "").
 func (a *WorkerAdapter) reverifyBeforeRebuild(
 	ctx context.Context,
@@ -766,7 +766,7 @@ func isActionableOwnerMode(mode model.Mode) bool {
 }
 
 func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
-	// GR-74: both cruise and strict are actionable operating modes (KV-07/KV-08); suppress incident/unknown.
+	// Both cruise and strict are actionable operating modes (KV-07/KV-08); suppress incident/unknown.
 	if !isActionableOwnerMode(snap.Bus.Mode) {
 		return "", false
 	}

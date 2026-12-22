@@ -26,7 +26,7 @@ const EnvContextDir = "KVASIR_CONTEXT_DIR"
 
 const contextLockFile = ".lock"
 
-// ErrReportConflict is returned when publishing a different report at an already-written tuple (GR-55).
+// ErrReportConflict is returned when publishing a different report at an already-written tuple.
 var ErrReportConflict = errors.New("report already exists with different content at this tuple")
 
 // SourceSnapshot records untrusted external source material plus the owner's objective.
@@ -156,7 +156,7 @@ func (s *Store) StimulusDir(stm model.StimulusID) (string, error) {
 	return filepath.Join(s.baseDir, string(stm)), nil
 }
 
-// PublishSource atomically writes source.json and archives its revision under a cross-process lock (GR-53).
+// PublishSource atomically writes source.json and archives its revision under a cross-process lock.
 func (s *Store) PublishSource(src SourceSnapshot) (SourceSnapshot, error) {
 	if err := validateSource(src); err != nil {
 		return SourceSnapshot{}, err
@@ -217,7 +217,7 @@ func (s *Store) LoadSource(stm model.StimulusID) (SourceSnapshot, error) {
 }
 
 // PublishBrief validates consistency with the latest source snapshot, writes the brief atomically
-// under a cross-process lock, and preserves every archived version (GR-53).
+// under a cross-process lock, and preserves every archived version.
 func (s *Store) PublishBrief(b Brief) (Brief, error) {
 	if err := validateBrief(b); err != nil {
 		return Brief{}, err
@@ -309,7 +309,7 @@ func (s *Store) CheckBriefForWork(stm model.StimulusID, hid model.HandoffID, rou
 	return src, b, nil
 }
 
-// CheckBriefForAssignment additionally enforces that brief.Kind matches the assigned handoff kind (GR-54).
+// CheckBriefForAssignment additionally enforces that brief.Kind matches the assigned handoff kind.
 func (s *Store) CheckBriefForAssignment(stm model.StimulusID, hid model.HandoffID, round int, kind model.HandoffKind) (SourceSnapshot, Brief, error) {
 	src, b, err := s.CheckBriefForWork(stm, hid, round)
 	if err != nil {
@@ -322,7 +322,7 @@ func (s *Store) CheckBriefForAssignment(stm model.StimulusID, hid model.HandoffI
 }
 
 // PublishReport atomically writes a delivery report keyed by (handoff, round, epoch, commit).
-// Identical retries succeed idempotently; conflicting overwrites return ErrReportConflict (GR-55).
+// Identical retries succeed idempotently; conflicting overwrites return ErrReportConflict.
 func (s *Store) PublishReport(r Report) (Report, error) {
 	if err := validateReport(r); err != nil {
 		return Report{}, err
@@ -369,7 +369,7 @@ func reportsEqualExceptTime(a, b Report) bool {
 }
 
 // MatchAcceptedReport loads the report matching (stm, handoff, round, epoch, commit).
-// Callers validating against live bus deliveries MUST also run VerifyReportAgainstBus (GR-48).
+// Callers validating against live bus deliveries MUST also run VerifyReportAgainstBus.
 func (s *Store) MatchAcceptedReport(stm model.StimulusID, hid model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) (Report, error) {
 	if err := validateReportKey(stm, hid, round, epoch, commit); err != nil {
 		return Report{}, err
@@ -386,7 +386,7 @@ func (s *Store) MatchAcceptedReport(stm model.StimulusID, hid model.HandoffID, r
 
 // VerifyReportAgainstBus confirms that (stm, hid, round, epoch, commit) corresponds to an
 // accepted bus delivery (or, when allowPriorRejection is true, a settled rejecting review
-// referenced for rework) so undelegated/superseded files never pass match-report (GR-48).
+// referenced for rework) so undelegated/superseded files never pass match-report.
 func VerifyReportAgainstBus(
 	snap bus.Snapshot,
 	stm model.StimulusID,
