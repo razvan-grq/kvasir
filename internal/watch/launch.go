@@ -106,8 +106,8 @@ func launchCode(ctx context.Context, err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "WAKE_TIMEOUT"
+	if errors.Is(err, context.DeadlineExceeded) {
+		return wakeTimeoutCode
 	}
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		return "MISSING_CLI"
@@ -115,8 +115,8 @@ func launchCode(ctx context.Context, err error) string {
 	if rule, ok := resultRule(err); ok {
 		return structuredLaunchCode(rule, err)
 	}
-	if ctx.Err() != nil {
-		return ""
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "" // Watcher shutdown.
 	}
 	return "LAUNCH_FAILED"
 }

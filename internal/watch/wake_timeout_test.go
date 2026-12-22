@@ -3,6 +3,7 @@ package watch_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
@@ -18,6 +20,7 @@ import (
 const (
 	envWakeHelper = "KVASIR_TEST_WAKE_HELPER"
 	envWakeMarker = "KVASIR_TEST_WAKE_MARKER"
+	busyOutput    = "error [SESSION_BUSY]: stand-in output"
 )
 
 type timedNotifier struct {
@@ -42,7 +45,7 @@ func TestHungWakeRetriesAreBounded(t *testing.T) {
 			ID: "D", Stm: "S", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1,
 		})
 		// Never closed, so only the deadline ends a gemini wake. The fake then returns the
-		// context error. A killed subprocess returns its signal or exit status instead.
+		// context error. TestWakeTimeoutLogAgreesWithEvidence covers killed subprocesses.
 		sf.blockCh = make(chan struct{})
 		tn := &timedNotifier{structuredFake: sf, begin: time.Now(), starts: map[model.FamilyID][]time.Duration{}}
 		var logs bytes.Buffer
@@ -114,6 +117,16 @@ func TestWakeTimeoutHelper(t *testing.T) {
 			os.Exit(98)
 		}
 	}
+	exit := 3
+	if strings.Contains(mode, "rule") {
+		exit = bus.ExitConflict
+		if err := watch.WriteWakeResult("INCOMPLETE_TURN", exit); err != nil {
+			os.Exit(97)
+		}
+	}
+	if strings.HasPrefix(mode, "busy") {
+		_, _ = fmt.Fprintln(os.Stderr, busyOutput)
+	}
 	if err := os.WriteFile(os.Getenv(envWakeMarker), nil, 0o600); err != nil {
 		os.Exit(99)
 	}
@@ -121,7 +134,7 @@ func TestWakeTimeoutHelper(t *testing.T) {
 		time.Sleep(time.Minute) // Far past any kill. A surviving helper exits 0 and fails the caller.
 		os.Exit(0)
 	}
-	os.Exit(3)
+	os.Exit(exit)
 }
 
 // startWake runs this binary's helper test as a wake command and returns once the

@@ -86,6 +86,22 @@ func TestTimeoutUsesActualClaim(t *testing.T) {
 	}
 }
 
+// os/exec reports the context error when a command exits 0 while it is being canceled.
+func TestWakeTimeoutSparesCompletedCommand(t *testing.T) {
+	late := context.DeadlineExceeded
+	if err := classifyResult(late, late, wakeResult{Rule: "OK"}, nil); err != nil {
+		t.Errorf("completed wake failed: %v", err)
+	}
+	for name, err := range map[string]error{
+		"claimed only": classifyResult(late, late, wakeResult{Assigned: &LaunchTarget{}}, nil),
+		"no result":    classifyResult(late, late, wakeResult{}, os.ErrNotExist),
+	} {
+		if got := launchCode(t.Context(), err); got != wakeTimeoutCode {
+			t.Errorf("%s: launch code %q, want %q (err=%v)", name, got, wakeTimeoutCode, err)
+		}
+	}
+}
+
 func TestNotifierKeepsShortOutputsTogether(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires sh")

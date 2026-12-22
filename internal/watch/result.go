@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // EnvWakeResult is private to the watcher and the wrapper for one invocation.
 const EnvWakeResult = "KVASIR_WAKE_RESULT_FILE"
+
+// wakeTimeoutCode names a deadline in both the returned error and the recorded evidence.
+const wakeTimeoutCode = "WAKE_TIMEOUT"
 
 type wakeResult struct {
 	Assigned *LaunchTarget `json:"assigned,omitzero"`
@@ -85,27 +90,73 @@ func (n ExecNotifier) runWake(ctx context.Context, ev WakeEvent, cmd, env []stri
 		return err
 	}
 	runErr := n.exec(ctx, cmd, append(env, EnvWakeResult+"="+path)...)
+	ctxErr := ctx.Err() // Before anything else can outlast the deadline.
 	result, err := readResult(path)
-	classified := classifyResult(runErr, result, err)
+	classified := classifyResult(ctxErr, runErr, result, err)
 	n.observe(ctx, ev, result, classified)
 	return classified
 }
 
-func classifyResult(runErr error, result wakeResult, err error) error {
+// classifyResult decides once how a wake ended, so the returned error, the retry log and
+// the recorded evidence agree. A result that matches how the process exited outranks a
+// deadline, which outranks anything a killed wrapper left behind.
+func classifyResult(ctxErr, runErr error, result wakeResult, err error) error {
 	if runErr == nil {
 		return nil
 	}
+	if ctxErr != nil && err == nil && publishedSuccess(runErr, result) {
+		return nil
+	}
+	if err == nil && matchesExit(runErr, result) {
+		return &execWakeError{err: runErr, structured: true, stderrRule: result.Rule}
+	}
+	if errors.Is(ctxErr, context.DeadlineExceeded) && interrupted(runErr) {
+		return newWakeTimeoutError(runErr)
+	}
+	return classifyUnpublished(runErr, result, err)
+}
+
+// classifyUnpublished handles a failed wake whose wrapper left no usable classification.
+func classifyUnpublished(runErr error, result wakeResult, err error) error {
 	if result.Assigned != nil && result.Rule == "" {
 		return runErr
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return runErr
 	} // Legacy hooks have no result channel.
-	var exit *exec.ExitError
-	if err != nil || !errors.As(runErr, &exit) || result.Exit != exit.ExitCode() || result.Rule == "" {
-		return &execWakeError{err: runErr, structured: true, stderrRule: "INVALID_RESULT"}
+	return &execWakeError{err: runErr, structured: true, stderrRule: "INVALID_RESULT"}
+}
+
+func matchesExit(runErr error, result wakeResult) bool {
+	exit, ok := errors.AsType[*exec.ExitError](runErr)
+	return ok && result.Rule != "" && result.Exit == exit.ExitCode()
+}
+
+// publishedSuccess reports a wrapper that finished and exited 0 just as its context ended.
+// Without an ExitError, os/exec is only reporting the context, not a failed process.
+func publishedSuccess(runErr error, result wakeResult) bool {
+	_, failed := errors.AsType[*exec.ExitError](runErr)
+	return !failed && result.Rule == "OK" && result.Exit == 0
+}
+
+// interrupted reports whether the ended context, rather than the command itself, stopped the
+// wake. A killed process has no exit code on Unix. On Windows it has code 1, which an own
+// exit at the deadline can share.
+func interrupted(runErr error) bool {
+	exit, ok := errors.AsType[*exec.ExitError](runErr)
+	if !ok {
+		return errors.Is(runErr, context.DeadlineExceeded)
 	}
-	return &execWakeError{err: runErr, structured: true, stderrRule: result.Rule}
+	return exit.ExitCode() == -1 || runtime.GOOS == "windows" && exit.ExitCode() == 1
+}
+
+// newWakeTimeoutError is structured so that text the killed wrapper printed, such as
+// SESSION_BUSY, cannot exempt a hung wake from the retry limit.
+func newWakeTimeoutError(runErr error) error {
+	if !errors.Is(runErr, context.DeadlineExceeded) {
+		runErr = fmt.Errorf("%w: %w", context.DeadlineExceeded, runErr)
+	}
+	return &execWakeError{err: runErr, structured: true, stderrRule: wakeTimeoutCode}
 }
 
 func resultRule(err error) (string, bool) {
