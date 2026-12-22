@@ -13,29 +13,29 @@ import (
 func TestDeliverRequiresExplicitEvidence(t *testing.T) {
 	const commit = "0123456789abcdef0123456789abcdef01234567"
 	cases := []struct {
-		name, fidelity, permanence, wantErr string
+		name     string
+		evidence model.Evidence
+		wantErr  string
 	}{
-		{"both omitted", "", "", "--fidelity and --permanence are required"},
-		{"fidelity omitted", "", "automated", "--fidelity and --permanence are required"},
-		{"permanence omitted", "reproduced", "", "--fidelity and --permanence are required"},
-		{"unknown fidelity", "tested", "automated", `invalid --fidelity "tested"`},
-		{"unknown permanence", "reproduced", "ci", `invalid --permanence "ci"`},
+		{"both omitted", model.Evidence{Fidelity: "", Permanence: ""}, "--fidelity and --permanence are required"},
+		{"fidelity omitted", model.Evidence{Fidelity: "", Permanence: "automated"}, "--fidelity and --permanence are required"},
+		{"permanence omitted", model.Evidence{Fidelity: "reproduced", Permanence: ""}, "--fidelity and --permanence are required"},
+		{"unknown fidelity", model.Evidence{Fidelity: "tested", Permanence: "automated"}, `invalid --fidelity "tested"`},
+		{"unknown permanence", model.Evidence{Fidelity: "reproduced", Permanence: "ci"}, `invalid --permanence "ci"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := buildDeliverRequest("H-1", "gemini", commit, tc.fidelity, tc.permanence, "", "[]", 1)
+			req := bus.DeliverRequest{ID: "H-1", Actor: "gemini", DeliveredCommit: commit, Evidence: tc.evidence}
+			err := completeDeliverRequest(&req, "", "[]")
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
 			}
 		})
 	}
 
-	req, err := buildDeliverRequest("H-1", "gemini", commit, "read", "none", "", "[]", 1)
-	if err != nil {
+	req := bus.DeliverRequest{ID: "H-1", Actor: "gemini", DeliveredCommit: commit, Evidence: model.Evidence{Fidelity: "read", Permanence: "none"}}
+	if err := completeDeliverRequest(&req, "", "[]"); err != nil {
 		t.Fatalf("explicit evidence refused: %v", err)
-	}
-	if want := (model.Evidence{Fidelity: model.FidelityRead, Permanence: model.PermanenceNone}); req.Evidence != want {
-		t.Fatalf("evidence = %+v, want %+v", req.Evidence, want)
 	}
 }
 

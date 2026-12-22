@@ -85,13 +85,13 @@ func TestBriefReportMatchingAndReviewIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("PublishReport: %v", err)
 	}
-	if _, err := cs.MatchAcceptedReport("STM-1", "H-1", 1, 1, "abc123"); err == nil {
+	if _, err := cs.MatchAcceptedReport(brief.Report{Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1, Commit: "abc123"}); err == nil {
 		t.Fatal("expected stale epoch report lookup to fail")
 	}
-	if _, err := cs.MatchAcceptedReport("STM-1", "H-1", 1, 2, "other"); err == nil {
+	if _, err := cs.MatchAcceptedReport(brief.Report{Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2, Commit: "other"}); err == nil {
 		t.Fatal("expected mismatched commit report lookup to fail")
 	}
-	if rep, err := cs.MatchAcceptedReport("STM-1", "H-1", 1, 2, "abc123"); err != nil || rep.Commit != "abc123" {
+	if rep, err := cs.MatchAcceptedReport(brief.Report{Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2, Commit: "abc123"}); err != nil || rep.Commit != "abc123" {
 		t.Fatalf("MatchAcceptedReport: %+v err=%v", rep, err)
 	}
 	_ = cs.AppendDecision(brief.Decision{Stm: "STM-1", Actor: "human", Summary: "keep API"})

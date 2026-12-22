@@ -188,8 +188,10 @@ func runVerifyContinue() error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	report, err := store.MatchAcceptedReport(model.StimulusID(os.Getenv("KVASIR_STM")), model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
-		round, model.ClaimEpoch(epoch), model.CommitHash(commit))
+	report, err := store.MatchAcceptedReport(brief.Report{
+		Stm: model.StimulusID(os.Getenv("KVASIR_STM")), HandoffID: model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
+		Round: round, Epoch: model.ClaimEpoch(epoch), Commit: model.CommitHash(commit),
+	})
 	if err != nil {
 		return err
 	}

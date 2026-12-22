@@ -24,13 +24,14 @@ func (s *Store) CheckContinuationReport(h model.Handoff, commit model.CommitHash
 	if !s.sameContextDirectory() {
 		return errContinuationReport
 	}
-	if err := validateReportKey(h.Stm, h.ID, h.Round, h.ClaimEpoch, commit); err != nil {
+	key := ReportKey(h, commit)
+	if err := validateReportKey(key); err != nil {
 		return errContinuationReport
 	}
 	if digest == "" && h.Kind != model.KindImplement {
 		return errContinuationReport
 	}
-	rel := reportRelPath(h.Stm, h.ID, h.Round, h.ClaimEpoch, commit)
+	rel := reportRelPath(key)
 	return s.checkReportDirectory(h, rel, commit, digest)
 }
 

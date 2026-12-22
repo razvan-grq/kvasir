@@ -17,7 +17,7 @@ func deriveHandoffProgress(env *inspectEnv, h model.Handoff) (handoffProgress, *
 	verdict, revID, gateOK, findingIDs := resolveHandoffReviewInfo(h, env.snap.Handoffs)
 	reportOK := false
 	if h.DeliveredCommit != nil {
-		reportOK = env.ctxReader.hasReport(h.Stm, h.ID, h.Round, h.ClaimEpoch, *h.DeliveredCommit)
+		reportOK = env.ctxReader.hasReport(h, *h.DeliveredCommit)
 	}
 	hp := handoffProgress{
 		ID:                  h.ID,
@@ -196,12 +196,13 @@ func classifyReadyHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 	hp.ResponsibleFamily = fam
 	hp.ResponsibleRole = string(h.Kind)
 
-	if b := launchBlocker(env, watch.HandoffTarget(watch.WakeReady, fam, h), hp.ResponsibleRole, hp); b != nil {
+	target := watch.HandoffTarget(watch.WakeReady, fam, h)
+	if b := launchBlocker(env, target, hp.ResponsibleRole, hp); b != nil {
 		return b
 	}
 	lc := env.launchers[fam]
 	if lc.missingBin != "" {
-		return markMissingLauncher(fam, string(h.Kind), h.Stm, h.ID, h.Round, h.ClaimEpoch, lc, hp)
+		return markMissingLauncher(target, string(h.Kind), lc, hp)
 	}
 	if lc.usesWakeWorker {
 		if err := env.ctxReader.checkAssignmentBrief(h.Stm, h.ID, h.Round, h.Kind); err != nil {
@@ -253,20 +254,11 @@ func markNoEligibleFamily(stm model.Stimulus, h model.Handoff, hp *handoffProgre
 	}
 }
 
-func markMissingLauncher(
-	fam model.FamilyID,
-	role string,
-	stmID model.StimulusID,
-	hid model.HandoffID,
-	round int,
-	epoch model.ClaimEpoch,
-	lc launcherCheck,
-	hp *handoffProgress,
-) *blockerDetail {
-	fix := missingCLIFixHint(fam, lc.missingBin, lc.hasBinOverride)
+func markMissingLauncher(target watch.LaunchTarget, role string, lc launcherCheck, hp *handoffProgress) *blockerDetail {
+	fix := missingCLIFixHint(target.Family, lc.missingBin, lc.hasBinOverride)
 	if hp != nil {
 		hp.State = stateBlocked
-		hp.ResponsibleFamily = fam
+		hp.ResponsibleFamily = target.Family
 		hp.ResponsibleRole = role
 		hp.Blocker = "missing_launcher"
 		hp.Reason = lc.detail
@@ -275,12 +267,12 @@ func markMissingLauncher(
 	return &blockerDetail{
 		Kind:          "missing_launcher",
 		Code:          "MISSING_CLI",
-		Family:        fam,
+		Family:        target.Family,
 		Role:          role,
-		Stm:           stmID,
-		HandoffID:     hid,
-		Round:         round,
-		Epoch:         epoch,
+		Stm:           target.Stm,
+		HandoffID:     target.ID,
+		Round:         target.Round,
+		Epoch:         target.Epoch,
 		MissingBinary: lc.missingBin,
 		Summary:       lc.detail,
 		NextAction:    fix,
@@ -327,7 +319,7 @@ func classifyClaimedHandoff(env *inspectEnv, h model.Handoff, hp *handoffProgres
 	if b := launchBlocker(env, watch.HandoffTarget("claimed", holder, h), hp.ResponsibleRole, hp); b != nil {
 		return b
 	}
-	if rec, ok := findLatestWorkerDiagnostic(env.diagnostics, holder, h.Stm, h.ID, h.Round, h.ClaimEpoch); ok {
+	if rec, ok := findLatestWorkerDiagnostic(env.diagnostics, holder, h); ok {
 		return classifyClaimedDiagnostic(h, holder, rec, hp)
 	}
 	if hasEntry && entry.Epoch == h.ClaimEpoch && entry.InvocationID != "" {
@@ -483,7 +475,7 @@ func checkOwnerLauncherBlocker(env *inspectEnv, stm model.Stimulus, h model.Hand
 	if lc.missingBin == "" {
 		return nil
 	}
-	return markMissingLauncher(stm.Owner, string(session.RoleOwner), h.Stm, h.ID, h.Round, h.ClaimEpoch, lc, hp)
+	return markMissingLauncher(watch.HandoffTarget("", stm.Owner, h), string(session.RoleOwner), lc, hp)
 }
 
 func checkGeneralOwnerDiagBlocker(
@@ -581,7 +573,7 @@ func checkSettledReviewOwnerBlocker(
 	rev model.Handoff,
 	hp *handoffProgress,
 ) *blockerDetail {
-	rec, ok := findLatestOwnerReviewDiagnostic(env.diagnostics, stm.Owner, stm.ID, rev.ID, rev.Round, rev.ClaimEpoch)
+	rec, ok := findLatestOwnerReviewDiagnostic(env.diagnostics, stm.Owner, rev)
 	if !ok {
 		return nil
 	}

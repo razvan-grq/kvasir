@@ -219,16 +219,14 @@ func ctxCheck(opts globalOpts, p printer, cs *brief.Store, args []string) int {
 
 // ctxMatchReport verifies the tuple against the live bus delivery before returning the report.
 func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.Store, args []string) int {
-	var stm, hid, commit string
-	var round int
-	var epoch uint64
+	var want brief.Report
 	var allowPriorRejection bool
 	if !parseSubFlags(opts, "context match-report", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&stm, "stm", "", "stimulus ID")
-		fs.StringVar(&hid, "id", "", "handoff ID")
-		fs.IntVar(&round, "round", 1, "round")
-		fs.Uint64Var(&epoch, "epoch", 1, "claim epoch")
-		fs.StringVar(&commit, "commit", "", "delivered commit hash")
+		fs.StringVar((*string)(&want.Stm), "stm", "", "stimulus ID")
+		fs.StringVar((*string)(&want.HandoffID), "id", "", "handoff ID")
+		fs.IntVar(&want.Round, "round", 1, "round")
+		fs.Uint64Var((*uint64)(&want.Epoch), "epoch", 1, "claim epoch")
+		fs.StringVar((*string)(&want.Commit), "commit", "", "delivered commit hash")
 		fs.BoolVar(&allowPriorRejection, "allow-prior-rejection", false, "allow settled rejecting review report for rework")
 	}) {
 		return bus.ExitUsage
@@ -242,11 +240,11 @@ func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.S
 	if err != nil {
 		return p.fail(err, "")
 	}
-	if err := brief.VerifyReportAgainstBus(snap, model.StimulusID(stm), model.HandoffID(hid), round, model.ClaimEpoch(epoch), model.CommitHash(commit), allowPriorRejection); err != nil {
+	if err := brief.VerifyReportAgainstBus(snap, want, allowPriorRejection); err != nil {
 		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "REPORT_UNACCEPTED", Msg: err.Error()},
 			"Only reports matching accepted bus deliveries may be consumed.")
 	}
-	r, err := cs.MatchAcceptedReport(model.StimulusID(stm), model.HandoffID(hid), round, model.ClaimEpoch(epoch), model.CommitHash(commit))
+	r, err := cs.MatchAcceptedReport(want)
 	if err != nil {
 		return p.fail(err, "Ensure report matches accepted (handoff, round, epoch, commit).")
 	}

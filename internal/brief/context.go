@@ -316,7 +316,7 @@ func (s *Store) PublishReport(r Report) (Report, error) {
 	}
 	var out Report
 	err := s.withStmLock(r.Stm, func() error {
-		rel := reportRelPath(r.Stm, r.HandoffID, r.Round, r.Epoch, r.Commit)
+		rel := reportRelPath(r)
 		var existing Report
 		readErr := s.readJSON(rel, &existing)
 		switch {
@@ -352,46 +352,38 @@ func reportsEqualExceptTime(a, b Report) bool {
 		slices.Equal(a.Findings, b.Findings)
 }
 
-// MatchAcceptedReport loads the report matching (stm, handoff, round, epoch, commit).
+// MatchAcceptedReport loads the report with the handoff, round, epoch and commit of want.
 // Callers validating against live bus deliveries MUST also run VerifyReportAgainstBus.
-func (s *Store) MatchAcceptedReport(stm model.StimulusID, hid model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) (Report, error) {
-	if err := validateReportKey(stm, hid, round, epoch, commit); err != nil {
+func (s *Store) MatchAcceptedReport(want Report) (Report, error) {
+	if err := validateReportKey(want); err != nil {
 		return Report{}, err
 	}
 	var r Report
-	if err := s.readJSON(reportRelPath(stm, hid, round, epoch, commit), &r); err != nil {
-		return Report{}, fmt.Errorf("no matching report for (%s, r%d, e%d, %s): %w", hid, round, epoch, commit, err)
+	if err := s.readJSON(reportRelPath(want), &r); err != nil {
+		return Report{}, fmt.Errorf("no matching report for (%s, r%d, e%d, %s): %w", want.HandoffID, want.Round, want.Epoch, want.Commit, err)
 	}
-	if r.Stm != stm || r.HandoffID != hid || r.Round != round || r.Epoch != epoch || r.Commit != commit {
-		return Report{}, fmt.Errorf("report tuple mismatch for %s", hid)
+	if r.Stm != want.Stm || r.HandoffID != want.HandoffID || r.Round != want.Round || r.Epoch != want.Epoch || r.Commit != want.Commit {
+		return Report{}, fmt.Errorf("report tuple mismatch for %s", want.HandoffID)
 	}
 	return r, nil
 }
 
-// VerifyReportAgainstBus confirms that (stm, hid, round, epoch, commit) corresponds to an
-// accepted bus delivery (or, when allowPriorRejection is true, a settled rejecting review
-// referenced for rework) so undelegated/superseded files never pass match-report.
-func VerifyReportAgainstBus(
-	snap bus.Snapshot,
-	stm model.StimulusID,
-	hid model.HandoffID,
-	round int,
-	epoch model.ClaimEpoch,
-	commit model.CommitHash,
-	allowPriorRejection bool,
-) error {
-	h, ok := findHandoff(snap.Handoffs, hid)
-	if !ok || h.Stm != stm {
-		return fmt.Errorf("report tuple rejected: handoff %s is not delegated under %s", hid, stm)
+// VerifyReportAgainstBus confirms that want names an accepted bus delivery (or, when
+// allowPriorRejection is true, a settled rejecting review referenced for rework), so
+// undelegated/superseded files never pass match-report.
+func VerifyReportAgainstBus(snap bus.Snapshot, want Report, allowPriorRejection bool) error {
+	h, ok := findHandoff(snap.Handoffs, want.HandoffID)
+	if !ok || h.Stm != want.Stm {
+		return fmt.Errorf("report tuple rejected: handoff %s is not delegated under %s", want.HandoffID, want.Stm)
 	}
-	if matchesDelivery(h, round, epoch, commit) && (allowPriorRejection || !isSettledRejection(h)) {
+	if matchesDelivery(h, want) && (allowPriorRejection || !isSettledRejection(h)) {
 		return nil
 	}
-	return fmt.Errorf("report tuple rejected: (%s, r%d, e%d, %s) does not match accepted bus delivery", hid, round, epoch, commit)
+	return fmt.Errorf("report tuple rejected: (%s, r%d, e%d, %s) does not match accepted bus delivery", want.HandoffID, want.Round, want.Epoch, want.Commit)
 }
 
-func matchesDelivery(h model.Handoff, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
-	return (h.Status == model.HandoffDelivered || h.Status == model.HandoffSettled) && h.DeliveredCommit != nil && *h.DeliveredCommit == commit && h.Round == round && h.ClaimEpoch == epoch
+func matchesDelivery(h model.Handoff, r Report) bool {
+	return (h.Status == model.HandoffDelivered || h.Status == model.HandoffSettled) && h.DeliveredCommit != nil && *h.DeliveredCommit == r.Commit && h.Round == r.Round && h.ClaimEpoch == r.Epoch
 }
 
 func isSettledRejection(h model.Handoff) bool {
@@ -562,8 +554,13 @@ func briefRelPath(stm model.StimulusID, hid model.HandoffID, round int) string {
 	return path.Join(string(stm), "briefs", fmt.Sprintf("%s-r%d.json", hid, round))
 }
 
-func reportRelPath(stm model.StimulusID, hid model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) string {
-	return path.Join(string(stm), "reports", fmt.Sprintf("%s-r%d-e%d-%s.json", hid, round, epoch, commit))
+// ReportKey returns a report holding only the fields that identify h's report on commit.
+func ReportKey(h model.Handoff, commit model.CommitHash) Report {
+	return Report{Stm: h.Stm, HandoffID: h.ID, Round: h.Round, Epoch: h.ClaimEpoch, Commit: commit}
+}
+
+func reportRelPath(r Report) string {
+	return path.Join(string(r.Stm), "reports", fmt.Sprintf("%s-r%d-e%d-%s.json", r.HandoffID, r.Round, r.Epoch, r.Commit))
 }
 
 func validateSeg(kind, s string) error {
@@ -600,7 +597,7 @@ func validateBrief(b Brief) error {
 }
 
 func validateReport(r Report) error {
-	if err := validateReportKey(r.Stm, r.HandoffID, r.Round, r.Epoch, r.Commit); err != nil {
+	if err := validateReportKey(r); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.Rationale) == "" || strings.TrimSpace(r.Results) == "" {
@@ -609,15 +606,15 @@ func validateReport(r Report) error {
 	return nil
 }
 
-func validateReportKey(stm model.StimulusID, hid model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) error {
-	if err := validateSeg("stimulus", string(stm)); err != nil {
+func validateReportKey(r Report) error {
+	if err := validateSeg("stimulus", string(r.Stm)); err != nil {
 		return err
 	}
-	if err := validateSeg("handoff", string(hid)); err != nil {
+	if err := validateSeg("handoff", string(r.HandoffID)); err != nil {
 		return err
 	}
-	if round < 1 || epoch < 1 {
+	if r.Round < 1 || r.Epoch < 1 {
 		return errors.New("report requires round >= 1 and epoch >= 1")
 	}
-	return validateSeg("commit", string(commit))
+	return validateSeg("commit", string(r.Commit))
 }

@@ -39,30 +39,44 @@ func cmdOpen(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdDelegate(ctx context.Context, opts globalOpts, args []string) int {
-	var id, stmID, actor, parent, dedupe, kind, capTag, prefer, excludes, writes, reads string
-	var cod, dur, maxRounds int
+	var req bus.DelegateRequest
+	var parent, prefer, excludes, writes, reads string
 	if !parseSubFlags(opts, "delegate", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&id, "id", "", "handoff ID")
-		fs.StringVar(&stmID, "stm", "", "stimulus ID")
-		fs.StringVar(&actor, "actor", "", "stimulus owner family ID")
+		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
+		fs.StringVar((*string)(&req.Stm), "stm", "", "stimulus ID")
+		fs.StringVar((*string)(&req.Actor), "actor", "", "stimulus owner family ID")
 		fs.StringVar(&parent, "parent", "", "parent implement handoff ID (for verify/tiebreak)")
-		fs.StringVar(&dedupe, "dedupe", "", "idempotency dedupe key")
-		fs.StringVar(&kind, "kind", "implement", "implement | verify | tiebreak")
-		fs.StringVar(&capTag, "cap", "core", "capability tag")
+		fs.StringVar((*string)(&req.DedupeKey), "dedupe", "", "idempotency dedupe key")
+		fs.StringVar((*string)(&req.Kind), "kind", "implement", "implement | verify | tiebreak")
+		fs.StringVar((*string)(&req.Capability), "cap", "core", "capability tag")
 		fs.StringVar(&prefer, "prefer", "", "preferred family ID")
 		fs.StringVar(&excludes, "exclude", "", "comma-separated excluded family IDs")
 		fs.StringVar(&writes, "write", "", "comma-separated write_scope entries")
 		fs.StringVar(&reads, "read", "", "comma-separated read_scope entries")
-		fs.IntVar(&cod, "cod", 10, "WSJF cost_of_delay (>= 0)")
-		fs.IntVar(&dur, "dur", 1, "WSJF duration_est (>= 1)")
-		fs.IntVar(&maxRounds, "max-rounds", 0, "max_rounds (0 = config default)")
+		fs.IntVar(&req.Priority.CostOfDelay, "cod", 10, "WSJF cost_of_delay (>= 0)")
+		fs.IntVar(&req.Priority.DurationEst, "dur", 1, "WSJF duration_est (>= 1)")
+		fs.IntVar(&req.MaxRounds, "max-rounds", 0, "max_rounds (0 = config default)")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	req, err := buildDelegateRequest(id, stmID, actor, parent, dedupe, kind, capTag, prefer, excludes, writes, reads, cod, dur, maxRounds)
-	if err != nil {
-		return p.usageErr(err.Error(), "Check --id, --stm, --actor, --kind, --write, and --read flags.")
+	const flagHint = "Check --id, --stm, --actor, --kind, --write, and --read flags."
+	if req.ID == "" || req.Stm == "" || req.Actor == "" || req.DedupeKey == "" {
+		return p.usageErr("--id, --stm, --actor, and --dedupe are required", flagHint)
+	}
+	var err error
+	if req.WriteScope, err = parseScopeList(writes); err != nil {
+		return p.usageErr(err.Error(), flagHint)
+	}
+	if req.ReadScope, err = parseScopeList(reads); err != nil {
+		return p.usageErr(err.Error(), flagHint)
+	}
+	req.ExcludeFamilies = parseFamilyList(excludes)
+	if parent != "" {
+		req.ParentID = new(model.HandoffID(parent))
+	}
+	if prefer != "" {
+		req.PreferFamily = new(model.FamilyID(prefer))
 	}
 	b, _, err := openBus(opts)
 	if err != nil {
@@ -75,45 +89,6 @@ func cmdDelegate(ctx context.Context, opts globalOpts, args []string) int {
 	}
 	return p.ok(h, fmt.Sprintf("delegated %s (%s/%s, status=%s)", h.ID, h.Kind, h.Capability, h.Status),
 		"kvasir status")
-}
-
-func buildDelegateRequest(
-	id, stmID, actor, parent, dedupe, kind, capTag, prefer, excludes, writes, reads string,
-	cod, dur, maxRounds int,
-) (bus.DelegateRequest, error) {
-	if id == "" || stmID == "" || actor == "" || dedupe == "" {
-		return bus.DelegateRequest{}, errors.New("--id, --stm, --actor, and --dedupe are required")
-	}
-	wScopes, err := parseScopeList(writes)
-	if err != nil {
-		return bus.DelegateRequest{}, err
-	}
-	rScopes, err := parseScopeList(reads)
-	if err != nil {
-		return bus.DelegateRequest{}, err
-	}
-	req := bus.DelegateRequest{
-		ID:              model.HandoffID(id),
-		Stm:             model.StimulusID(stmID),
-		Actor:           model.FamilyID(actor),
-		DedupeKey:       model.DedupeKey(dedupe),
-		Kind:            model.HandoffKind(kind),
-		Capability:      model.Capability(capTag),
-		ExcludeFamilies: parseFamilyList(excludes),
-		WriteScope:      wScopes,
-		ReadScope:       rScopes,
-		Priority:        model.Priority{CostOfDelay: cod, DurationEst: dur},
-		MaxRounds:       maxRounds,
-	}
-	if parent != "" {
-		pid := model.HandoffID(parent)
-		req.ParentID = &pid
-	}
-	if prefer != "" {
-		pf := model.FamilyID(prefer)
-		req.PreferFamily = &pf
-	}
-	return req, nil
 }
 
 func cmdClaim(ctx context.Context, opts globalOpts, args []string) int {
@@ -171,14 +146,14 @@ func cmdRenew(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
-	var id, actor, commit, fidelity, permanence, verdict, findingsJSON string
+	var req bus.DeliverRequest
+	var verdict, findingsJSON string
 	var check *string
-	var epoch uint64
 	if !parseSubFlags(opts, "deliver", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&id, "id", "", "handoff ID")
-		fs.StringVar(&actor, "actor", "", "holder family ID")
-		fs.Uint64Var(&epoch, "epoch", 0, "claim_epoch")
-		fs.StringVar(&commit, "commit", "", "delivered git commit hash")
+		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
+		fs.StringVar((*string)(&req.Actor), "actor", "", "holder family ID")
+		fs.Uint64Var((*uint64)(&req.Epoch), "epoch", 0, "claim_epoch")
+		fs.StringVar((*string)(&req.DeliveredCommit), "commit", "", "delivered git commit hash")
 		fs.Func("check", "require a matching passed check receipt", func(value string) error {
 			if check != nil || value == "" {
 				return errors.New("expected one check ID")
@@ -186,16 +161,15 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 			check = &value
 			return nil
 		})
-		fs.StringVar(&fidelity, "fidelity", "", "required: none | read | reproduced | live")
-		fs.StringVar(&permanence, "permanence", "", "required: none | manual | automated | runtime")
+		fs.StringVar((*string)(&req.Evidence.Fidelity), "fidelity", "", "required: none | read | reproduced | live")
+		fs.StringVar((*string)(&req.Evidence.Permanence), "permanence", "", "required: none | manual | automated | runtime")
 		fs.StringVar(&verdict, "verdict", "", "approve | reject (verify/tiebreak only)")
 		fs.StringVar(&findingsJSON, "findings", "[]", "JSON array of findings")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	req, err := buildDeliverRequest(id, actor, commit, fidelity, permanence, verdict, findingsJSON, epoch)
-	if err != nil {
+	if err := completeDeliverRequest(&req, verdict, findingsJSON); err != nil {
 		return p.usageErr(err.Error(), "Check --id, --actor, --commit, --fidelity, --permanence, and --findings.")
 	}
 	b, ga, err := openBus(opts)
@@ -220,41 +194,29 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 		"kvasir status")
 }
 
-func buildDeliverRequest(id, actor, commit, fidelity, permanence, verdict, findingsJSON string, epoch uint64) (bus.DeliverRequest, error) {
-	if id == "" || actor == "" || commit == "" {
-		return bus.DeliverRequest{}, errors.New("--id, --actor, and --commit are required")
+func completeDeliverRequest(req *bus.DeliverRequest, verdict, findingsJSON string) error {
+	if req.ID == "" || req.Actor == "" || req.DeliveredCommit == "" {
+		return errors.New("--id, --actor, and --commit are required")
 	}
 	// Evidence must be stated explicitly: a silent default would record a strength
 	// of evidence that nobody claimed.
-	if fidelity == "" || permanence == "" {
-		return bus.DeliverRequest{}, errors.New("--fidelity and --permanence are required; state the evidence you actually have")
+	ev := req.Evidence
+	if ev.Fidelity == "" || ev.Permanence == "" {
+		return errors.New("--fidelity and --permanence are required; state the evidence you actually have")
 	}
-	if !model.Fidelity(fidelity).Valid() {
-		return bus.DeliverRequest{}, fmt.Errorf("invalid --fidelity %q (want none | read | reproduced | live)", fidelity)
+	if !ev.Fidelity.Valid() {
+		return fmt.Errorf("invalid --fidelity %q (want none | read | reproduced | live)", ev.Fidelity)
 	}
-	if !model.Permanence(permanence).Valid() {
-		return bus.DeliverRequest{}, fmt.Errorf("invalid --permanence %q (want none | manual | automated | runtime)", permanence)
+	if !ev.Permanence.Valid() {
+		return fmt.Errorf("invalid --permanence %q (want none | manual | automated | runtime)", ev.Permanence)
 	}
-	var findings []model.Finding
-	if err := json.Unmarshal([]byte(findingsJSON), &findings); err != nil {
-		return bus.DeliverRequest{}, fmt.Errorf("invalid --findings JSON: %w", err)
-	}
-	req := bus.DeliverRequest{
-		ID:              model.HandoffID(id),
-		Actor:           model.FamilyID(actor),
-		Epoch:           model.ClaimEpoch(epoch),
-		DeliveredCommit: model.CommitHash(commit),
-		Evidence: model.Evidence{
-			Fidelity:   model.Fidelity(fidelity),
-			Permanence: model.Permanence(permanence),
-		},
-		Findings: findings,
+	if err := json.Unmarshal([]byte(findingsJSON), &req.Findings); err != nil {
+		return fmt.Errorf("invalid --findings JSON: %w", err)
 	}
 	if verdict != "" {
-		v := model.Verdict(verdict)
-		req.Verdict = &v
+		req.Verdict = new(model.Verdict(verdict))
 	}
-	return req, nil
+	return nil
 }
 
 func cmdRelease(ctx context.Context, opts globalOpts, args []string) int {

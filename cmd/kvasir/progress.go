@@ -14,6 +14,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
+	"github.com/razvan-grq/kvasir/internal/watch"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
@@ -643,7 +644,7 @@ func landOwnerBlocker(env *inspectEnv, stm model.Stimulus, next string) *blocker
 		return ownerDiagnosticBlocker(stm, model.Handoff{}, rec, next)
 	}
 	if lc := env.launchers[stm.Owner]; checkLauncher && lc.missingBin != "" {
-		return markMissingLauncher(stm.Owner, string(session.RoleOwner), stm.ID, "", 0, 0, lc, nil)
+		return markMissingLauncher(watch.LaunchTarget{Family: stm.Owner, Stm: stm.ID}, string(session.RoleOwner), lc, nil)
 	}
 	return nil
 }
@@ -657,7 +658,7 @@ func populateEmptyActiveStimulus(env *inspectEnv, stm model.Stimulus, sp *stimul
 	}
 	if env.snap.Bus.Mode != model.ModeIncident && env.cfgErr == nil {
 		if lc := env.launchers[stm.Owner]; lc.missingBin != "" {
-			b := markMissingLauncher(stm.Owner, string(session.RoleOwner), stm.ID, "", 0, 0, lc, nil)
+			b := markMissingLauncher(watch.LaunchTarget{Family: stm.Owner, Stm: stm.ID}, string(session.RoleOwner), lc, nil)
 			sp.State = stateBlocked
 			sp.Blocker = "missing_launcher"
 			sp.NextAction = b.NextAction

@@ -60,40 +60,22 @@ func liveOrZero(pid int) int {
 	return 0
 }
 
-func findLatestWorkerDiagnostic(
-	diags []diagRecord,
-	fam model.FamilyID,
-	stm model.StimulusID,
-	hid model.HandoffID,
-	round int,
-	epoch model.ClaimEpoch,
-) (diagRecord, bool) {
+func findLatestWorkerDiagnostic(diags []diagRecord, fam model.FamilyID, h model.Handoff) (diagRecord, bool) {
 	for i := range diags {
 		d := &diags[i].diag
-		if d.Role == session.RoleOwner || d.Family != fam || d.Stm != stm || d.HandoffID != hid {
-			continue
-		}
-		if (d.Round == 0 || d.Round == round) && d.Epoch == epoch {
+		if d.Role != session.RoleOwner && d.Family == fam && d.Stm == h.Stm && d.HandoffID == h.ID &&
+			(d.Round == 0 || d.Round == h.Round) && d.Epoch == h.ClaimEpoch {
 			return diags[i], true
 		}
 	}
 	return diagRecord{}, false
 }
 
-func findLatestOwnerReviewDiagnostic(
-	diags []diagRecord,
-	owner model.FamilyID,
-	stm model.StimulusID,
-	revID model.HandoffID,
-	round int,
-	epoch model.ClaimEpoch,
-) (diagRecord, bool) {
+func findLatestOwnerReviewDiagnostic(diags []diagRecord, owner model.FamilyID, rev model.Handoff) (diagRecord, bool) {
 	for i := range diags {
 		d := &diags[i].diag
-		if d.Role != session.RoleOwner || d.Family != owner || d.Stm != stm || d.HandoffID != revID {
-			continue
-		}
-		if d.Round == round && d.Epoch == epoch {
+		if d.Role == session.RoleOwner && d.Family == owner && d.Stm == rev.Stm && d.HandoffID == rev.ID &&
+			d.Round == rev.Round && d.Epoch == rev.ClaimEpoch {
 			return diags[i], true
 		}
 	}
@@ -288,11 +270,11 @@ func (r *roContextReader) checkAssignmentBrief(stm model.StimulusID, id model.Ha
 	return err
 }
 
-func (r *roContextReader) hasReport(stm model.StimulusID, id model.HandoffID, round int, epoch model.ClaimEpoch, commit model.CommitHash) bool {
+func (r *roContextReader) hasReport(h model.Handoff, commit model.CommitHash) bool {
 	if r.store == nil {
 		return false
 	}
-	_, err := r.store.MatchAcceptedReport(stm, id, round, epoch, commit)
+	_, err := r.store.MatchAcceptedReport(brief.ReportKey(h, commit))
 	return err == nil
 }
 

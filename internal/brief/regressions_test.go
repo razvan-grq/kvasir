@@ -83,22 +83,22 @@ func TestVerifyReportAgainstBus(t *testing.T) {
 			{ID: "H-REJ", Stm: "STM-1", Kind: model.KindVerify, Status: model.HandoffSettled, Round: 1, ClaimEpoch: 2, DeliveredCommit: &c2, Verdict: &rej},
 		},
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-NONE", 1, 1, c1, false); err == nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-NONE", Round: 1, Epoch: 1, Commit: c1}, false); err == nil {
 		t.Fatal("GR-48: undelegated handoff must be rejected")
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-READY", 1, 1, c1, false); err == nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-READY", Round: 1, Epoch: 1, Commit: c1}, false); err == nil {
 		t.Fatal("GR-48: unaccepted ready handoff must be rejected")
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-DELIV", 1, 1, c1, false); err != nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-DELIV", Round: 1, Epoch: 1, Commit: c1}, false); err != nil {
 		t.Fatalf("GR-48: matching delivered tuple should pass: %v", err)
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-DELIV", 1, 2, c1, false); err == nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-DELIV", Round: 1, Epoch: 2, Commit: c1}, false); err == nil {
 		t.Fatal("GR-48: superseded epoch must be rejected")
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-REJ", 1, 2, c2, false); err == nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-REJ", Round: 1, Epoch: 2, Commit: c2}, false); err == nil {
 		t.Fatal("settled rejection matched without permission")
 	}
-	if err := brief.VerifyReportAgainstBus(snap, "STM-1", "H-REJ", 1, 2, c2, true); err != nil {
+	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-REJ", Round: 1, Epoch: 2, Commit: c2}, true); err != nil {
 		t.Fatalf("GR-48: prior rejecting review should pass when allowPriorRejection=true: %v", err)
 	}
 }
