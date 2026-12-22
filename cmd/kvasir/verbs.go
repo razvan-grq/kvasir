@@ -297,33 +297,6 @@ func cmdRework(ctx context.Context, opts globalOpts, args []string) int {
 	return p.ok(h, fmt.Sprintf("reworked %s (round=%d, status=%s)", h.ID, h.Round, h.Status), "")
 }
 
-func cmdSettle(ctx context.Context, opts globalOpts, args []string) int {
-	var id, actor string
-	if !parseSubFlags(opts, "settle", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&id, "id", "", "handoff ID")
-		fs.StringVar(&actor, "actor", "", "stimulus owner family ID")
-	}) {
-		return bus.ExitUsage
-	}
-	p := newPrinter(opts)
-	if id == "" || actor == "" {
-		return p.usageErr("--id and --actor are required", "Example: kvasir settle --id H-0001 --actor claude")
-	}
-	b, _, err := openBus(opts)
-	if err != nil {
-		return p.fail(err, "")
-	}
-	defer func() { _ = b.Close() }()
-	h, base, err := b.SettleWithBase(ctx, model.HandoffID(id), model.FamilyID(actor))
-	if err != nil {
-		return p.fail(err, "")
-	}
-	if h.Status == model.HandoffDelivered && h.FailedSettleHead != nil {
-		return p.integrationFailure(h, fmt.Sprintf("integration failed at head %s. %s was not settled (status %s).", base, h.ID, h.Status))
-	}
-	return p.ok(h, fmt.Sprintf("settle %s -> %s", h.ID, h.Status), "kvasir status")
-}
-
 func cmdLand(ctx context.Context, opts globalOpts, args []string) int {
 	var stmID, actor string
 	if !parseSubFlags(opts, "land", args, func(fs *flag.FlagSet) {
@@ -341,14 +314,14 @@ func cmdLand(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	stm, failedHead, err := b.LandWithFailedHead(ctx, model.StimulusID(stmID), model.FamilyID(actor))
+	h, err := b.Land(ctx, model.StimulusID(stmID), model.FamilyID(actor))
 	if err != nil {
 		return p.fail(err, "")
 	}
-	if failedHead != "" {
-		return p.integrationFailure(stm, fmt.Sprintf("integration failed at head %s. %s was not landed (status %s).", failedHead, stm.ID, stm.Status))
+	if h.FailedLandBase != nil {
+		return p.integrationFailure(h, fmt.Sprintf("integration failed on target commit %s. %s was not landed (%s is still %s).", *h.FailedLandBase, stmID, h.ID, h.Status))
 	}
-	return p.ok(stm, fmt.Sprintf("land %s -> %s", stm.ID, stm.Status), "kvasir status")
+	return p.ok(h, fmt.Sprintf("land %s -> %s", stmID, h.Status), "kvasir status")
 }
 
 func cmdEscalate(ctx context.Context, opts globalOpts, args []string) int {

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install as RUN/bin/integration-focused next to the scoped-lint wrappers.
 # Kvasir runs it in the integration worktree with exact top-level Go test names:
-# integration-focused TestOwnerCrashAfterRedIntegration TestHungWakeRetriesAreBounded
+# integration-focused TestOwnerCrashAfterFailedLand TestHungWakeRetriesAreBounded
 # It lints everything, compiles all cmd and internal tests and runs only those named.
 # Run the complete CI suite on the exact combined commit before promotion.
 set -eu

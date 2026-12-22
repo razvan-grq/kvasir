@@ -26,9 +26,6 @@ func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
 	commit := commitHelloFix(t, wt)
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
-	wantLanded := gitOut(t, dir, "rev-parse", "refs/heads/kvasir/STM-1/integration")
-	_ = commit
 
 	// 1. Clean primary checkout holding main -> refused, unchanged.
 	oldMain := gitOut(t, dir, "rev-parse", "refs/heads/main")
@@ -59,8 +56,8 @@ func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
 	// 3. Free main in linked worktree (switch to unrelated branch), retry same land -> succeeds!
 	gitOut(t, linked, "checkout", "-q", "-b", "work/unrelated")
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
-	if got := gitOut(t, dir, "rev-parse", "refs/heads/main"); got != wantLanded {
-		t.Fatalf("expected landed main=%s, got %s", wantLanded, got)
+	if got := gitOut(t, dir, "rev-parse", "refs/heads/main^1", "refs/heads/main^2"); got != oldMain+"\n"+commit {
+		t.Fatalf("expected main to merge %s into %s, got parents %s", commit, oldMain, got)
 	}
 	if got := gitOut(t, dir, "show", "refs/heads/main:hello.txt"); got != "v2" {
 		t.Fatalf("expected landed hello.txt=v2, got %q", got)
@@ -150,16 +147,14 @@ func TestLandRefusesOnSecondWorktreeInspection(t *testing.T) {
 	commit := commitHelloFix(t, wt)
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	oldMain := gitOut(t, dir, "rev-parse", "refs/heads/main")
-	wantLanded := gitOut(t, dir, "rev-parse", "refs/heads/kvasir/STM-1/integration")
 	gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
 
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"second", "attach", "late"} {
+	for _, mode := range []string{"second", "late"} {
 		t.Run(mode, func(t *testing.T) {
 			runLandWithGitWrapper(t, dir, base, realGit, mode, oldMain)
 		})
@@ -168,8 +163,8 @@ func TestLandRefusesOnSecondWorktreeInspection(t *testing.T) {
 		}
 	}
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
-	if got := gitOut(t, dir, "rev-parse", "refs/heads/main"); got != wantLanded {
-		t.Fatalf("expected landed main=%s, got %s", wantLanded, got)
+	if got := gitOut(t, dir, "rev-parse", "refs/heads/main^1", "refs/heads/main^2"); got != oldMain+"\n"+commit {
+		t.Fatalf("expected main to merge %s into %s, got parents %s", commit, oldMain, got)
 	}
 	assertJSONOK(t, mustRunOK(t, base, "doctor"))
 }
@@ -187,7 +182,6 @@ for arg in "$@"; do
       n=$(wc -l < "$REC/list" | tr -d ' ')
       case "$MODE:$n" in
         second:2) echo 'injected second failure' >&2; exit 1;;
-        attach:2) "$REAL" -C "$REPO" switch -q main || exit 99;;
         late:2)
           if grep -q '"pending_head":{' "$REPO/.kvasir/stimuli/STM-1.json"; then
             "$REAL" -C "$REPO" switch -q main || exit 99

@@ -102,15 +102,8 @@ func findLatestCurrentOwnerDiagnostic(env *inspectEnv, stm model.Stimulus, h mod
 }
 
 func matchesOwnerDiagnostic(d *session.AttemptDiagnostic, stm model.Stimulus, h model.Handoff) bool {
-	if d.Role != session.RoleOwner || d.Family != stm.Owner || d.Stm != stm.ID {
-		return false
-	}
-	// Legacy successes and failures lacked a handoff. An incomplete
-	// decision with no handoff belongs to the land decision alone.
-	if d.HandoffID == "" && h.ID != "" {
-		return d.BusOutcome != "incomplete_owner_decision"
-	}
-	return d.HandoffID == h.ID && d.Round == h.Round && d.Epoch == h.ClaimEpoch
+	return d.Role == session.RoleOwner && d.Family == stm.Owner && d.Stm == stm.ID &&
+		d.HandoffID == h.ID && d.Round == h.Round && d.Epoch == h.ClaimEpoch
 }
 
 func readEventsSummary(data []byte) eventsSummary {
@@ -153,6 +146,7 @@ func wireToConfirmedAction(w model.Event) confirmedAction {
 		ToStatus:   string(deref(w.ToStatus)),
 		Verdict:    deref(w.Verdict),
 		Reason:     deref(w.Reason),
+		LandBase:   w.LandBase,
 	}
 	if w.TsNs > 0 {
 		act.Timestamp = time.Unix(0, w.TsNs).UTC().Format(time.RFC3339)

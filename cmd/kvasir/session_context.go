@@ -383,17 +383,16 @@ func wakeEventFromEnv() (watch.WakeEvent, error) {
 		return watch.WakeEvent{}, fmt.Errorf("KVASIR_EPOCH: %w", err)
 	}
 	return watch.WakeEvent{
-		Type:             watch.WakeType(os.Getenv("KVASIR_WAKE_TYPE")),
-		Family:           model.FamilyID(os.Getenv("KVASIR_FAMILY")),
-		Stm:              model.StimulusID(os.Getenv("KVASIR_STM")),
-		HandoffID:        model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
-		Kind:             model.HandoffKind(os.Getenv("KVASIR_HANDOFF_KIND")),
-		Capability:       model.Capability(os.Getenv("KVASIR_CAPABILITY")),
-		Round:            int(round),
-		Epoch:            model.ClaimEpoch(epoch),
-		FailedHead:       model.CommitHash(os.Getenv("KVASIR_FAILED_HEAD")),
-		FailedLandCommit: model.CommitHash(os.Getenv("KVASIR_FAILED_LAND_COMMIT")),
-		Reason:           os.Getenv("KVASIR_WAKE_REASON"),
+		Type:           watch.WakeType(os.Getenv("KVASIR_WAKE_TYPE")),
+		Family:         model.FamilyID(os.Getenv("KVASIR_FAMILY")),
+		Stm:            model.StimulusID(os.Getenv("KVASIR_STM")),
+		HandoffID:      model.HandoffID(os.Getenv("KVASIR_HANDOFF_ID")),
+		Kind:           model.HandoffKind(os.Getenv("KVASIR_HANDOFF_KIND")),
+		Capability:     model.Capability(os.Getenv("KVASIR_CAPABILITY")),
+		Round:          int(round),
+		Epoch:          model.ClaimEpoch(epoch),
+		FailedLandBase: model.CommitHash(os.Getenv("KVASIR_FAILED_LAND_BASE")),
+		Reason:         os.Getenv("KVASIR_WAKE_REASON"),
 	}, nil
 }
 

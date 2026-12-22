@@ -288,46 +288,21 @@ func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, bas
 	return nil
 }
 
-// UpdateRef updates a KV-05-allowed ref unconditionally to commit.
-func (g *GitAdapter) UpdateRef(ctx context.Context, ref string, commit model.CommitHash) error {
-	if err := g.validateAllowedRef(ref); err != nil {
-		return err
-	}
-	_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(commit))
-	if err != nil {
-		return fmt.Errorf("git update-ref %s: %w", ref, err)
-	}
-	return nil
-}
-
 // CASUpdateRef atomically advances a KV-05-allowed ref from expected to next.
 // For the configured target branch, it refuses if any worktree currently has that exact ref checked out.
 func (g *GitAdapter) CASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) error {
-	update, err := g.PrepareCASUpdateRef(ctx, ref, expected, next)
-	if err != nil {
+	if err := g.validateAllowedRef(ref); err != nil {
 		return err
 	}
-	return update()
-}
-
-// PrepareCASUpdateRef defers the final target inspection until the locked update (KV-03).
-func (g *GitAdapter) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
-	if err := g.validateAllowedRef(ref); err != nil {
-		return nil, err
+	if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
+		if err := g.requireRefFree(ctx, ref); err != nil {
+			return err
+		}
 	}
-	return func() error {
-		if g.targetBranch != "" && ref == headsRefPrefix+g.targetBranch {
-			if err := g.requireRefFree(ctx, ref); err != nil {
-				return err
-			}
-		}
-
-		_, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected))
-		if err != nil {
-			return fmt.Errorf("git cas update-ref %s: %w", ref, err)
-		}
-		return nil
-	}, nil
+	if _, err := g.runGit(ctx, g.repoDir, "update-ref", "--", ref, string(next), string(expected)); err != nil {
+		return fmt.Errorf("git cas update-ref %s: %w", ref, err)
+	}
+	return nil
 }
 
 // WorktreesWithRef returns paths of all git worktrees whose HEAD is attached to the exact full ref

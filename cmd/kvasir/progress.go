@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -67,6 +65,7 @@ type confirmedAction struct {
 	ToStatus   string            `json:"to_status,omitzero"`
 	Verdict    model.Verdict     `json:"verdict,omitzero"`
 	Reason     string            `json:"reason,omitzero"`
+	LandBase   model.CommitHash  `json:"land_base,omitzero"`
 }
 
 type actorAssignment struct {
@@ -96,21 +95,18 @@ type blockerDetail struct {
 }
 
 type stimulusProgress struct {
-	ID                model.StimulusID     `json:"id"`
-	Owner             model.FamilyID       `json:"owner"`
-	Status            model.StimulusStatus `json:"status"`
-	State             progressState        `json:"state"`
-	IntegrationBranch string               `json:"integration_branch,omitzero"`
-	TestedCommit      model.CommitHash     `json:"tested_commit,omitzero"`
-	LandingBranch     string               `json:"landing_branch,omitzero"`
-	LandingCommit     model.CommitHash     `json:"landing_commit,omitzero"`
-	FailedLandCommit  model.CommitHash     `json:"failed_land_commit,omitzero"`
-	InspectDiff       string               `json:"inspect_diff,omitzero"`
-	LastAction        *confirmedAction     `json:"last_action"`
-	LastDecision      string               `json:"last_decision,omitzero"`
-	Responsible       *actorAssignment     `json:"responsible"`
-	Blocker           string               `json:"blocker,omitzero"`
-	NextAction        string               `json:"next_action,omitzero"`
+	ID            model.StimulusID     `json:"id"`
+	Owner         model.FamilyID       `json:"owner"`
+	Status        model.StimulusStatus `json:"status"`
+	State         progressState        `json:"state"`
+	LandingBranch string               `json:"landing_branch,omitzero"`
+	LandingCommit model.CommitHash     `json:"landing_commit,omitzero"`
+	InspectDiff   string               `json:"inspect_diff,omitzero"`
+	LastAction    *confirmedAction     `json:"last_action"`
+	LastDecision  string               `json:"last_decision,omitzero"`
+	Responsible   *actorAssignment     `json:"responsible"`
+	Blocker       string               `json:"blocker,omitzero"`
+	NextAction    string               `json:"next_action,omitzero"`
 }
 
 type handoffProgress struct {
@@ -207,8 +203,7 @@ REPORTED STATES
   running   Live tracked active_pid or child_pid in .kvasir/sessions/registry.json owns the turn.
   waiting   Work is queued on a healthy boundary with a runnable wake_cmd and no failure record.
   blocked   Evidence shows work cannot advance automatically (missing_launcher, incomplete_owner_decision,
-            incomplete_turn, context_missing, failed_settle, failed_land, target_branch_checked_out,
-            integration_head_unverified, handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident,
+            incomplete_turn, context_missing, failed_land, target_branch_checked_out, handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident,
             or invalid_config).
   unknown   A handoff is claimed with an unexpired lease, no live tracked session PID, and no failure
             diagnostic (e.g. manual claim or untracked runner), or post-turn check failed.
@@ -267,9 +262,6 @@ func buildStatusView(ctx context.Context, repoDir string, trace []byte, ga *work
 	if targetHolders == nil {
 		targetHolders = []string{}
 	}
-	if ga != nil {
-		snap.ObserveIntegrationHeads(ctx, ga)
-	}
 	evSum := readEventsSummary(trace)
 	sessions, diags := readSessionsReadOnly(cleanRepo)
 	ctxReader := openROContext(cleanRepo)
@@ -294,7 +286,7 @@ func buildStatusView(ctx context.Context, repoDir string, trace []byte, ga *work
 	}
 	return statusView{
 		Snapshot:          snap,
-		Progress:          deriveStatusProgress(ctx, ga, env),
+		Progress:          deriveStatusProgress(env),
 		RetainedWorktrees: retainedWorktrees(ga, snap.Handoffs),
 	}
 }
@@ -338,7 +330,7 @@ func mapStimuliByID(list []model.Stimulus) map[model.StimulusID]model.Stimulus {
 	return m
 }
 
-func deriveStatusProgress(ctx context.Context, ga *worktree.GitAdapter, env *inspectEnv) statusProgress {
+func deriveStatusProgress(env *inspectEnv) statusProgress {
 	blockers := collectGlobalBlockers(env)
 	sortedHandoffs := sortedHandoffsCopy(env.snap.Handoffs)
 	hProgress := make([]handoffProgress, 0, len(sortedHandoffs))
@@ -356,7 +348,7 @@ func deriveStatusProgress(ctx context.Context, ga *worktree.GitAdapter, env *ins
 	sortedStimuli := sortedStimuliCopy(env.snap.Stimuli)
 	sProgress := make([]stimulusProgress, 0, len(sortedStimuli))
 	for i := range sortedStimuli {
-		sp, sb := deriveStimulusProgress(ctx, ga, env, sortedStimuli[i], hByStm[sortedStimuli[i].ID])
+		sp, sb := deriveStimulusProgress(env, sortedStimuli[i], hByStm[sortedStimuli[i].ID])
 		sProgress = append(sProgress, sp)
 		if sb != nil {
 			blockers = append(blockers, *sb)
@@ -455,18 +447,14 @@ func sortedHandoffsCopy(src []model.Handoff) []model.Handoff {
 }
 
 func deriveStimulusProgress(
-	ctx context.Context,
-	ga *worktree.GitAdapter,
 	env *inspectEnv,
 	stm model.Stimulus,
 	handoffs []handoffProgress,
 ) (stimulusProgress, *blockerDetail) {
 	sp := stimulusProgress{
-		ID:               stm.ID,
-		Owner:            stm.Owner,
-		Status:           stm.Status,
-		TestedCommit:     stm.TestedCommit,
-		FailedLandCommit: deref(stm.FailedLandCommit),
+		ID:     stm.ID,
+		Owner:  stm.Owner,
+		Status: stm.Status,
 	}
 	if ev, ok := env.events.byStm[stm.ID]; ok {
 		evCopy := ev
@@ -477,38 +465,28 @@ func deriveStimulusProgress(
 	}
 	switch stm.Status {
 	case model.StimulusSettled:
-		populateSettledStimulus(ctx, ga, env, stm, handoffs, &sp)
+		populateSettledStimulus(env, stm, handoffs, &sp)
 		return sp, nil
 	case model.StimulusEscalated:
 		return populateEscalatedStimulus(stm, &sp)
 	case model.StimulusActive:
-		sp.IntegrationBranch = "kvasir/" + string(stm.ID) + "/integration"
-		if stm.TestedCommit != "" && stm.TestedCommit != env.targetCommit && env.snap.Bus.TargetBranch != "" {
-			sp.InspectDiff = fmt.Sprintf("git -C %s diff refs/heads/%s...%s",
-				shellQuotePath(env.repoDir), env.snap.Bus.TargetBranch, stm.TestedCommit)
-		}
 		return populateActiveStimulus(env, stm, handoffs, &sp)
 	}
 	sp.State = stateUnknown
 	return sp, nil
 }
 
-func populateSettledStimulus(
-	ctx context.Context,
-	ga *worktree.GitAdapter,
-	env *inspectEnv,
-	stm model.Stimulus,
-	handoffs []handoffProgress,
-	sp *stimulusProgress,
-) {
+func populateSettledStimulus(env *inspectEnv, stm model.Stimulus, handoffs []handoffProgress, sp *stimulusProgress) {
 	sp.State = stateSettled
 	sp.LandingBranch = env.snap.Bus.TargetBranch
-	sp.LandingCommit = resolveLandingCommit(ctx, ga, env.repoDir, env.snap.Bus.TargetBranch, env.targetCommit, stm.TestedCommit)
-	if len(handoffs) > 0 && handoffs[0].BaseCommit != "" && sp.LandingCommit != "" {
-		sp.InspectDiff = fmt.Sprintf("git -C %s diff %s..%s",
-			shellQuotePath(env.repoDir), handoffs[0].BaseCommit, sp.LandingCommit)
-	} else if sp.LandingCommit != "" {
-		sp.InspectDiff = fmt.Sprintf("git -C %s show --stat %s", shellQuotePath(env.repoDir), sp.LandingCommit)
+	sp.LandingCommit = deref(stm.LandedCommit)
+	// The target head that the land started from leaves out other stimuli.
+	base := env.events.byStm[stm.ID].LandBase
+	if base == "" && len(handoffs) > 0 {
+		base = handoffs[0].BaseCommit // crash recovery does not know the land base
+	}
+	if base != "" {
+		sp.InspectDiff = fmt.Sprintf("git -C %s diff %s..%s", shellQuotePath(env.repoDir), base, sp.LandingCommit)
 	}
 	sp.NextAction = "Check conformance with: kvasir doctor"
 }
@@ -536,117 +514,12 @@ func populateActiveStimulus(
 	handoffs []handoffProgress,
 	sp *stimulusProgress,
 ) (stimulusProgress, *blockerDetail) {
-	if isStimulusLandReady(stm, env.snap.Handoffs) {
-		b := populateLandReadyStimulus(env, stm, sp)
-		return *sp, b
-	}
 	if len(handoffs) == 0 {
 		b := populateEmptyActiveStimulus(env, stm, sp)
 		return *sp, b
 	}
 	rollupStimulusFromHandoffs(stm, handoffs, sp)
 	return *sp, nil
-}
-
-func isStimulusLandReady(stm model.Stimulus, all []model.Handoff) bool {
-	hasSettledImpl := false
-	for i := range all {
-		h := &all[i]
-		if h.Stm != stm.ID {
-			continue
-		}
-		if h.Status.IsActive() || h.Status == model.HandoffDLQ {
-			return false
-		}
-		if h.Kind == model.KindImplement && h.Status == model.HandoffSettled {
-			hasSettledImpl = true
-		}
-	}
-	return hasSettledImpl
-}
-
-func populateLandReadyStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
-	sp.Responsible = &actorAssignment{Family: stm.Owner, Role: string(session.RoleOwner), Stm: stm.ID}
-	if entry, ok := findOwnerSession(env.sessions, stm.Owner, stm.ID); ok && entryIsLive(entry) {
-		sp.State = stateRunning
-		sp.NextAction = "Monitor live owner land session with: kvasir session list"
-		return nil
-	}
-	switch env.snap.LandState(stm) {
-	case model.LandFailed:
-		return blockFailedLand(env, stm, sp)
-	case model.LandHeadUnverified:
-		return blockUnverifiedHead(env, stm, sp)
-	case model.LandEligible:
-	}
-	if len(env.targetHolders) > 0 {
-		holder := env.targetHolders[0]
-		return blockLand(stm, sp, "target_branch_checked_out",
-			fmt.Sprintf("target branch %s is checked out in worktree %s", env.snap.Bus.TargetBranch, holder),
-			fmt.Sprintf("Detach target branch %s in %s (git -C %s checkout --detach) then run: kvasir land --stm %s --actor %s",
-				env.snap.Bus.TargetBranch, holder, shellQuotePath(holder), stm.ID, stm.Owner))
-	}
-	sp.NextAction = fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
-	if b := landOwnerBlocker(env, stm, sp.NextAction); b != nil {
-		sp.State = stateBlocked
-		sp.Blocker = b.Kind
-		sp.NextAction = b.NextAction
-		return b
-	}
-	sp.State = stateWaiting
-	return nil
-}
-
-func blockFailedLand(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
-	failed := *stm.FailedLandCommit
-	return blockLand(stm, sp, "failed_land",
-		fmt.Sprintf("prior land of %s failed at integration commit %s", stm.ID, failed),
-		fmt.Sprintf("Do not retry land at %s. Inspect what the failed merge added with: git -C %s diff %s..%s. Delegate a corrective slice or escalate with: kvasir escalate --stm %s --actor %s",
-			failed, shellQuotePath(env.repoDir), stm.TestedCommit, failed, stm.ID, stm.Owner))
-}
-
-// blockUnverifiedHead covers a missing, unreadable or unrecorded integration head. A settle or
-// land that finishes between the bus and ref reads can cause it once, so ask for a second look.
-func blockUnverifiedHead(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
-	head := env.snap.IntegrationHead(stm)
-	summary := fmt.Sprintf("integration head %s of %s is neither its tested commit nor a current failed land", head.Commit, stm.ID)
-	if head.Err != nil {
-		summary = fmt.Sprintf("integration head of %s cannot be read: %v", stm.ID, head.Err)
-	}
-	return blockLand(stm, sp, "integration_head_unverified", summary,
-		fmt.Sprintf("Do not land. Repeat kvasir status, and if this persists inspect: git -C %s log -1 refs/heads/%s",
-			shellQuotePath(env.repoDir), sp.IntegrationBranch))
-}
-
-func blockLand(stm model.Stimulus, sp *stimulusProgress, kind, summary, next string) *blockerDetail {
-	sp.State = stateBlocked
-	sp.Blocker = kind
-	sp.NextAction = next
-	return &blockerDetail{
-		Kind:       kind,
-		Code:       "KV-19",
-		Family:     stm.Owner,
-		Role:       string(session.RoleOwner),
-		Stm:        stm.ID,
-		Summary:    summary,
-		NextAction: next,
-	}
-}
-
-func landOwnerBlocker(env *inspectEnv, stm model.Stimulus, next string) *blockerDetail {
-	checkLauncher := env.snap.Bus.Mode != model.ModeIncident && env.cfgErr == nil
-	if checkLauncher {
-		if b := landLaunchBlocker(env, stm); b != nil {
-			return b
-		}
-	}
-	if rec, ok := findLatestCurrentOwnerDiagnostic(env, stm, model.Handoff{}); ok {
-		return ownerDiagnosticBlocker(stm, model.Handoff{}, rec, next)
-	}
-	if lc := env.launchers[stm.Owner]; checkLauncher && lc.missingBin != "" {
-		return markMissingLauncher(watch.LaunchTarget{Family: stm.Owner, Stm: stm.ID}, string(session.RoleOwner), lc, nil)
-	}
-	return nil
 }
 
 func populateEmptyActiveStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) *blockerDetail {
@@ -666,7 +539,7 @@ func populateEmptyActiveStimulus(env *inspectEnv, stm model.Stimulus, sp *stimul
 		}
 	}
 	sp.State = stateWaiting
-	sp.NextAction = fmt.Sprintf("Publish source/brief and delegate first slice: kvasir delegate --stm %s --id H-0001 --dedupe d1 --kind implement --cap core --write <path> --actor %s",
+	sp.NextAction = fmt.Sprintf("Publish source/brief and delegate the slice: kvasir delegate --stm %s --id H-0001 --dedupe d1 --kind implement --cap core --write <path> --actor %s",
 		stm.ID, stm.Owner)
 	return nil
 }
@@ -829,57 +702,6 @@ func summarizeSettledProgress(env *inspectEnv, stimuli []stimulusProgress) (*act
 		summary += fmt.Sprintf(" (current target head %s)", env.targetCommit)
 	}
 	return nil, next, summary
-}
-
-func resolveLandingCommit(
-	ctx context.Context,
-	ga *worktree.GitAdapter,
-	repoDir string,
-	targetBranch string,
-	targetCommit model.CommitHash,
-	testedCommit model.CommitHash,
-) model.CommitHash {
-	if testedCommit == "" || targetCommit == testedCommit {
-		return testedCommit
-	}
-	if ga == nil {
-		return ""
-	}
-	if ok, err := ga.IsAncestor(ctx, testedCommit, targetCommit); err != nil || !ok {
-		return ""
-	}
-	// KV-19 leaves tested_commit at the integration tip. A sync landing
-	// advances the target from the merge's SECOND parent. Topology alone
-	// cannot distinguish that from an unrelated later merge.
-	cmd := exec.CommandContext(ctx, "git", "-C", repoDir, "reflog", "show", "--format=%H %P", "refs/heads/"+targetBranch)
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return landingFromReflog(string(out), testedCommit)
-}
-
-func landingFromReflog(log string, testedCommit model.CommitHash) model.CommitHash {
-	var candidate model.CommitHash
-	var previous string
-	for line := range strings.Lines(log) {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if fields[0] == string(testedCommit) {
-			return testedCommit
-		}
-		if candidate != "" && fields[0] == previous {
-			return candidate
-		}
-		candidate = ""
-		if len(fields) == 3 && fields[1] == string(testedCommit) {
-			candidate = model.CommitHash(fields[0])
-			previous = fields[2]
-		}
-	}
-	return ""
 }
 
 func allEligibleFamilies(h model.Handoff, cfg model.Config) []model.FamilyID {

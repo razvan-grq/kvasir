@@ -83,8 +83,6 @@ func writeStimuliSection(b *strings.Builder, stimuli []stimulusProgress, handoff
 		fmt.Fprintf(b, "\nstimulus %s status=%s state=%s owner=%s", sp.ID, sp.Status, sp.State, sp.Owner)
 		if sp.LandingBranch != "" {
 			fmt.Fprintf(b, "\n  landed: branch=%s commit=%s", sp.LandingBranch, cmp.Or(sp.LandingCommit, "unknown"))
-		} else if sp.IntegrationBranch != "" {
-			fmt.Fprintf(b, "\n  integration: branch=%s tested_commit=%s", sp.IntegrationBranch, sp.TestedCommit)
 		}
 		if sp.LastDecision != "" {
 			fmt.Fprintf(b, "\n  last_decision: %s", sp.LastDecision)

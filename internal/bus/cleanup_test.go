@@ -22,7 +22,7 @@ func (g *cleanupProbe) DeleteRef(_ context.Context, ref string, _ model.CommitHa
 	return nil
 }
 
-func TestSettleCleansEveryEpoch(t *testing.T) {
+func TestLandCleansEveryEpoch(t *testing.T) {
 	b, clock, g := openProbeBus(t)
 	ctx := t.Context()
 	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
@@ -46,7 +46,7 @@ func TestSettleCleansEveryEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Settle(ctx, h.ID, "claude"); err != nil {
+	if _, err := b.Land(ctx, h.Stm, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if len(git.removed) != 2 || len(git.deleted) != 2 {

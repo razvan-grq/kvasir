@@ -21,6 +21,7 @@ type traceState struct {
 	epochs      map[model.HandoffID]model.ClaimEpoch
 	handoffs    map[model.HandoffID]model.EventStatus
 	stimuli     map[model.StimulusID]model.EventStatus
+	slices      map[model.StimulusID]model.HandoffID
 }
 
 // ValidateTrace replays an events.jsonl stream and enforces KV-25 conformance:
@@ -49,6 +50,7 @@ func replayTrace(r io.Reader) (*traceState, error) {
 		epochs:   make(map[model.HandoffID]model.ClaimEpoch),
 		handoffs: make(map[model.HandoffID]model.EventStatus),
 		stimuli:  make(map[model.StimulusID]model.EventStatus),
+		slices:   make(map[model.StimulusID]model.HandoffID),
 	}
 	for line := range strings.Lines(string(data)) {
 		trimmed := strings.TrimSpace(line)
@@ -123,11 +125,6 @@ func checkRequiredKeys(raw []byte, verb model.Verb) error {
 		return requireKeys(m, []string{"halt_confirmed", "reason"}, verb)
 	case model.VerbDeliver, model.VerbLand:
 		return requireKeys(m, deliveryEventKeys, verb)
-	case model.VerbSettle:
-		if err := requireKeys(m, deliveryEventKeys, verb); err != nil {
-			return err
-		}
-		return requireKeys(m, []string{"evidence_stale"}, verb)
 	case model.VerbOpen, model.VerbDelegate, model.VerbRenew, model.VerbRelease,
 		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbEscalate,
 		model.VerbHalt, model.VerbReset:
@@ -253,6 +250,12 @@ func (ts *traceState) recordDelegate(ev model.Event) error {
 	if ev.Stm == nil || ts.stimuli[*ev.Stm] != model.EventStatus(model.StimulusActive) {
 		return fmt.Errorf("seq %d: delegate requires active stimulus", ev.Seq)
 	}
+	if ev.Kind != nil && *ev.Kind == model.KindImplement {
+		if first, dup := ts.slices[*ev.Stm]; dup {
+			return fmt.Errorf("seq %d: second implement handoff %s in %s after %s", ev.Seq, *ev.HandoffID, *ev.Stm, first)
+		}
+		ts.slices[*ev.Stm] = *ev.HandoffID
+	}
 	ts.parents[*ev.HandoffID] = *ev.Stm
 	ts.handoffs[*ev.HandoffID] = *ev.ToStatus
 	return nil
@@ -262,7 +265,7 @@ func (ts *traceState) applyStatusUpdate(ev model.Event) error {
 	if ev.Verb == model.VerbHalt || ev.Verb == model.VerbResume {
 		return ts.applyModeUpdate(ev)
 	}
-	if isStimulusVerb(ev.Verb) && ev.Stm != nil {
+	if ev.Verb == model.VerbEscalate && ev.Stm != nil {
 		return ts.applyStimulusStatus(ev)
 	}
 	if isHandoffVerb(ev.Verb) && ev.HandoffID != nil {
@@ -299,6 +302,23 @@ func (ts *traceState) applyHandoffStatus(ev model.Event) error {
 		return fmt.Errorf("seq %d: handoff %s from_status=%s mismatches tracked %s", ev.Seq, *ev.HandoffID, *ev.FromStatus, prev)
 	}
 	ts.handoffs[*ev.HandoffID] = *ev.ToStatus
+	if ev.Verb == model.VerbLand {
+		return ts.applyLanding(ev)
+	}
+	return nil
+}
+
+// applyLanding settles the stimulus together with its implement handoff (KV-19).
+func (ts *traceState) applyLanding(ev model.Event) error {
+	if status := ts.stimuli[*ev.Stm]; status != model.EventStatus(model.StimulusActive) {
+		return fmt.Errorf("seq %d: land requires active stimulus %s (got %s)", ev.Seq, *ev.Stm, status)
+	}
+	if ts.slices[*ev.Stm] != *ev.HandoffID {
+		return fmt.Errorf("seq %d: land of %s, which is not the implement handoff of %s", ev.Seq, *ev.HandoffID, *ev.Stm)
+	}
+	if *ev.ToStatus == model.EventStatus(model.HandoffSettled) {
+		ts.stimuli[*ev.Stm] = model.EventStatus(model.StimulusSettled)
+	}
 	return nil
 }
 
@@ -310,16 +330,12 @@ func (ts *traceState) applyModeUpdate(ev model.Event) error {
 	return nil
 }
 
-func isStimulusVerb(v model.Verb) bool {
-	return v == model.VerbLand || v == model.VerbEscalate
-}
-
 func isHandoffVerb(v model.Verb) bool {
 	switch v {
 	case model.VerbClaim, model.VerbRenew, model.VerbDeliver, model.VerbRelease,
-		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbSettle:
+		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbLand:
 		return true
-	case model.VerbOpen, model.VerbDelegate, model.VerbLand, model.VerbEscalate,
+	case model.VerbOpen, model.VerbDelegate, model.VerbEscalate,
 		model.VerbHalt, model.VerbResume, model.VerbReset:
 		return false
 	default:
@@ -339,31 +355,27 @@ type transitionKey struct {
 }
 
 var allowedTransitions = map[transitionKey]bool{
-	{model.VerbClaim, "ready", "claimed"}:        true,
-	{model.VerbRenew, "claimed", "claimed"}:      true,
-	{model.VerbDeliver, "claimed", "delivered"}:  true,
-	{model.VerbDeliver, "claimed", "settled"}:    true,
-	{model.VerbRelease, "claimed", "ready"}:      true,
-	{model.VerbRelease, "claimed", "dlq"}:        true,
-	{model.VerbFail, "claimed", "ready"}:         true,
-	{model.VerbFail, "claimed", "dlq"}:           true,
-	{model.VerbExpire, "claimed", "ready"}:       true,
-	{model.VerbExpire, "claimed", "dlq"}:         true,
-	{model.VerbRework, "delivered", "ready"}:     true,
-	{model.VerbSettle, "delivered", "settled"}:   true,
-	{model.VerbSettle, "delivered", "delivered"}: true,
-	{model.VerbLand, "active", "settled"}:        true,
-	{model.VerbLand, "active", "active"}:         true,
-	{model.VerbLand, "active", "escalated"}:      true,
-	{model.VerbEscalate, "active", "escalated"}:  true,
-	{model.VerbHalt, "cruise", "incident"}:       true,
-	{model.VerbHalt, "strict", "incident"}:       true,
-	{model.VerbHalt, "incident", "incident"}:     true,
-	{model.VerbResume, "incident", "cruise"}:     true,
-	{model.VerbResume, "incident", "strict"}:     true,
+	{model.VerbClaim, "ready", "claimed"}:       true,
+	{model.VerbRenew, "claimed", "claimed"}:     true,
+	{model.VerbDeliver, "claimed", "delivered"}: true,
+	{model.VerbDeliver, "claimed", "settled"}:   true,
+	{model.VerbRelease, "claimed", "ready"}:     true,
+	{model.VerbRelease, "claimed", "dlq"}:       true,
+	{model.VerbFail, "claimed", "ready"}:        true,
+	{model.VerbFail, "claimed", "dlq"}:          true,
+	{model.VerbExpire, "claimed", "ready"}:      true,
+	{model.VerbExpire, "claimed", "dlq"}:        true,
+	{model.VerbRework, "delivered", "ready"}:    true,
+	{model.VerbLand, "delivered", "settled"}:    true,
+	{model.VerbLand, "delivered", "delivered"}:  true,
+	{model.VerbEscalate, "active", "escalated"}: true,
+	{model.VerbHalt, "cruise", "incident"}:      true,
+	{model.VerbHalt, "strict", "incident"}:      true,
+	{model.VerbHalt, "incident", "incident"}:    true,
+	{model.VerbResume, "incident", "cruise"}:    true,
+	{model.VerbResume, "incident", "strict"}:    true,
 }
 
-// Old records omit the optional 0.1.3 fields.
 func (ts *traceState) checkProtocolFields(ev model.Event) error {
 	if ev.ClockShiftNs != nil {
 		return ts.checkResetShift(ev)
@@ -373,10 +385,10 @@ func (ts *traceState) checkProtocolFields(ev model.Event) error {
 
 func (ts *traceState) checkReworkBase(ev model.Event) error {
 	if ev.ReworkBase != "" && (ev.Verb != model.VerbRework || ev.HandoffID == nil || !ts.failed[*ev.HandoffID]) {
-		return fmt.Errorf("seq %d: rework_base without a failed settle", ev.Seq)
+		return fmt.Errorf("seq %d: rework_base without a failed land", ev.Seq)
 	}
-	if ev.HandoffID != nil && (ev.Verb == model.VerbSettle || ev.Verb == model.VerbRework) {
-		ts.failed[*ev.HandoffID] = ev.Verb == model.VerbSettle && ev.IntegrationPassed != nil && !*ev.IntegrationPassed
+	if ev.HandoffID != nil && (ev.Verb == model.VerbLand || ev.Verb == model.VerbRework) {
+		ts.failed[*ev.HandoffID] = ev.Verb == model.VerbLand && ev.IntegrationPassed != nil && !*ev.IntegrationPassed
 	}
 	return nil
 }
@@ -398,16 +410,16 @@ func checkExtensionKeys(m map[string]jsontext.Value, verb model.Verb) error {
 	if v, ok := m["rework_base"]; ok && (v.Kind() != '"' || len(v) <= 2) {
 		return errors.New("rework_base must be a non-empty string")
 	}
-	if v, ok := m["settle_base"]; ok && (verb != model.VerbSettle || v.Kind() != '"' || len(v) <= 2) {
-		return errors.New("settle_base must be a non-empty string on settle")
+	if v, ok := m["land_base"]; ok && (verb != model.VerbLand || v.Kind() != '"' || len(v) <= 2) {
+		return errors.New("land_base must be a non-empty string on land")
 	}
 	return checkBinaryField(m, verb)
 }
 
 func checkBinaryField(m map[string]jsontext.Value, verb model.Verb) error {
 	if v, ok := m["has_binary"]; ok {
-		if verb != model.VerbDeliver && verb != model.VerbSettle {
-			return errors.New("has_binary outside delivery or settle")
+		if verb != model.VerbDeliver && verb != model.VerbLand {
+			return errors.New("has_binary outside deliver or land")
 		}
 		if v.Kind() != 't' && v.Kind() != 'f' {
 			return errors.New("has_binary must be a boolean")

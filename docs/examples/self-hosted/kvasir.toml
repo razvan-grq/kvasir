@@ -6,7 +6,7 @@ test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
 bin="$KVASIR_REPO/../bin"
 "$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 -tags nosync ./cmd/... ./internal/...
 ''']
-# Changes here always need a review. Other small first-round changes settle without one.
+# Changes here always need a review. Other small first-round changes land without one.
 risk_paths = ["internal/bus/**", "internal/model/**", "internal/platform/**", "internal/worktree/**", "spec/**"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }
@@ -16,8 +16,6 @@ test_paths = ["**/*_test.go", "tests/**"]
 
 [limits]
 max_active_stimuli = 1
-max_wip_per_stimulus = 4
-max_slices_per_stimulus = 32
 default_claim_ttl_s = 1800
 lease_cap_s = 7200
 max_renewals = 16

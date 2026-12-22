@@ -187,7 +187,7 @@ func (b *Bus) Rework(ctx context.Context, id model.HandoffID, actor model.Family
 		if err := validateRework(stm, h, actor); err != nil {
 			return err
 		}
-		return b.commitRework(ctx, &state, stm, &h, actor, &out)
+		return b.commitRework(ctx, &state, &h, actor, &out)
 	})
 	return out, err
 }
@@ -208,7 +208,7 @@ func validateRework(stm model.Stimulus, h model.Handoff, actor model.FamilyID) e
 	return nil
 }
 
-func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stimulus, h *model.Handoff, actor model.FamilyID, out *model.Handoff) error {
+func (b *Bus) commitRework(ctx context.Context, state *model.Bus, h *model.Handoff, actor model.FamilyID, out *model.Handoff) error {
 	all, err := b.store.listHandoffs(false)
 	if err != nil {
 		return err
@@ -217,15 +217,8 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stim
 		return errConflict("KV-18", "cannot rework %s while a review is ready or claimed", h.ID)
 	}
 	var pinned model.CommitHash
-	if h.FailedSettleHead != nil {
-		head, err := b.git.Head(ctx, integrationRef(stm.ID))
-		if err != nil {
-			return err
-		}
-		if err := requireRecordedHead("KV-17", stm, head); err != nil {
-			return err
-		}
-		if pinned, err = b.settleBase(ctx, state.TargetBranch, stm.ID, all); err != nil {
+	if h.FailedLandBase != nil {
+		if pinned, err = b.git.Head(ctx, targetRef(state.TargetBranch)); err != nil {
 			return err
 		}
 		h.BaseCommit = pinned
@@ -235,7 +228,7 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, stm model.Stim
 	h.Round++
 	h.ChildBudget = 2
 	h.RequiresVerify = false
-	h.FailedSettleHead = nil
+	h.FailedLandBase = nil
 	// L14 (Obs-Rework-Lease): clear lease fields so every ready record has claimed_by == null.
 	h.ClaimedBy = nil
 	h.ClaimedAtNs = nil
@@ -350,17 +343,6 @@ func (b *Bus) cascadeEscalate(
 	actor model.Actor,
 	all []model.Handoff,
 ) error {
-	return b.cascadeEscalateWithVerb(state, stm, targetH, model.VerbEscalate, actor, all)
-}
-
-func (b *Bus) cascadeEscalateWithVerb(
-	state *model.Bus,
-	stm *model.Stimulus,
-	targetH *model.Handoff,
-	verb model.Verb,
-	actor model.Actor,
-	all []model.Handoff,
-) error {
 	txn := newTxn()
 	stm.Status = model.StimulusEscalated
 	for i := range all {
@@ -377,13 +359,9 @@ func (b *Bus) cascadeEscalateWithVerb(
 	}
 	wip, famWIP := computeWIP(stm.ID, all)
 	ev := b.newEvent(state, targetH, model.Event{
-		Verb: verb, Actor: actor, Stm: &stm.ID, FromStatus: evStatus(model.StimulusActive), ToStatus: evStatus(model.StimulusEscalated), StmWIP: &wip, FamilyWIP: famWIP,
+		Verb: model.VerbEscalate, Actor: actor, Stm: &stm.ID, FromStatus: evStatus(model.StimulusActive), ToStatus: evStatus(model.StimulusEscalated), StmWIP: &wip, FamilyWIP: famWIP,
 	})
 	ev.BranchAgeS = new(int64(0))
-	if verb == model.VerbLand {
-		ev.IntegrationPassed = new(false)
-		ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
-	}
 	if err := txn.putBus(*state); err != nil {
 		return err
 	}
@@ -592,15 +570,6 @@ func replaceInSlice(all []model.Handoff, updated model.Handoff) {
 			return
 		}
 	}
-}
-
-// requireRecordedHead refuses a head that something other than Kvasir put on the integration
-// branch. Building on the target would drop that commit, and land refuses it anyway.
-func requireRecordedHead(rule string, stm model.Stimulus, head model.CommitHash) error {
-	if stm.LandState(model.IntegrationHead{Commit: head}) == model.LandHeadUnverified {
-		return errConflict(rule, "integration head %s is not a recorded integration commit, expected %s", head, stm.TestedCommit)
-	}
-	return nil
 }
 
 // Keep both relative TTL and the hard cap in the new clock domain.

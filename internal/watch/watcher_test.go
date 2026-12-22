@@ -179,19 +179,19 @@ func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
 	clk := &fakeClock{}
 	clk.now.Store(100 * 1e9)
 	head := model.CommitHash("h-bad")
-	land := model.CommitHash("l-bad")
 	fs := &fakeStore{
 		cfg: sampleConfig(),
 		snap: bus.Snapshot{
 			Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
 			Stimuli: []model.Stimulus{
-				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: head},
-				{ID: "STM-2", Owner: "claude", Status: model.StimulusActive, TestedCommit: land, FailedLandCommit: &land},
+				{ID: "STM-1", Owner: "claude", Status: model.StimulusActive},
+				{ID: "STM-2", Owner: "claude", Status: model.StimulusActive},
+				{ID: "STM-3", Owner: "claude", Status: model.StimulusActive},
 			},
 			Handoffs: []model.Handoff{
 				{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffReady, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9},
-				{ID: "H-2", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1, FailedSettleHead: &head},
-				{ID: "H-3", Stm: "STM-2", Kind: model.KindImplement, Capability: "core", Status: model.HandoffSettled, Round: 1},
+				{ID: "H-2", Stm: "STM-2", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1, FailedLandBase: &head},
+				{ID: "H-3", Stm: "STM-3", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1},
 			},
 		},
 	}
@@ -204,7 +204,7 @@ func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
 		watch.WithLogger(&logs),
 	)
 
-	// Tick must NOT block on hung gemini wake; claude owner wakes (failed_settle + failed_land) still dispatch!
+	// Tick must NOT block on hung gemini wake; claude owner wakes (failed_land + delivered) still dispatch!
 	if err := w.Tick(t.Context()); err != nil {
 		t.Fatalf("Tick: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestWatcherAsyncNonBlockingRetryAndOwnerRecovery(t *testing.T) {
 	}
 	sf.mu.Unlock()
 	if len(types) != 3 {
-		t.Fatalf("expected 3 unique events (ready, failed_settle, failed_land), got %v", types)
+		t.Fatalf("expected 3 unique events (ready, failed_land, delivered), got %v", types)
 	}
 
 	// Retry exhaustion logs actionable message.

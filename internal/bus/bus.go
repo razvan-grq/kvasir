@@ -12,14 +12,8 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-const (
-	// DefaultLockWait is the bounded wait on merge.lock before returning ExitLockBusy (75) (§13.5).
-	DefaultLockWait = 30 * time.Second
-	// DefaultBusLockWait is the bounded wait on bus.lock for short metadata critical sections.
-	DefaultBusLockWait = 5 * time.Second
-	// integrationRefPrefix is the KV-05 branch prefix for Kvasir-managed refs.
-	integrationRefPrefix = "refs/heads/kvasir/"
-)
+// DefaultBusLockWait is the bounded wait on bus.lock for short metadata critical sections.
+const DefaultBusLockWait = 5 * time.Second
 
 // Options configures a Bus instance using functional options (no boolean flags).
 type Options struct {
@@ -28,12 +22,12 @@ type Options struct {
 	ConfigLoader ConfigLoader
 	Holdouts     HoldoutProvider
 	Runner       Runner
-	LockWait     time.Duration
+	LockWait     time.Duration // on merge.lock; 0 means limits.integration_timeout_s
 	BusLockWait  time.Duration
 	OnLockWait   LockWaitNotifier
 }
 
-// Bus coordinates Kvasir Protocol 0.1.3 state transitions against an *os.Root-confined .kvasir/ directory.
+// Bus coordinates Kvasir Protocol 0.2.0 state transitions against an *os.Root-confined .kvasir/ directory.
 type Bus struct {
 	dir     string
 	store   *store
@@ -68,9 +62,6 @@ func Open(dir string, opts Options) (*Bus, error) {
 	}
 	if b.clock == nil {
 		b.clock = SystemClock{}
-	}
-	if b.lockWait <= 0 {
-		b.lockWait = DefaultLockWait
 	}
 	if b.busLockWait <= 0 {
 		b.busLockWait = DefaultBusLockWait
@@ -116,13 +107,9 @@ type Snapshot struct {
 	Bus      model.Bus
 	Stimuli  []model.Stimulus
 	Handoffs []model.Handoff
-
-	// IntegrationHeads holds live ref reads, not bus state (see ObserveIntegrationHeads).
-	IntegrationHeads map[model.StimulusID]model.IntegrationHead `json:"-"`
 }
 
-// Status reads a consistent snapshot of the bus state under bus.lock (after pending_head
-// recovery), then observes integration refs after releasing the lock.
+// Status reads a consistent snapshot of the bus state under bus.lock, after pending_head recovery.
 func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 	var snap Snapshot
 	err := b.withBusLock(ctx, func() error {
@@ -130,9 +117,6 @@ func (b *Bus) Status(ctx context.Context) (Snapshot, error) {
 		snap, err = b.store.snapshot()
 		return err
 	})
-	if err == nil && b.git != nil {
-		snap.ObserveIntegrationHeads(ctx, b.git)
-	}
 	return snap, err
 }
 
@@ -239,7 +223,7 @@ func (b *Bus) LoadConfig(ctx context.Context) (model.Config, error) {
 	return cfg, err
 }
 
-// ValidateTraceFile validates .kvasir/events.jsonl against Protocol 0.1.3 (KV-25).
+// ValidateTraceFile validates .kvasir/events.jsonl against Protocol 0.2.0 (KV-25).
 func (b *Bus) ValidateTraceFile(ctx context.Context) (int, error) {
 	var count int
 	err := b.withBusLock(ctx, func() error {
@@ -306,10 +290,27 @@ func (b *Bus) lockedAttempt(ctx context.Context, checked *ancestryCheck, fn func
 	return fn()
 }
 
-// withMergeLock acquires merge.lock with bounded wait (§13.5) and returns a release closure.
+// mergeLockWait defaults to one full check run, because the land ahead holds merge.lock that long.
+func (b *Bus) mergeLockWait(ctx context.Context) (time.Duration, error) {
+	if b.lockWait > 0 {
+		return b.lockWait, nil
+	}
+	state, err := b.store.loadBus()
+	if err != nil {
+		return 0, err
+	}
+	cfg, err := b.loadConfig(ctx, state.TargetBranch)
+	return time.Duration(cfg.Limits.IntegrationTimeoutS) * time.Second, err
+}
+
+// withMergeLock runs fn holding merge.lock. It gives up with ExitLockBusy (75) after a bounded wait.
 // Enforces KV-03 total lock order: merge.lock is always acquired BEFORE bus.lock.
 func (b *Bus) withMergeLock(ctx context.Context, fn func() error) error {
-	f, err := b.store.acquireLock(ctx, mergeLockName, b.lockWait, b.onLockWait)
+	wait, err := b.mergeLockWait(ctx)
+	if err != nil {
+		return err
+	}
+	f, err := b.store.acquireLock(ctx, mergeLockName, wait, b.onLockWait)
 	if err != nil {
 		return err
 	}
@@ -345,7 +346,7 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus, check
 	}
 	txn := newTxn()
 	applied := head == ph.Commit
-	if !applied && ph.Ref != integrationRef(stm.ID) && ph.HandoffID == nil {
+	if !applied {
 		if checked.commit != ph.Commit || checked.head != head {
 			checked.commit, checked.head = ph.Commit, head
 			return errCheckAncestry
@@ -353,7 +354,7 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus, check
 		applied = checked.applied
 	}
 	if applied {
-		if err := b.completePendingCommit(txn, stm, ph); err != nil {
+		if err := b.completePendingLand(txn, stm, ph); err != nil {
 			return err
 		}
 	}
@@ -364,7 +365,7 @@ func (b *Bus) recoverOneStimulus(ctx context.Context, stm *model.Stimulus, check
 	return b.store.commitTxn(txn)
 }
 
-func (b *Bus) completePendingCommit(txn *txnRecord, stm *model.Stimulus, ph *model.PendingHead) error {
+func (b *Bus) completePendingLand(txn *txnRecord, stm *model.Stimulus, ph *model.PendingHead) error {
 	state, err := b.store.loadBus()
 	if err != nil {
 		return err
@@ -373,67 +374,22 @@ func (b *Bus) completePendingCommit(txn *txnRecord, stm *model.Stimulus, ph *mod
 	if err != nil {
 		return err
 	}
-	if ph.HandoffID != nil {
-		return b.completePendingSettle(txn, &state, stm, ph, all)
-	}
-	return b.completePendingLand(txn, &state, stm, ph, all)
-}
-
-func (b *Bus) completePendingSettle(txn *txnRecord, state *model.Bus, stm *model.Stimulus, ph *model.PendingHead, all []model.Handoff) error {
-	stm.TestedCommit = ph.Commit
-	h, err := b.store.loadHandoff(*ph.HandoffID)
+	h, err := b.store.loadHandoff(ph.HandoffID)
 	if err != nil {
 		return err
 	}
-	h.Status = model.HandoffSettled
+	markLanded(stm, &h, ph.Commit)
 	replaceInSlice(all, h)
-	wip, famWIP := computeWIP(stm.ID, all)
-	ev := b.newEvent(state, &h, model.Event{
-		Verb: model.VerbSettle, Actor: model.ActorBus, Stm: &stm.ID, FromStatus: evStatus(model.HandoffDelivered), ToStatus: evStatus(model.HandoffSettled), StmWIP: &wip, FamilyWIP: famWIP,
-	})
-	populateDeliveryEvent(&ev, &h)
-	ev.EvidenceStale = new(false)
-	ev.IntegrationPassed = new(true)
-	ev.FirstPass = new(h.Round == 1)
+	ev := b.landEvent(&state, h, all, model.ActorBus, true)
 	ev.Recovered = true
 	if err := txn.putHandoff(h); err != nil {
 		return err
 	}
-	if err := txn.putBus(*state); err != nil {
+	if err := txn.putBus(state); err != nil {
 		return err
 	}
 	txn.setEvent(ev)
 	return nil
-}
-
-func (b *Bus) completePendingLand(txn *txnRecord, state *model.Bus, stm *model.Stimulus, ph *model.PendingHead, all []model.Handoff) error {
-	wip, famWIP := computeWIP(stm.ID, all)
-	toStatus := model.StimulusSettled
-	passed := true
-	if ph.Ref == integrationRef(stm.ID) {
-		c := ph.Commit
-		stm.FailedLandCommit = &c
-		toStatus = model.StimulusActive
-		passed = false
-	} else {
-		stm.Status = model.StimulusSettled
-	}
-	ev := b.newEvent(state, nil, model.Event{
-		Verb: model.VerbLand, Actor: model.ActorBus, Stm: &stm.ID, FromStatus: evStatus(model.StimulusActive), ToStatus: evStatus(toStatus), StmWIP: &wip, FamilyWIP: famWIP,
-	})
-	ev.IntegrationPassed = new(passed)
-	ev.BranchAgeS = new(int64(0))
-	ev.Evidence = &model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated}
-	ev.Recovered = true
-	if err := txn.putBus(*state); err != nil {
-		return err
-	}
-	txn.setEvent(ev)
-	return nil
-}
-
-func integrationRef(stmID model.StimulusID) string {
-	return integrationRefPrefix + string(stmID) + "/integration"
 }
 
 func targetRef(branch string) string {

@@ -6,10 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/razvan-grq/kvasir/internal/watch"
-
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
+	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
 func deriveHandoffProgress(env *inspectEnv, h model.Handoff) (handoffProgress, *blockerDetail) {
@@ -131,7 +130,7 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 		hp.Reason = "handoff terminated via escalation"
 		return nil
 	case model.HandoffDLQ:
-		return classifyDLQHandoff(env, stm, h, hp)
+		return classifyDLQHandoff(stm, h, hp)
 	case model.HandoffReady:
 		return classifyReadyHandoff(env, stm, h, hp)
 	case model.HandoffClaimed:
@@ -143,7 +142,7 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 	return nil
 }
 
-func classifyDLQHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
+func classifyDLQHandoff(stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
 	if stm.Status != model.StimulusActive {
 		hp.State = stateBlocked
 		hp.Blocker = "handoff_dlq"
@@ -161,8 +160,11 @@ func classifyDLQHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp
 	hp.ResponsibleRole = string(session.RoleOwner)
 	hp.Blocker = "handoff_dlq"
 	hp.Reason = fmt.Sprintf("handoff %s exhausted reoffer budget into dlq", h.ID)
-	hp.NextAction = fmt.Sprintf("Delegate a replacement slice or escalate with: kvasir escalate --stm %s --id %s --actor %s", stm.ID, h.ID, stm.Owner)
-	_ = env
+	if h.Kind == model.KindImplement {
+		hp.NextAction = fmt.Sprintf("Run: kvasir escalate --stm %s --actor %s, then open a new stimulus for the work", stm.ID, stm.Owner)
+	} else {
+		hp.NextAction = fmt.Sprintf("Decide on the reviewed slice, or run: kvasir escalate --stm %s --actor %s", stm.ID, stm.Owner)
+	}
 	return &blockerDetail{
 		Kind:       "handoff_dlq",
 		Code:       "KV-15",
@@ -429,8 +431,8 @@ func classifyDeliveredHandoff(env *inspectEnv, stm model.Stimulus, h model.Hando
 	}
 	hp.ResponsibleFamily = stm.Owner
 	hp.ResponsibleRole = string(session.RoleOwner)
-	if h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit {
-		return markFailedSettle(stm, h, hp)
+	if h.FailedLandBase != nil {
+		return markFailedLand(stm, h, hp)
 	}
 	if markLiveOwnerSession(env.sessions, stm, hp) {
 		return nil
@@ -446,6 +448,9 @@ func classifyDeliveredHandoff(env *inspectEnv, stm model.Stimulus, h model.Hando
 	}
 	if b := checkGeneralOwnerDiagBlocker(env, stm, h, gov, hp); b != nil {
 		return b
+	}
+	if len(env.targetHolders) > 0 && model.ReviewGateSatisfied(h, env.snap.Handoffs) {
+		return markTargetCheckedOut(env, stm, h, hp)
 	}
 	hp.State = stateWaiting
 	hp.NextAction = deliveredOwnerNextAction(env, stm, h, gov)
@@ -541,19 +546,40 @@ func classifyDeliveredWithActiveReview(env *inspectEnv, activeRev model.Handoff,
 	return nil
 }
 
-func markFailedSettle(stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
+func markFailedLand(stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
 	hp.State = stateBlocked
-	hp.Blocker = "failed_settle"
-	hp.Reason = fmt.Sprintf("prior settle of %s r%d failed while the integration head was %s", h.ID, h.Round, *h.FailedSettleHead)
+	hp.Blocker = "failed_land"
+	hp.Reason = fmt.Sprintf("%s r%d conflicted or failed its checks when merged onto target commit %s", h.ID, h.Round, *h.FailedLandBase)
 	if h.Round < h.MaxRounds {
 		hp.NextAction = fmt.Sprintf("Publish round %d rework brief if needed and run: kvasir rework --id %s --actor %s",
 			h.Round+1, h.ID, stm.Owner)
 	} else {
-		hp.NextAction = fmt.Sprintf("Max rounds (%d/%d) reached after failed settle; run: kvasir escalate --stm %s --id %s --actor %s",
+		hp.NextAction = fmt.Sprintf("Max rounds (%d/%d) reached after a failed land; run: kvasir escalate --stm %s --id %s --actor %s",
 			h.Round, h.MaxRounds, stm.ID, h.ID, stm.Owner)
 	}
 	return &blockerDetail{
-		Kind:       "failed_settle",
+		Kind:       "failed_land",
+		Code:       "KV-19",
+		Family:     stm.Owner,
+		Role:       string(session.RoleOwner),
+		Stm:        stm.ID,
+		HandoffID:  h.ID,
+		Round:      h.Round,
+		Epoch:      h.ClaimEpoch,
+		Summary:    hp.Reason,
+		NextAction: hp.NextAction,
+	}
+}
+
+func markTargetCheckedOut(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
+	holder := env.targetHolders[0]
+	hp.State = stateBlocked
+	hp.Blocker = "target_branch_checked_out"
+	hp.Reason = fmt.Sprintf("target branch %s is checked out in worktree %s", env.snap.Bus.TargetBranch, holder)
+	hp.NextAction = fmt.Sprintf("Detach target branch %s in %s (git -C %s checkout --detach) then run: kvasir land --stm %s --actor %s",
+		env.snap.Bus.TargetBranch, holder, shellQuotePath(holder), stm.ID, stm.Owner)
+	return &blockerDetail{
+		Kind:       "target_branch_checked_out",
 		Code:       "KV-19",
 		Family:     stm.Owner,
 		Role:       string(session.RoleOwner),
@@ -621,7 +647,7 @@ func checkSettledReviewOwnerBlocker(
 
 func deliveredOwnerNextAction(env *inspectEnv, stm model.Stimulus, parent model.Handoff, gov *model.Handoff) string {
 	if !parent.RequiresVerify || model.ReviewGateSatisfied(parent, env.snap.Handoffs) {
-		return fmt.Sprintf("Run: kvasir settle --id %s --actor %s", parent.ID, stm.Owner)
+		return fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
 	}
 	if gov == nil {
 		holder := deref(parent.ClaimedBy)

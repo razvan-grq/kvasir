@@ -207,8 +207,8 @@ type demoProvider struct {
 
 func (d *demoProvider) run(ctx context.Context) error {
 	w := watch.New(d.b, d, 0, watch.WithMaxConcurrent(1))
-	// Two implement, delegate, verify and decision cycles, then land.
-	for range 9 {
+	// Two implement, delegate, verify and decision cycles. The last decision lands.
+	for range 8 {
 		if err := w.TickOnce(ctx); err != nil {
 			return err
 		}
@@ -250,13 +250,10 @@ func (d *demoProvider) turn(ctx context.Context, ev watch.WakeEvent) error {
 			_, err := d.b.Rework(ctx, "H-1", ev.Family)
 			return err
 		}
-		_, err := d.b.Settle(ctx, "H-1", ev.Family)
+		h, err := d.b.Land(ctx, ev.Stm, ev.Family)
+		d.landed = h.Status == model.HandoffSettled
 		return err
-	case watch.WakeLandReady:
-		stm, err := d.b.Land(ctx, ev.Stm, ev.Family)
-		d.landed = stm.Status == model.StimulusSettled
-		return err
-	case watch.WakeDLQ, watch.WakeFailedSettle, watch.WakeFailedLand, watch.WakeHalt, watch.WakeEscalated:
+	case watch.WakeDLQ, watch.WakeFailedLand, watch.WakeHalt, watch.WakeEscalated:
 		return fmt.Errorf("demo stopped at %s", ev.Type)
 	}
 	return fmt.Errorf("unexpected wake %s", ev.Type)

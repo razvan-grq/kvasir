@@ -282,7 +282,7 @@ func assertT1VerifyHandoffHeld(t *testing.T, fx t1Fixture) {
 	byID := indexT1Handoffs(snap.Handoffs)
 	impl, ok := byID[t1ImplID]
 	if !ok || impl.Status != model.HandoffDelivered {
-		t.Fatalf("expected parent %s to stay delivered (no premature settle), got %+v", t1ImplID, impl)
+		t.Fatalf("expected parent %s to stay delivered (no premature land), got %+v", t1ImplID, impl)
 	}
 	rev, ok := byID[t1RevID]
 	if !ok || rev.Status != model.HandoffClaimed || rev.ClaimedBy == nil || *rev.ClaimedBy != "codex" {
@@ -459,17 +459,17 @@ func assertT1SingleClaimAndDeliver(t *testing.T, ir t1InterruptedReview) {
 	}
 }
 
-func assertT1RejectionBlocksSettle(t *testing.T, ir t1InterruptedReview) {
+func assertT1RejectionBlocksLand(t *testing.T, ir t1InterruptedReview) {
 	t.Helper()
 	out, err := runCmdWithIsolatedEnv(t, 30*time.Second, ir.fx.baseEnv, ir.fx.bin,
-		"--repo", ir.fx.repo, "settle", "--id", t1ImplID, "--actor", "claude")
+		"--repo", ir.fx.repo, "land", "--stm", t1StmID, "--actor", "claude")
 	if err == nil {
-		t.Fatalf("expected settle to be blocked by recovered rejection, output:\n%s", out)
+		t.Fatalf("expected land to be blocked by recovered rejection, output:\n%s", out)
 	}
 	snap := inspectT1BusReadOnly(t, ir.fx.repo)
 	impl := indexT1Handoffs(snap.Handoffs)[t1ImplID]
 	if impl.Status != model.HandoffDelivered {
-		t.Fatalf("expected %s to remain delivered after blocked settle, got %+v", t1ImplID, impl)
+		t.Fatalf("expected %s to remain delivered after a blocked land, got %+v", t1ImplID, impl)
 	}
 	assertT1TargetUnchanged(t, ir.fx)
 }
@@ -517,16 +517,16 @@ func countT1Events(t *testing.T, repo string, hid model.HandoffID, verb model.Ve
 	return count
 }
 
-func requireT1SettleGate(t *testing.T, fx t1Fixture, reason string) {
+func requireT1LandGate(t *testing.T, fx t1Fixture, reason string) {
 	t.Helper()
 	out, err := runCmdWithIsolatedEnv(t, 30*time.Second, fx.baseEnv, fx.bin,
-		"--repo", fx.repo, "--json", "settle", "--id", t1ImplID, "--actor", "claude")
+		"--repo", fx.repo, "--json", "land", "--stm", t1StmID, "--actor", "claude")
 	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != bus.ExitConflict {
-		t.Fatalf("expected a settlement conflict, got %v", err)
+		t.Fatalf("expected a land conflict, got %v", err)
 	}
 	assertJSONErrorCodeAndFix(t, out, "KV-18", "")
 	if !strings.Contains(out, reason) {
-		t.Fatalf("expected KV-18 settlement refusal for %q", reason)
+		t.Fatalf("expected KV-18 land refusal for %q", reason)
 	}
 	assertT1TargetUnchanged(t, fx)
 }

@@ -42,10 +42,11 @@ func TestReviewerReofferAfterUnpublishedReview(t *testing.T) {
 			publishLateReview(t, ir)
 			assertFreshReviewDelivers(t, ir, tc.verdict)
 			if tc.verdict == model.VerdictReject {
-				assertT1RejectionBlocksSettle(t, ir)
+				assertT1RejectionBlocksLand(t, ir)
 				return
 			}
-			t1MustRunOK(t, ir.fx, "settle", "--id", t1ImplID, "--actor", "claude")
+			t1Git(t, ir.fx, ir.fx.repo, "checkout", "-q", "--detach")
+			t1MustRunOK(t, ir.fx, "land", "--stm", t1StmID, "--actor", "claude")
 		})
 	}
 }
@@ -97,7 +98,7 @@ func refuseUnpublishedReview(t *testing.T, ir t1InterruptedReview) {
 
 	assertT1VerifyHandoffHeld(t, ir.fx)
 	assertT1MatchReportRefusedWhileClaimed(t, ir)
-	requireT1SettleGate(t, ir.fx, "review is ready or claimed")
+	requireT1LandGate(t, ir.fx, "is ready or claimed")
 	assertNoReviewReport(t, ir)
 }
 

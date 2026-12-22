@@ -15,22 +15,21 @@ func deliverSlice(t *testing.T, b *Bus, g *probeGit, h model.Handoff, commit mod
 	}
 }
 
-func TestReworkAfterPeerBreakage(t *testing.T) {
+func TestReworkAfterPeerLanding(t *testing.T) {
 	b, _, g := openProbeBus(t)
 	ctx := t.Context()
-	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
 	a := claimFixture(t, b, "H-1")
 	h := claimFixture(t, b, "H-2")
 	deliverSlice(t, b, g, a, "a")
 	deliverSlice(t, b, g, h, "b")
-	if _, err := b.Settle(ctx, a.ID, "claude"); err != nil {
+	if _, err := b.Land(ctx, a.Stm, "claude"); err != nil {
 		t.Fatal(err)
 	}
-	peer := g.heads[integrationRef(h.Stm)]
+	peer := g.heads["refs/heads/main"]
 	g.conflict = true
-	red, err := b.Settle(ctx, h.ID, "claude")
-	if err != nil || red.FailedSettleHead == nil {
-		t.Fatalf("expected failed settle: %v", err)
+	red, err := b.Land(ctx, h.Stm, "claude")
+	if err != nil || red.FailedLandBase == nil || *red.FailedLandBase != peer {
+		t.Fatalf("expected a land that failed on %s: %+v, %v", peer, red.FailedLandBase, err)
 	}
 	ready, err := b.Rework(ctx, h.ID, "claude")
 	if err != nil || ready.BaseCommit != peer || ready.DeliveredCommit == nil || *ready.DeliveredCommit != "b" {

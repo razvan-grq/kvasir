@@ -57,7 +57,7 @@ func TestContinueInterruptedReviewer(t *testing.T) {
 			assertT1SingleClaimAndDeliver(t, ir)
 			assertT1RecoveredFindings(t, rev, tc.verdict == model.VerdictReject)
 			if tc.verdict == model.VerdictReject {
-				assertT1RejectionBlocksSettle(t, ir)
+				assertT1RejectionBlocksLand(t, ir)
 			}
 			assertContinuationLedger(t, ir)
 		})

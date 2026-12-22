@@ -30,7 +30,6 @@ const (
 type leaseGit struct{ bus.GitRepo }
 
 func (leaseGit) Head(context.Context, string) (model.CommitHash, error)         { return "c0", nil }
-func (leaseGit) UpdateRef(context.Context, string, model.CommitHash) error      { return nil }
 func (leaseGit) CreateWorktree(context.Context, string, model.CommitHash) error { return nil }
 func (leaseGit) IsAncestor(context.Context, model.CommitHash, model.CommitHash) (bool, error) {
 	return true, nil
@@ -50,7 +49,7 @@ func hungWorkerConfig() model.Config {
 		TargetBranch:   "main",
 		IntegrationCmd: []string{"true"},
 		Limits: model.LimitsConfig{
-			MaxActiveStimuli: 1, MaxWIPPerStimulus: 2, MaxSlicesPerStimulus: 2,
+			MaxActiveStimuli: 1,
 			DefaultClaimTTLS: int64(hungLease / time.Second), LeaseCapS: 300, MaxRenewals: 2,
 			DefaultMaxRounds: 2, HardMaxRounds: 3, MaxReoffers: 1, BaseBackoffS: 5, WakeGraceS: 10,
 			IntegrationTimeoutS: 60, DrainTriggerReoffers: 6,

@@ -27,7 +27,6 @@ type LaunchTarget struct {
 	Round    int
 	Epoch    model.ClaimEpoch
 	Reoffers int
-	Head     model.CommitHash
 }
 
 // HandoffTarget binds evidence to the exact handoff generation.
@@ -131,7 +130,7 @@ func (n ExecNotifier) observe(ctx context.Context, ev WakeEvent, result wakeResu
 	if n.Dir == "" || ev.Stm == "" {
 		return
 	}
-	target := LaunchTarget{Type: ev.Type, Family: ev.Family, Stm: ev.Stm, ID: ev.HandoffID, Round: ev.Round, Epoch: ev.Epoch, Reoffers: ev.Reoffers, Head: ev.TestedCommit}
+	target := LaunchTarget{Type: ev.Type, Family: ev.Family, Stm: ev.Stm, ID: ev.HandoffID, Round: ev.Round, Epoch: ev.Epoch, Reoffers: ev.Reoffers}
 	code := launchCode(ctx, err)
 	if result.Assigned != nil && result.Assigned.Family == ev.Family && ev.Type == WakeReady {
 		if clearErr := target.record(n.Dir, ""); clearErr != nil {

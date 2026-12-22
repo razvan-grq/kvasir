@@ -103,7 +103,7 @@ func TestT1InterruptionBeforeDelivery(t *testing.T) {
 }
 
 // TestT1SuccessfulControlWithIndependentReview verifies that explicit evidence,
-// independent cross-family review with a real passing test, settle, and safe landing
+// independent cross-family review with a real passing test, and safe landing
 // succeed end to end using the built kvasir binary and isolated environment.
 func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 	t.Parallel()
@@ -112,14 +112,12 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 		t.Fatalf("expected recorded passing go test in review report, got %+v", revDraft)
 	}
 
-	settleOut := t1MustRunOK(t, fx, "--json", "settle", "--id", t1ImplID, "--actor", "claude")
-	if !strings.Contains(settleOut, `"status":"settled"`) {
-		t.Fatalf("expected settled handoff, got %s", settleOut)
-	}
 	matchReport := []string{"context", "match-report", "--stm", t1StmID, "--id", t1RevID, "--round", "1", "--epoch", "1", "--commit", string(revDraft.Commit)}
 	t1MustRunOK(t, fx, matchReport...)
 	t1Git(t, fx, fx.repo, "checkout", "--detach", "HEAD")
-	t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude")
+	if out := t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude"); !strings.Contains(out, `"status":"settled"`) {
+		t.Fatalf("expected settled handoff, got %s", out)
+	}
 	assertJSONOK(t, t1MustRunOK(t, fx, "--json", "doctor"))
 
 	assertT1ControlRefsAndState(t, fx, implDraft.Commit, revDraft.Commit)
@@ -296,10 +294,6 @@ func assertT1ControlRefs(t *testing.T, fx t1Fixture, implSHA, revSHA string) {
 	mainSHA := strings.TrimSpace(t1Git(t, fx, fx.repo, "rev-parse", "refs/heads/main"))
 	if mainSHA == fx.baseSHA {
 		t.Fatalf("expected main to advance from %s after land", fx.baseSHA)
-	}
-	integSHA := strings.TrimSpace(t1Git(t, fx, fx.repo, "rev-parse", "refs/heads/kvasir/"+t1StmID+"/integration"))
-	if mainSHA != integSHA {
-		t.Fatalf("expected main (%s) == integration (%s)", mainSHA, integSHA)
 	}
 	if got := t1Git(t, fx, fx.repo, "show", "refs/heads/main:foo.go"); !strings.Contains(got, "return true") {
 		t.Fatalf("expected landed foo.go content on main, got %q", got)
@@ -642,10 +636,6 @@ func assertT1TargetUnchanged(t *testing.T, fx t1Fixture) {
 	}
 	if mainFoo := t1Git(t, fx, fx.repo, "show", "refs/heads/main:foo.go"); !strings.Contains(mainFoo, "return false") {
 		t.Fatalf("expected target foo.go unchanged, got %q", mainFoo)
-	}
-	integRef := "refs/heads/kvasir/" + t1StmID + "/integration"
-	if integSHA := strings.TrimSpace(t1Git(t, fx, fx.repo, "rev-parse", integRef)); integSHA != fx.baseSHA {
-		t.Fatalf("integration branch %s moved from %s to %s without delivery/settle", integRef, fx.baseSHA, integSHA)
 	}
 }
 

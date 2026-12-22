@@ -9,8 +9,6 @@ test_paths = ["**/*_test.go", "tests/**"]
 
 [limits]
 max_active_stimuli = 8
-max_wip_per_stimulus = 4
-max_slices_per_stimulus = 32
 default_claim_ttl_s = 1800
 lease_cap_s = 7200
 max_renewals = 16

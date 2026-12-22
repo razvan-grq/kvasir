@@ -312,7 +312,7 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 	// Case 2: active stimulus, stale delivered hint (handoff already settled) -> zero calls before launch.
 	fb.snap = bus.Snapshot{
 		Bus:      model.Bus{Mode: model.ModeCruise},
-		Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: "c1"}},
+		Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 		Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffSettled, Round: 1, ClaimEpoch: 1}},
 	}
 	fr.calls = nil
@@ -331,10 +331,11 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 		{Started: true, Stdout: []byte(`{"session_id":"owner-rebuilt"}`)},
 	}}
 	ad.runner = frValid
-	// A different integration head at rebuild must bind the second attempt.
+	// A different delivery at rebuild must bind the second attempt.
 	rebuilt := fb.snap
-	rebuilt.Stimuli = slices.Clone(fb.snap.Stimuli)
-	rebuilt.Stimuli[0].TestedCommit = "c2"
+	rebuilt.Handoffs = slices.Clone(fb.snap.Handoffs)
+	commit := model.CommitHash("c2")
+	rebuilt.Handoffs[0].DeliveredCommit = &commit
 	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, rebuilt, rebuilt}}
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}); !errors.Is(err, ErrIncompleteOwnerDecision) {
 		t.Fatalf("GR-69: rebuilt session should report the unchanged delivered decision, got %v", err)
@@ -382,7 +383,7 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeCruise},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: "c1"}},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
 		},
 	}
@@ -569,7 +570,7 @@ func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeStrict},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: "c1"}},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
 		},
 	}

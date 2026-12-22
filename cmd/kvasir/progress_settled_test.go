@@ -87,7 +87,6 @@ func settleFixtureStimulus(t *testing.T, repo string, n int) {
 	commit := strings.TrimSpace(runGitOut(t, wt, "rev-parse", "HEAD"))
 	mustRunOK(t, base, "deliver", "--id", id, "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", id, "--actor", "claude")
 }
 
 func mainHead(t *testing.T, repo string) string {

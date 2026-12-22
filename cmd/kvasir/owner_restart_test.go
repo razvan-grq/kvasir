@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	ownerFixID    = "H-0302"
 	ownerReviewID = "H-0303"
-	ownerFenceStm = "STM-0399"
+	ownerPeerStm  = "STM-0302"
+	ownerPeerID   = "H-0302"
 
 	ownerDrainingLog = "owner watch helper: draining"
 
@@ -90,7 +90,7 @@ func main() {
 	record := map[string]any{
 		"wake": os.Getenv("KVASIR_WAKE_TYPE"), "family": os.Getenv("KVASIR_FAMILY"),
 		"stm": os.Getenv("KVASIR_STM"), "handoff": os.Getenv("KVASIR_HANDOFF_ID"),
-		"failed_head": os.Getenv("KVASIR_FAILED_HEAD"), "failed_land": os.Getenv("KVASIR_FAILED_LAND_COMMIT"),
+		"failed_land_base": os.Getenv("KVASIR_FAILED_LAND_BASE"),
 		"prompt": os.Args[len(os.Args)-1], "exit": -1, "pid": os.Getpid(), "ppid": os.Getppid(),
 	}
 	n := bytes.Count(turns, []byte("\n"))
@@ -133,35 +133,36 @@ type ownerPlannedTurn struct {
 }
 
 type ownerTurn struct {
-	Wake       string `json:"wake"`
-	Family     string `json:"family"`
-	Stm        string `json:"stm"`
-	Handoff    string `json:"handoff"`
-	FailedHead string `json:"failed_head"`
-	FailedLand string `json:"failed_land"`
-	Prompt     string `json:"prompt"`
-	Exit       int    `json:"exit"`
-	PID        int    `json:"pid"`
-	PPID       int    `json:"ppid"`
-	Output     string `json:"output"`
+	Wake           string `json:"wake"`
+	Family         string `json:"family"`
+	Stm            string `json:"stm"`
+	Handoff        string `json:"handoff"`
+	FailedLandBase string `json:"failed_land_base"`
+	Prompt         string `json:"prompt"`
+	Exit           int    `json:"exit"`
+	PID            int    `json:"pid"`
+	PPID           int    `json:"ppid"`
+	Output         string `json:"output"`
 }
 
-// ownerFailure describes one red owner action and what recovery must look like.
-type ownerFailure struct {
-	name         string
-	seed         func(*testing.T, ownerFixture)
-	blind        []string // The action that goes red, then is refused when repeated unchanged.
-	refusal      string   // KV-19 text for the unchanged repeat.
-	corrective   []string // The one safe next action.
-	repeatExit   int      // Exit when the corrective action is repeated. Both leave one handoff.
-	fixID        string   // Handoff that carries the fix.
-	firstKey     func(ownerState) string
-	heldKey      func(ownerState) string
-	assertFailed func(*testing.T, ownerFixture, ownerState)
-	assertAsked  func(*testing.T, ownerState, ownerTurn)
-	assertStatus func(*testing.T, ownerState, statusView)
-	wantTrace    []string
-}
+var (
+	// ownerLand goes red, then is refused when repeated unchanged.
+	ownerLand = []string{"land", "--stm", t1StmID, "--actor", "claude"}
+	// ownerRework is the one safe next action.
+	ownerRework = []string{"rework", "--id", t1ImplID, "--actor", "claude"}
+
+	ownerTrace = []string{
+		"open", "delegate", "claim", "deliver", "land=red",
+		"rework", "claim", "deliver",
+		"delegate", "claim", "deliver", // The gate asks for a review after a rework.
+		"land=green",
+	}
+)
+
+const (
+	ownerLandKey       = "deliv:" + t1ImplID + ":r1:e1"
+	ownerFailedLandKey = "failed_land:" + t1ImplID + ":r1"
+)
 
 type ownerFixture struct {
 	t1Fixture
@@ -171,68 +172,65 @@ type ownerFixture struct {
 
 // ownerState is everything a blind repeat or a false landing would change.
 type ownerState struct {
-	Stimulus    model.Stimulus
-	Handoffs    []model.Handoff
-	Main        string
-	Integration string
+	Stimulus model.Stimulus
+	Handoffs []model.Handoff
+	Main     string
 }
 
-// TestOwnerCrashAfterRedIntegration ends the owner straight after a red settle or a red
-// land. It covers a watcher that keeps running and one that is replaced, using the real
-// CLI and watch loop, real Git and one process each for the watcher, wake-worker and owner.
-func TestOwnerCrashAfterRedIntegration(t *testing.T) {
+// TestOwnerCrashAfterFailedLand ends the owner straight after a red land. It covers a watcher
+// that keeps running and one that is replaced, using the real CLI and watch loop, real Git
+// and one process each for the watcher, wake-worker and owner.
+func TestOwnerCrashAfterFailedLand(t *testing.T) {
 	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	stub := buildOwnerProvider(t)
-	for _, tc := range []ownerFailure{ownerRedSettle(), ownerRedLand()} {
-		t.Run(tc.name+"/watcher_keeps_running", func(t *testing.T) {
-			t.Parallel()
-			fx := setupOwnerFixture(t, bin, stub, tc)
-			writeOwnerPlan(t, fx, ownerPlannedTurn{Args: tc.blind, Crash: true}, ownerPlannedTurn{Args: tc.blind})
-			w := startOwnerWatch(t, fx)
-			held := assertOwnerHeld(t, fx, tc, w)
-			w.waitLog(t, "attempt 1/3 failed for "+tc.firstKey(held), 1)
+	t.Run("watcher_keeps_running", func(t *testing.T) {
+		t.Parallel()
+		fx := setupOwnerFixture(t, bin, stub)
+		writeOwnerPlan(t, fx, ownerPlannedTurn{Args: ownerLand, Crash: true}, ownerPlannedTurn{Args: ownerLand})
+		w := startOwnerWatch(t, fx)
+		assertOwnerHeld(t, fx, w)
+		w.waitLog(t, "attempt 1/3 failed for "+ownerLandKey, 1)
 
-			// The operator acts while the same watcher is live.
-			t1MustRunOK(t, fx.t1Fixture, tc.corrective...)
-			assertOwnerCorrectedOnce(t, fx, tc, w, 2)
-			w.stop(t)
-			finishOwnerRecovery(t, fx, tc)
-		})
-		t.Run(tc.name+"/watcher_restarts", func(t *testing.T) {
-			t.Parallel()
-			fx := setupOwnerFixture(t, bin, stub, tc)
-			writeOwnerPlan(t, fx, ownerPlannedTurn{Args: tc.blind, Crash: true}, ownerPlannedTurn{Args: tc.blind}, ownerPlannedTurn{Args: tc.corrective})
-			// One tick starts the owner. The watcher exits before it can ask again.
-			out, err := runCmdWithIsolatedEnv(t, ownerWait, ownerWatchEnv(fx), fx.bin,
-				"--repo", fx.repo, "watch", "--once", "--wake-timeout", ownerWakeTimeout.String())
-			if err != nil {
-				t.Fatalf("watch --once: %v\n%s", err, out)
-			}
-			crashed := captureOwnerState(t, fx)
-			if want := "attempt 1/3 failed for " + tc.firstKey(crashed); len(readOwnerTurns(t, fx)) != 1 || !strings.Contains(out, want) {
-				t.Fatalf("expected one crashed owner turn and %q, got:\n%s", want, out)
-			}
-			tc.assertFailed(t, fx, crashed)
+		// The operator acts while the same watcher is live.
+		t1MustRunOK(t, fx.t1Fixture, ownerRework...)
+		assertOwnerCorrectedOnce(t, fx, w, 2)
+		w.stop(t)
+		finishOwnerRecovery(t, fx)
+	})
+	t.Run("watcher_restarts", func(t *testing.T) {
+		t.Parallel()
+		fx := setupOwnerFixture(t, bin, stub)
+		writeOwnerPlan(t, fx, ownerPlannedTurn{Args: ownerLand, Crash: true}, ownerPlannedTurn{Args: ownerLand}, ownerPlannedTurn{Args: ownerRework})
+		// One tick starts the owner. The watcher exits before it can ask again.
+		out, err := runCmdWithIsolatedEnv(t, ownerWait, ownerWatchEnv(fx), fx.bin,
+			"--repo", fx.repo, "watch", "--once", "--wake-timeout", ownerWakeTimeout.String())
+		if err != nil {
+			t.Fatalf("watch --once: %v\n%s", err, out)
+		}
+		crashed := captureOwnerState(t, fx)
+		if want := "attempt 1/3 failed for " + ownerLandKey; len(readOwnerTurns(t, fx)) != 1 || !strings.Contains(out, want) {
+			t.Fatalf("expected one crashed owner turn and %q, got:\n%s", want, out)
+		}
+		assertFailedLandState(t, fx, crashed)
 
-			w := startOwnerWatch(t, fx)
-			if held := assertOwnerHeld(t, fx, tc, w); !sameOwnerState(t, crashed, held) {
-				t.Fatalf("restart changed the failed state:\nbefore=%+v\nafter=%+v", crashed, held)
-			}
-			w.stop(t)
+		w := startOwnerWatch(t, fx)
+		if held := assertOwnerHeld(t, fx, w); !sameOwnerState(t, crashed, held) {
+			t.Fatalf("restart changed the failed state:\nbefore=%+v\nafter=%+v", crashed, held)
+		}
+		w.stop(t)
 
-			// Holds live in watcher memory (GUIDE.md section 9), so a restart asks once more.
-			w = startOwnerWatch(t, fx)
-			turns := waitOwnerTurns(t, fx, 3)
-			tc.assertAsked(t, crashed, turns[2])
-			if turns[2].Exit != bus.ExitOK {
-				t.Fatalf("restarted owner could not correct the failure: %+v", turns[2])
-			}
-			assertOwnerCorrectedOnce(t, fx, tc, w, 3)
-			w.stop(t)
-			finishOwnerRecovery(t, fx, tc)
-		})
-	}
+		// Holds live in watcher memory (GUIDE.md section 9), so a restart asks once more.
+		w = startOwnerWatch(t, fx)
+		turns := waitOwnerTurns(t, fx, 3)
+		assertOwnerAsked(t, fx, turns[2])
+		if turns[2].Exit != bus.ExitOK {
+			t.Fatalf("restarted owner could not correct the failure: %+v", turns[2])
+		}
+		assertOwnerCorrectedOnce(t, fx, w, 3)
+		w.stop(t)
+		finishOwnerRecovery(t, fx)
+	})
 }
 
 // TestOwnerWatchStopJoinsActiveWakes stops the watcher while an owner turn and a concurrent
@@ -245,10 +243,11 @@ func TestOwnerWatchStopJoinsActiveWakes(t *testing.T) {
 	for _, name := range []string{"explicit_stop", "early_exit"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fx := setupOwnerFixture(t, bin, stub, ownerRedSettle())
+			fx := setupOwnerFixture(t, bin, stub)
 			writeT1SourceAndBrief(t, fx.t1Fixture)
-			writeT1Brief(t, fx.t1Fixture, ownerFixID, "implement", "hold a ready wake")
-			t1MustRunOK(t, fx.t1Fixture, "delegate", "--stm", t1StmID, "--id", ownerFixID, "--dedupe", "owner-ready",
+			writeOwnerPeerContext(t, fx)
+			t1MustRunOK(t, fx.t1Fixture, "open", "--stm", ownerPeerStm, "--actor", "claude")
+			t1MustRunOK(t, fx.t1Fixture, "delegate", "--stm", ownerPeerStm, "--id", ownerPeerID, "--dedupe", "owner-ready",
 				"--kind", "implement", "--cap", "core", "--exclude", "claude,codex", "--write", "bar.go", "--actor", "claude")
 			writeOwnerPlan(t, fx, ownerPlannedTurn{Hold: true}, ownerPlannedTurn{Hold: true})
 
@@ -272,6 +271,18 @@ func TestOwnerWatchStopJoinsActiveWakes(t *testing.T) {
 			returned()
 			assertOwnerTurnsJoined(t, fx, turns, atDrain)
 		})
+	}
+}
+
+func writeOwnerPeerContext(t *testing.T, fx ownerFixture) {
+	t.Helper()
+	for verb, data := range map[string]string{
+		"publish-source": `{"stm":%q,"provenance":"local://owner-fixture","owner_objective":"hold","acceptance_cases":["case1"]}`,
+		"publish-brief":  `{"stm":%q,"handoff_id":"` + ownerPeerID + `","round":1,"objective_revision":1,"kind":"implement","assignment":"hold a ready wake"}`,
+	} {
+		file := filepath.Join(t.TempDir(), verb+".json")
+		writeT1File(t, file, fmt.Sprintf(data, ownerPeerStm))
+		t1MustRunOK(t, fx.t1Fixture, "context", verb, "--file", file)
 	}
 }
 
@@ -328,129 +339,24 @@ func assertOwnerTurnsJoined(t *testing.T, fx ownerFixture, turns []ownerTurn, at
 	}
 }
 
-func ownerRedSettle() ownerFailure {
-	return ownerFailure{
-		name: "red_settle",
-		seed: func(t *testing.T, fx ownerFixture) {
-			t.Helper()
-			commitOwnerContract(t, fx)
-			openOwnerStimulus(t, fx)
-			deliverOwnerSlice(t, fx, t1ImplID, ownerReadySource)
-		},
-		blind:      []string{"settle", "--id", t1ImplID, "--actor", "claude"},
-		refusal:    "already failed settle",
-		corrective: []string{"rework", "--id", t1ImplID, "--actor", "claude"},
-		repeatExit: bus.ExitConflict,
-		fixID:      t1ImplID,
-		firstKey: func(st ownerState) string {
-			return fmt.Sprintf("deliv:%s:r1:e1:%s", t1ImplID, st.Stimulus.TestedCommit)
-		},
-		heldKey: func(st ownerState) string {
-			return fmt.Sprintf("failed_settle:%s:r1:%s", t1ImplID, st.Integration)
-		},
-		assertFailed: assertRedSettleState,
-		assertAsked: func(t *testing.T, st ownerState, turn ownerTurn) {
-			t.Helper()
-			want := fmt.Sprintf("Wake: failed_settle — failed settle %s at %s\n", t1ImplID, st.Integration)
-			if turn.Wake != "failed_settle" || turn.Handoff != t1ImplID || turn.FailedHead != st.Integration || !strings.Contains(turn.Prompt, want) {
-				t.Fatalf("owner was not asked about the failed settle at %s: %+v", st.Integration, turn)
-			}
-		},
-		assertStatus: func(t *testing.T, _ ownerState, view statusView) {
-			t.Helper()
-			i := slices.IndexFunc(view.Progress.Blockers, func(b blockerDetail) bool { return b.Kind == "failed_settle" })
-			if i < 0 || !strings.Contains(view.Progress.Blockers[i].NextAction, "kvasir rework --id "+t1ImplID) {
-				t.Fatalf("expected an actionable failed_settle blocker, got %+v", view.Progress.Blockers)
-			}
-		},
-		wantTrace: []string{
-			"open", "delegate", "claim", "deliver", "settle=red",
-			"rework", "claim", "deliver",
-			"delegate", "claim", "deliver", // The gate asks for a review after a red settle.
-			"settle=green", "land=green",
-		},
-	}
-}
-
-func ownerRedLand() ownerFailure {
-	return ownerFailure{
-		name: "red_land",
-		seed: func(t *testing.T, fx ownerFixture) {
-			t.Helper()
-			openOwnerStimulus(t, fx)
-			deliverOwnerSlice(t, fx, t1ImplID, ownerReadySource)
-			t1MustRunOK(t, fx.t1Fixture, "settle", "--id", t1ImplID, "--actor", "claude")
-			commitOwnerContract(t, fx) // The target moves, so land must merge and test again.
-		},
-		blind:   []string{"land", "--stm", t1StmID, "--actor", "claude"},
-		refusal: "tested_commit",
-		corrective: []string{
-			"delegate", "--stm", t1StmID, "--id", ownerFixID, "--dedupe", "owner-fix", "--kind", "implement",
-			"--cap", "core", "--exclude", "claude,codex", "--write", "foo.go", "--actor", "claude",
-		},
-		repeatExit: bus.ExitOK, // The dedupe key returns the existing handoff.
-		fixID:      ownerFixID,
-		firstKey: func(st ownerState) string {
-			return fmt.Sprintf("land:%s:%s", t1StmID, st.Stimulus.TestedCommit)
-		},
-		heldKey: func(st ownerState) string {
-			return fmt.Sprintf("failed_land:%s:%s", t1StmID, st.Integration)
-		},
-		assertFailed: assertRedLandState,
-		assertAsked: func(t *testing.T, st ownerState, turn ownerTurn) {
-			t.Helper()
-			want := fmt.Sprintf("Wake: failed_land — failed land %s at %s\n", t1StmID, st.Integration)
-			if turn.Wake != "failed_land" || turn.FailedLand != st.Integration || !strings.Contains(turn.Prompt, want) {
-				t.Fatalf("owner was not asked about the failed land at %s: %+v", st.Integration, turn)
-			}
-			if !strings.Contains(turn.Prompt, "Do not retry land at this head") {
-				t.Fatalf("prompt lacks corrective guidance: %s", turn.Prompt)
-			}
-		},
-		assertStatus: func(t *testing.T, st ownerState, view statusView) {
-			t.Helper()
-			i := slices.IndexFunc(view.Progress.Stimuli, func(s stimulusProgress) bool { return s.ID == t1StmID })
-			if i < 0 || string(view.Progress.Stimuli[i].FailedLandCommit) != st.Integration {
-				t.Fatalf("status must name the failed land commit %s, got %+v", st.Integration, view.Progress.Stimuli)
-			}
-			i = slices.IndexFunc(view.Progress.Blockers, func(b blockerDetail) bool { return b.Kind == "failed_land" })
-			if i < 0 || !strings.Contains(view.Progress.Blockers[i].NextAction, "Delegate a corrective slice") {
-				t.Fatalf("expected an actionable failed_land blocker, got %+v", view.Progress.Blockers)
-			}
-		},
-		wantTrace: []string{
-			"open", "delegate", "claim", "deliver", "settle=green", "land=red",
-			"delegate", "claim", "deliver", "settle=green", "land=green",
-		},
-	}
-}
-
-func assertRedSettleState(t *testing.T, fx ownerFixture, st ownerState) {
+func assertFailedLandState(t *testing.T, fx ownerFixture, st ownerState) {
 	t.Helper()
 	h := st.Handoffs[0]
-	if len(st.Handoffs) != 1 || h.Status != model.HandoffDelivered || h.Round != 1 || h.FailedSettleHead == nil || string(*h.FailedSettleHead) != st.Integration {
-		t.Fatalf("expected round 1 delivered with failed head %s, got %+v", st.Integration, st.Handoffs)
-	}
-	if st.Integration != fx.baseSHA || string(st.Stimulus.TestedCommit) != fx.baseSHA {
-		t.Fatalf("red settle moved integration from %s: %+v", fx.baseSHA, st)
+	if len(st.Handoffs) != 1 || h.Status != model.HandoffDelivered || h.Round != 1 || h.FailedLandBase == nil || string(*h.FailedLandBase) != fx.baseSHA {
+		t.Fatalf("expected round 1 delivered with a failed land on %s, got %+v", fx.baseSHA, st.Handoffs)
 	}
 	assertOwnerNotLanded(t, fx, st)
 }
 
-func assertRedLandState(t *testing.T, fx ownerFixture, st ownerState) {
+func assertOwnerAsked(t *testing.T, fx ownerFixture, turn ownerTurn) {
 	t.Helper()
-	failed := st.Stimulus.FailedLandCommit
-	if failed == nil || string(*failed) != st.Integration || st.Stimulus.TestedCommit == *failed {
-		t.Fatalf("expected the red merge kept as failed_land_commit and integration head, got %+v", st)
+	want := fmt.Sprintf("Wake: failed_land — failed land %s on %s\n", t1ImplID, fx.baseSHA)
+	if turn.Wake != "failed_land" || turn.Handoff != t1ImplID || turn.FailedLandBase != fx.baseSHA || !strings.Contains(turn.Prompt, want) {
+		t.Fatalf("owner was not asked about the failed land on %s: %+v", fx.baseSHA, turn)
 	}
-	parents := strings.Fields(t1Git(t, fx.t1Fixture, fx.repo, "rev-list", "--parents", "-n", "1", st.Integration))
-	if want := []string{st.Integration, string(st.Stimulus.TestedCommit), fx.baseSHA}; !slices.Equal(parents, want) {
-		t.Fatalf("failed land merge=%v, want %v", parents, want)
+	if !strings.Contains(turn.Prompt, "Do not retry land") {
+		t.Fatalf("prompt lacks corrective guidance: %s", turn.Prompt)
 	}
-	if len(st.Handoffs) != 1 || st.Handoffs[0].Status != model.HandoffSettled {
-		t.Fatalf("expected one settled handoff, got %+v", st.Handoffs)
-	}
-	assertOwnerNotLanded(t, fx, st)
 }
 
 func assertOwnerNotLanded(t *testing.T, fx ownerFixture, st ownerState) {
@@ -462,40 +368,42 @@ func assertOwnerNotLanded(t *testing.T, fx ownerFixture, st ownerState) {
 
 // assertOwnerHeld checks the turn after the crash. It repeats the red action unchanged,
 // the bus refuses it, and the watcher stops asking with an actionable message.
-func assertOwnerHeld(t *testing.T, fx ownerFixture, tc ownerFailure, w *ownerWatch) ownerState {
+func assertOwnerHeld(t *testing.T, fx ownerFixture, w *ownerWatch) ownerState {
 	t.Helper()
 	turns := waitOwnerTurns(t, fx, 2)
 	st := captureOwnerState(t, fx)
-	w.waitLog(t, "watch: "+tc.heldKey(st)+" incomplete owner decision (no automatic retry; inspect status", 1)
+	w.waitLog(t, "watch: "+ownerFailedLandKey+" incomplete owner decision (no automatic retry; inspect status", 1)
 	w.waitLaterTicks(t, fx)
 
 	turns = requireOwnerTurns(t, fx, 2, turns)
 	// A red run exits 0 with a warning, so only the recorded state shows the failure.
-	if turns[0].Exit != bus.ExitOK || !strings.Contains(turns[0].Output, "integration failed at head "+st.Integration) {
-		t.Fatalf("first turn was not a red integration at %s: %+v", st.Integration, turns[0])
+	if turns[0].Exit != bus.ExitOK || !strings.Contains(turns[0].Output, "integration failed on target commit "+fx.baseSHA) {
+		t.Fatalf("first turn was not a red land on %s: %+v", fx.baseSHA, turns[0])
 	}
-	if turns[1].Exit != bus.ExitConflict || !strings.Contains(turns[1].Output, "KV-19") || !strings.Contains(turns[1].Output, tc.refusal) {
-		t.Fatalf("unchanged repeat was not refused with %q: %+v", tc.refusal, turns[1])
+	if turns[1].Exit != bus.ExitConflict || !strings.Contains(turns[1].Output, "KV-19") || !strings.Contains(turns[1].Output, "already failed to land") {
+		t.Fatalf("unchanged repeat was not refused: %+v", turns[1])
 	}
-	tc.assertAsked(t, st, turns[1])
-	tc.assertFailed(t, fx, captureOwnerState(t, fx))
-	tc.assertStatus(t, st, t1StatusViewJSON(t, fx.t1Fixture))
-	red := slices.IndexFunc(tc.wantTrace, func(s string) bool { return strings.HasSuffix(s, "=red") })
-	assertOwnerTrace(t, fx, tc.wantTrace[:red+1])
+	assertOwnerAsked(t, fx, turns[1])
+	assertFailedLandState(t, fx, captureOwnerState(t, fx))
+	blockers := t1StatusViewJSON(t, fx.t1Fixture).Progress.Blockers
+	i := slices.IndexFunc(blockers, func(b blockerDetail) bool { return b.Kind == "failed_land" })
+	if i < 0 || !strings.Contains(blockers[i].Summary, fx.baseSHA) || !strings.Contains(blockers[i].NextAction, "kvasir rework --id "+t1ImplID) {
+		t.Fatalf("expected an actionable failed_land blocker, got %+v", blockers)
+	}
+	assertOwnerTrace(t, fx, ownerTrace[:5])
 	return st
 }
 
 // assertOwnerCorrectedOnce checks that the corrective action happened once, cannot be
 // repeated, and leaves no owner decision for the live watcher to ask about.
-func assertOwnerCorrectedOnce(t *testing.T, fx ownerFixture, tc ownerFailure, w *ownerWatch, turns int) {
+func assertOwnerCorrectedOnce(t *testing.T, fx ownerFixture, w *ownerWatch, turns int) {
 	t.Helper()
 	before := captureOwnerState(t, fx)
-	i := slices.IndexFunc(before.Handoffs, func(h model.Handoff) bool { return string(h.ID) == tc.fixID })
-	if i < 0 || before.Handoffs[i].Status != model.HandoffReady || string(before.Handoffs[i].BaseCommit) != before.Integration {
-		t.Fatalf("expected %s ready on failed head %s, got %+v", tc.fixID, before.Integration, before.Handoffs)
+	if h := before.Handoffs[0]; h.Status != model.HandoffReady || string(h.BaseCommit) != fx.baseSHA {
+		t.Fatalf("expected %s ready on the current target %s, got %+v", t1ImplID, fx.baseSHA, before.Handoffs)
 	}
-	assertOwnerExit(t, fx, tc.repeatExit, tc.corrective)
-	assertOwnerExit(t, fx, bus.ExitConflict, tc.blind)
+	assertOwnerExit(t, fx, bus.ExitConflict, ownerRework)
+	assertOwnerExit(t, fx, bus.ExitConflict, ownerLand)
 	w.waitLaterTicks(t, fx)
 	requireOwnerTurns(t, fx, turns, nil)
 	if after := captureOwnerState(t, fx); !sameOwnerState(t, before, after) {
@@ -518,27 +426,27 @@ func assertOwnerExit(t *testing.T, fx ownerFixture, want int, args []string) {
 	}
 }
 
-// finishOwnerRecovery is the positive control: a real fix settles and lands.
-func finishOwnerRecovery(t *testing.T, fx ownerFixture, tc ownerFailure) {
+// finishOwnerRecovery is the positive control: a real fix lands.
+func finishOwnerRecovery(t *testing.T, fx ownerFixture) {
 	t.Helper()
-	failed := captureOwnerState(t, fx)
-	// Retire the fence so the next claim can only return the fix.
-	t1MustRunOK(t, fx.t1Fixture, "escalate", "--stm", ownerFenceStm, "--actor", "claude")
-	if fix := deliverOwnerSlice(t, fx, tc.fixID, ownerFixedSource); fix.RequiresVerify {
+	// Retire the fences so the next claim can only return the fix.
+	for n := 1; n <= *fx.fences; n++ {
+		t1MustRunOK(t, fx.t1Fixture, "escalate", "--stm", ownerFenceStm(n), "--actor", "claude")
+	}
+	if fix := deliverOwnerSlice(t, fx, ownerFixedSource); fix.RequiresVerify {
 		approveOwnerSlice(t, fx, fix)
 	}
-	t1MustRunOK(t, fx.t1Fixture, "settle", "--id", tc.fixID, "--actor", "claude")
-	t1MustRunOK(t, fx.t1Fixture, "land", "--stm", t1StmID, "--actor", "claude")
+	t1MustRunOK(t, fx.t1Fixture, ownerLand...)
 
 	st := captureOwnerState(t, fx)
-	if st.Stimulus.Status != model.StimulusSettled || st.Main != st.Integration || st.Main == fx.baseSHA {
+	if st.Stimulus.Status != model.StimulusSettled || st.Stimulus.LandedCommit == nil || string(*st.Stimulus.LandedCommit) != st.Main {
 		t.Fatalf("fix did not land: %+v", st)
 	}
-	t1Git(t, fx.t1Fixture, fx.repo, "merge-base", "--is-ancestor", failed.Integration, st.Main)
+	t1Git(t, fx.t1Fixture, fx.repo, "merge-base", "--is-ancestor", fx.baseSHA, st.Main)
 	if got := t1Git(t, fx.t1Fixture, fx.repo, "show", "refs/heads/main:foo.go"); got != ownerFixedSource {
 		t.Fatalf("landed foo.go=%q, want the fix", got)
 	}
-	assertOwnerTrace(t, fx, tc.wantTrace)
+	assertOwnerTrace(t, fx, ownerTrace)
 	assertJSONOK(t, t1MustRunOK(t, fx.t1Fixture, "--json", "doctor"))
 }
 
@@ -549,7 +457,8 @@ func buildOwnerProvider(t *testing.T) string {
 	return buildGoBinary(t, "ownerstub", filepath.Join(src, "main.go"))
 }
 
-func setupOwnerFixture(t *testing.T, bin, stub string, tc ownerFailure) ownerFixture {
+// setupOwnerFixture leaves a delivered slice whose merge onto main will fail the checks.
+func setupOwnerFixture(t *testing.T, bin, stub string) ownerFixture {
 	t.Helper()
 	fx := ownerFixture{
 		t1Fixture: t1Fixture{bin: bin, stub: stub, repo: filepath.Join(t.TempDir(), "repo"), baseEnv: t1IsolatedEnv(t, t.TempDir())},
@@ -570,9 +479,10 @@ func setupOwnerFixture(t *testing.T, bin, stub string, tc ownerFailure) ownerFix
 	writeT1File(t, cfgPath, updated)
 	commitOwnerFile(t, fx, fx.repo, "kvasir.toml")
 
-	tc.seed(t, fx)
+	commitOwnerContract(t, fx)
+	openOwnerStimulus(t, fx)
+	deliverOwnerSlice(t, fx, ownerReadySource)
 	fx.baseSHA = strings.TrimSpace(t1Git(t, fx.t1Fixture, fx.repo, "rev-parse", "refs/heads/main"))
-	t1MustRunOK(t, fx.t1Fixture, "open", "--stm", ownerFenceStm, "--actor", "claude")
 	// Land refuses to move a branch that is checked out.
 	t1Git(t, fx.t1Fixture, fx.repo, "checkout", "-q", "--detach", "HEAD")
 	return fx
@@ -597,19 +507,19 @@ func openOwnerStimulus(t *testing.T, fx ownerFixture) {
 		"--kind", "implement", "--cap", "core", "--exclude", "claude,codex", "--write", "foo.go", "--actor", "claude")
 }
 
-// deliverOwnerSlice claims id as gemini and delivers source as foo.go.
-func deliverOwnerSlice(t *testing.T, fx ownerFixture, id, source string) model.Handoff {
+// deliverOwnerSlice claims the slice as gemini and delivers source as foo.go.
+func deliverOwnerSlice(t *testing.T, fx ownerFixture, source string) model.Handoff {
 	t.Helper()
 	h := ownerHandoffCmd(t, fx, "claim", "--actor", "gemini")
-	if string(h.ID) != id {
-		t.Fatalf("claimed %s, want %s", h.ID, id)
+	if h.ID != t1ImplID {
+		t.Fatalf("claimed %s, want %s", h.ID, t1ImplID)
 	}
 	epoch := strconv.FormatUint(uint64(h.ClaimEpoch), 10)
-	wt := filepath.Join(fx.repo, ".kvasir", "worktrees", "kvasir__"+t1StmID+"__"+id+"__e"+epoch)
+	wt := filepath.Join(fx.repo, ".kvasir", "worktrees", "kvasir__"+t1StmID+"__"+t1ImplID+"__e"+epoch)
 	writeT1File(t, filepath.Join(wt, "foo.go"), source)
 	commitOwnerFile(t, fx, wt, "foo.go")
 	sha := strings.TrimSpace(t1Git(t, fx.t1Fixture, wt, "rev-parse", "HEAD"))
-	return ownerHandoffCmd(t, fx, "deliver", "--id", id, "--actor", "gemini", "--epoch", epoch,
+	return ownerHandoffCmd(t, fx, "deliver", "--id", t1ImplID, "--actor", "gemini", "--epoch", epoch,
 		"--commit", sha, "--fidelity", "reproduced", "--permanence", "automated")
 }
 
@@ -718,10 +628,9 @@ func captureOwnerState(t *testing.T, fx ownerFixture) ownerState {
 		t.Fatalf("missing %s in %+v", t1StmID, snap.Stimuli)
 	}
 	return ownerState{
-		Stimulus:    snap.Stimuli[i],
-		Handoffs:    slices.DeleteFunc(snap.Handoffs, func(h model.Handoff) bool { return h.Stm != t1StmID }),
-		Main:        strings.TrimSpace(t1Git(t, fx.t1Fixture, fx.repo, "rev-parse", "refs/heads/main")),
-		Integration: strings.TrimSpace(t1Git(t, fx.t1Fixture, fx.repo, "rev-parse", "refs/heads/kvasir/"+t1StmID+"/integration")),
+		Stimulus: snap.Stimuli[i],
+		Handoffs: slices.DeleteFunc(snap.Handoffs, func(h model.Handoff) bool { return h.Stm != t1StmID }),
+		Main:     strings.TrimSpace(t1Git(t, fx.t1Fixture, fx.repo, "rev-parse", "refs/heads/main")),
 	}
 }
 
@@ -893,8 +802,11 @@ func (w *ownerWatch) waitLog(t *testing.T, want string, count int) {
 func (w *ownerWatch) waitLaterTicks(t *testing.T, fx ownerFixture) {
 	t.Helper()
 	*fx.fences++
-	id := fmt.Sprintf("H-039%d", *fx.fences)
-	t1MustRunOK(t, fx.t1Fixture, "delegate", "--stm", ownerFenceStm, "--id", id, "--dedupe", id, "--kind", "implement",
+	stm, id := ownerFenceStm(*fx.fences), fmt.Sprintf("H-039%d", *fx.fences)
+	t1MustRunOK(t, fx.t1Fixture, "open", "--stm", stm, "--actor", "claude")
+	t1MustRunOK(t, fx.t1Fixture, "delegate", "--stm", stm, "--id", id, "--dedupe", id, "--kind", "implement",
 		"--cap", "core", "--exclude", "claude,codex", "--write", id+".txt", "--actor", "claude")
 	w.waitLog(t, "watch: ready:"+id+":e0:r1:o0:gemini deferred (context_missing)", 3)
 }
+
+func ownerFenceStm(n int) string { return fmt.Sprintf("STM-039%d", n) }

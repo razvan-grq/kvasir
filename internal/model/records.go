@@ -9,7 +9,7 @@ import (
 type PendingHead struct {
 	Ref       string     `json:"ref"`
 	Commit    CommitHash `json:"commit"`
-	HandoffID *HandoffID `json:"handoff_id"`
+	HandoffID HandoffID  `json:"handoff_id"`
 }
 
 // HaltRecord stores the active incident halt payload in bus.json (KV-08, PROTOCOL-V2.md §3).
@@ -34,14 +34,12 @@ type Bus struct {
 
 // Stimulus models .kvasir/stimuli/<stm>.json (PROTOCOL-V2.md §3).
 type Stimulus struct {
-	ID               StimulusID     `json:"id"`
-	Owner            FamilyID       `json:"owner"`
-	Status           StimulusStatus `json:"status"`
-	SliceCount       int            `json:"slice_count"`
-	TestedCommit     CommitHash     `json:"tested_commit"`
-	FailedLandCommit *CommitHash    `json:"failed_land_commit"`
-	PendingHead      *PendingHead   `json:"pending_head"`
-	CreatedSeq       Seq            `json:"created_seq"`
+	ID           StimulusID     `json:"id"`
+	Owner        FamilyID       `json:"owner"`
+	Status       StimulusStatus `json:"status"`
+	LandedCommit *CommitHash    `json:"landed_commit"`
+	PendingHead  *PendingHead   `json:"pending_head"`
+	CreatedSeq   Seq            `json:"created_seq"`
 }
 
 // Handoff models .kvasir/handoffs/<id>.json and .kvasir/dlq/<id>.json (PROTOCOL-V2.md §3).
@@ -58,7 +56,7 @@ type Handoff struct {
 	TriedFamilies    []FamilyID    `json:"tried_families"`
 	BaseCommit       CommitHash    `json:"base_commit"`
 	ReproducerCommit *CommitHash   `json:"reproducer_commit"`
-	FailedSettleHead *CommitHash   `json:"failed_settle_head"`
+	FailedLandBase   *CommitHash   `json:"failed_land_base"`
 	WriteScope       []ScopeEntry  `json:"write_scope"`
 	ReadScope        []ScopeEntry  `json:"read_scope"`
 	Priority         Priority      `json:"priority"`
@@ -175,15 +173,14 @@ type Event struct {
 	HaltConfirmed *bool   `json:"halt_confirmed,omitzero"`
 	Reason        *string `json:"reason,omitzero"`
 
-	// deliver, settle & land fields (branch_age_s also on escalate and to_status == "dlq")
+	// deliver & land fields (branch_age_s also on escalate and to_status == "dlq")
 	ReadScope          []ScopeEntry `json:"read_scope,omitzero"`
 	WriteScope         []ScopeEntry `json:"write_scope,omitzero"`
 	TouchedRead        []string     `json:"touched_read,omitzero"`
 	TouchedWrite       []string     `json:"touched_write,omitzero"`
 	Evidence           *Evidence    `json:"evidence,omitzero"`
 	Verdict            *Verdict     `json:"verdict,omitzero"`
-	EvidenceStale      *bool        `json:"evidence_stale,omitzero"`
-	SettleBase         CommitHash   `json:"settle_base,omitzero"` // settle only
+	LandBase           CommitHash   `json:"land_base,omitzero"` // land only
 	SetupMs            *int64       `json:"setup_ms,omitzero"`
 	WallMs             *int64       `json:"wall_ms,omitzero"`
 	TokensIn           *int64       `json:"tokens_in,omitzero"`
@@ -273,10 +270,9 @@ type deliveryEventWire struct {
 	deliveryFields
 }
 
-type settleEventWire struct {
+type landEventWire struct {
 	EventHeader
-	EvidenceStale bool       `json:"evidence_stale"`
-	SettleBase    CommitHash `json:"settle_base,omitzero"`
+	LandBase CommitHash `json:"land_base,omitzero"`
 	deliveryFields
 }
 
@@ -321,14 +317,13 @@ func (e Event) MarshalJSON() ([]byte, error) {
 		return json.Marshal(resumeEventWire{EventHeader: hdr, HaltConfirmed: e.HaltConfirmed, Reason: e.Reason})
 	case VerbHalt:
 		return json.Marshal(haltEventWire{EventHeader: hdr, Reason: e.Reason})
-	case VerbSettle:
-		return json.Marshal(settleEventWire{
+	case VerbLand:
+		return json.Marshal(landEventWire{
 			EventHeader:    hdr,
-			EvidenceStale:  derefBool(e.EvidenceStale),
-			SettleBase:     e.SettleBase,
+			LandBase:       e.LandBase,
 			deliveryFields: e.deliveryWire(),
 		})
-	case VerbDeliver, VerbLand:
+	case VerbDeliver:
 		return json.Marshal(deliveryEventWire{
 			EventHeader:    hdr,
 			deliveryFields: e.deliveryWire(),

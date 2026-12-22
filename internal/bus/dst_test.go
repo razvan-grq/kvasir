@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,11 +22,12 @@ const (
 	opClaim
 	opRenew
 	opDeliver
+	opReview
 	opRelease
 	opFail
-	opSettle
 	opRework
 	opLand
+	opPush
 	opHalt
 	opResume
 	opAdvanceClock
@@ -42,18 +44,33 @@ type dstStep struct {
 
 func (s dstStep) String() string {
 	names := []string{
-		"delegate", "claim", "renew", "deliver", "release", "fail",
-		"settle", "rework", "land", "halt", "resume", "tick", "reset",
+		"delegate", "claim", "renew", "deliver", "review", "release", "fail",
+		"rework", "land", "push", "halt", "resume", "tick", "reset",
 	}
 	return fmt.Sprintf("%s(actor=%s,slice=%d,c=%d,s=%d)", names[s.kind], s.actor, s.slice, s.commit, s.secs)
 }
 
+// dstWeights keeps halts and lost claims rare, so that sequences get as far as landing.
+var dstWeights = map[dstOpKind]int{
+	opDelegate: 6, opClaim: 8, opRenew: 2, opDeliver: 10, opReview: 5, opRelease: 1, opFail: 1,
+	opRework: 2, opLand: 10, opPush: 2, opHalt: 1, opResume: 4, opAdvanceClock: 2, opReset: 1,
+}
+
+func dstMix() []dstOpKind {
+	var mix []dstOpKind
+	for kind := opDelegate; kind <= opReset; kind++ {
+		mix = append(mix, slices.Repeat([]dstOpKind{kind}, dstWeights[kind])...)
+	}
+	return mix
+}
+
 func generateDSTSteps(rng *rand.Rand, n int) []dstStep {
 	fams := []model.FamilyID{"gemini", "claude", "codex"}
+	mix := dstMix()
 	steps := make([]dstStep, 0, n)
 	for i := range n {
 		steps = append(steps, dstStep{
-			kind:   dstOpKind(rng.IntN(13)),
+			kind:   mix[rng.IntN(len(mix))],
 			actor:  fams[rng.IntN(len(fams))],
 			slice:  rng.IntN(3),
 			commit: i + 1,
@@ -77,7 +94,7 @@ func shrinkSteps(steps []dstStep, fails func([]dstStep) bool) []dstStep {
 	return cur
 }
 
-func runDSTSequence(t *testing.T, steps []dstStep) error {
+func runDSTSequence(t *testing.T, steps []dstStep, lands map[bool]int) error {
 	dir := filepath.Join(t.TempDir(), ".kvasir")
 	clk := newFakeClock(1_000_000_000_000)
 	git := newFakeGit("c0")
@@ -97,10 +114,12 @@ func runDSTSequence(t *testing.T, steps []dstStep) error {
 	if _, err := b.Init(ctx, "main"); err != nil {
 		return err
 	}
-	if _, err := b.OpenStimulus(ctx, "STM-1", "claude"); err != nil {
-		return err
+	for _, stm := range []model.StimulusID{"STM-0", "STM-1", "STM-2"} {
+		if _, err := b.OpenStimulus(ctx, stm, "claude"); err != nil {
+			return err
+		}
 	}
-	return replayAndCheckDST(ctx, b, clk, git, dir, steps)
+	return replayAndCheckDST(ctx, b, clk, git, dir, steps, lands)
 }
 
 func replayAndCheckDST(
@@ -110,6 +129,7 @@ func replayAndCheckDST(
 	git *fakeGit,
 	dir string,
 	steps []dstStep,
+	lands map[bool]int,
 ) error {
 	prevStatus := map[model.HandoffID]model.HandoffStatus{}
 	prevEpoch := map[model.HandoffID]model.ClaimEpoch{}
@@ -122,10 +142,16 @@ func replayAndCheckDST(
 		if err := checkDSTInvariants(snap, prevStatus, prevEpoch); err != nil {
 			return fmt.Errorf("invariant failed after %s: %w", st, err)
 		}
+		if err := checkDSTLandings(ctx, snap, git); err != nil {
+			return fmt.Errorf("invariant failed after %s: %w", st, err)
+		}
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
 	if err != nil {
 		return err
+	}
+	for _, passed := range []bool{true, false} {
+		lands[passed] += bytes.Count(data, fmt.Appendf(nil, `"integration_passed":%t`, passed))
 	}
 	return bus.ValidateTrace(bytes.NewReader(data))
 }
@@ -133,7 +159,7 @@ func replayAndCheckDST(
 var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fakeGit, model.HandoffID, dstStep){
 	opDelegate: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, st dstStep) {
 		_, _ = b.Delegate(ctx, bus.DelegateRequest{
-			ID: hid, Stm: "STM-1", Actor: "claude",
+			ID: hid, Stm: dstStimulus(st), Actor: "claude",
 			DedupeKey:  model.DedupeKey(fmt.Sprintf("k-%d", st.slice)),
 			Kind:       model.KindImplement,
 			Capability: "core",
@@ -148,16 +174,23 @@ var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fak
 	opDeliver: func(ctx context.Context, b *bus.Bus, _ *fakeClock, git *fakeGit, hid model.HandoffID, st dstStep) {
 		applyDSTDeliver(ctx, b, git, hid, st)
 	},
+	opReview:  applyDSTReview,
 	opRelease: applyDSTRelease,
 	opFail:    applyDSTFail,
-	opSettle: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, _ dstStep) {
-		_, _ = b.Settle(ctx, hid, "claude")
-	},
 	opRework: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, _ dstStep) {
 		_, _ = b.Rework(ctx, hid, "claude")
 	},
-	opLand: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, _ dstStep) {
-		_, _ = b.Land(ctx, "STM-1", "claude")
+	opLand: func(ctx context.Context, b *bus.Bus, _ *fakeClock, git *fakeGit, _ model.HandoffID, st dstStep) {
+		// A third of the lands conflict, and a third see a push arrive during the checks.
+		git.mergeConflict = st.secs%3 == 0
+		if st.secs%3 == 1 {
+			git.onMerge = func() { git.push(model.CommitHash(fmt.Sprintf("push-%d", st.commit))) }
+		}
+		_, _ = b.Land(ctx, dstStimulus(st), "claude")
+		git.mergeConflict, git.onMerge = false, nil
+	},
+	opPush: func(_ context.Context, _ *bus.Bus, _ *fakeClock, git *fakeGit, _ model.HandoffID, st dstStep) {
+		git.push(model.CommitHash(fmt.Sprintf("push-%d", st.commit)))
 	},
 	opHalt: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, st dstStep) {
 		_, _ = b.Halt(ctx, st.actor, nil, "dst")
@@ -171,6 +204,10 @@ var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fak
 	opReset: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, _ dstStep) {
 		_, _ = b.Reset(ctx, model.ActorHuman)
 	},
+}
+
+func dstStimulus(st dstStep) model.StimulusID {
+	return model.StimulusID(fmt.Sprintf("STM-%d", st.slice))
 }
 
 func applyDSTStep(ctx context.Context, b *bus.Bus, clk *fakeClock, git *fakeGit, st dstStep) {
@@ -225,10 +262,42 @@ func applyDSTDeliver(ctx context.Context, b *bus.Bus, git *fakeGit, hid model.Ha
 		SliceFiles:      1,
 		SliceLOC:        5,
 	})
+	// Mostly the holder delivers, sometimes another family tries.
+	actor := *h.ClaimedBy
+	if st.secs%5 == 0 {
+		actor = st.actor
+	}
 	_, _ = b.Deliver(ctx, bus.DeliverRequest{
-		ID: hid, Actor: st.actor, Epoch: h.ClaimEpoch,
+		ID: hid, Actor: actor, Epoch: h.ClaimEpoch,
 		DeliveredCommit: cmt, Evidence: model.DefaultImplementEvidenceFloor,
 	})
+}
+
+// applyDSTReview approves a delivered slice, unless the claim gets other work.
+func applyDSTReview(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, st dstStep) {
+	snap, err := b.Status(ctx)
+	if err != nil {
+		return
+	}
+	h := findByID(snap.Handoffs, hid)
+	if h == nil || h.Status != model.HandoffDelivered {
+		return
+	}
+	author, reviewer := *h.ClaimedBy, model.FamilyID("codex")
+	if author == reviewer {
+		reviewer = "gemini"
+	}
+	id := model.HandoffID(fmt.Sprintf("V-%d", st.commit))
+	_, _ = b.Delegate(ctx, bus.DelegateRequest{
+		ID: id, Stm: h.Stm, Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: model.KindVerify, Capability: "core",
+		ParentID: &hid, ExcludeFamilies: []model.FamilyID{author}, Priority: model.Priority{CostOfDelay: 9, DurationEst: 1},
+	})
+	if r, err := b.Claim(ctx, reviewer); err == nil && r.ID == id {
+		_, _ = b.Deliver(ctx, bus.DeliverRequest{
+			ID: id, Actor: reviewer, Epoch: r.ClaimEpoch, DeliveredCommit: *h.DeliveredCommit,
+			Verdict: new(model.VerdictApprove), Evidence: model.DefaultImplementEvidenceFloor,
+		})
+	}
 }
 
 func checkDSTInvariants(
@@ -255,6 +324,33 @@ func checkDSTInvariants(
 	return nil
 }
 
+// checkDSTLandings checks that the target keeps every push and holds exactly the settled stimuli.
+func checkDSTLandings(ctx context.Context, snap bus.Snapshot, git *fakeGit) error {
+	target := git.refs["refs/heads/main"]
+	for _, pushed := range git.pushed {
+		if ok, _ := git.IsAncestor(ctx, pushed, target); !ok {
+			return fmt.Errorf("target lost outside push %s", pushed)
+		}
+	}
+	settled := map[model.StimulusID]bool{}
+	for i := range snap.Handoffs {
+		h := &snap.Handoffs[i]
+		if h.Status != model.HandoffSettled {
+			continue
+		}
+		settled[h.Stm] = true
+		if ok, _ := git.IsAncestor(ctx, *h.DeliveredCommit, target); !ok {
+			return fmt.Errorf("landed %s is not on the target", h.ID)
+		}
+	}
+	for _, stm := range snap.Stimuli {
+		if (stm.Status == model.StimulusSettled) != settled[stm.ID] {
+			return fmt.Errorf("stimulus %s is %s while its slice settled=%v", stm.ID, stm.Status, settled[stm.ID])
+		}
+	}
+	return nil
+}
+
 func findByID(all []model.Handoff, id model.HandoffID) *model.Handoff {
 	for i := range all {
 		if all[i].ID == id {
@@ -264,18 +360,22 @@ func findByID(all []model.Handoff, id model.HandoffID) *model.Handoff {
 	return nil
 }
 
-// TestStatefulModelDST exercises 25 seeded multi-actor sequences against the real *os.Root bus
+// TestStatefulModelDST exercises 25 seeded multi-actor sequences on three stimuli against the real *os.Root bus
 // with the built-in ~15-line greedy slice-deletion shrinker and KV-25 trace conformance check.
 func TestStatefulModelDST(t *testing.T) {
 	t.Parallel()
+	lands := map[bool]int{}
 	for seed := uint64(1); seed <= 25; seed++ {
 		rng := rand.New(rand.NewPCG(seed, 42))
-		steps := generateDSTSteps(rng, 24)
-		if err := runDSTSequence(t, steps); err != nil {
+		steps := generateDSTSteps(rng, 100)
+		if err := runDSTSequence(t, steps, lands); err != nil {
 			minSteps := shrinkSteps(steps, func(cand []dstStep) bool {
-				return runDSTSequence(t, cand) != nil
+				return runDSTSequence(t, cand, lands) != nil
 			})
 			t.Fatalf("DST seed=%d failed: %v\nminimized (%d/%d steps): %v", seed, err, len(minSteps), len(steps), minSteps)
 		}
+	}
+	if lands[true] < 5 || lands[false] < 5 {
+		t.Fatalf("sequences reached too few lands to prove anything: %v", lands)
 	}
 }

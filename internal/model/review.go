@@ -1,7 +1,7 @@
 package model
 
 // HasActiveReview reports whether any review handoff for (impl.ID, impl.Round)
-// is currently in ready or claimed status (§4.1 settle/rework guard, KV-19.1).
+// is currently in ready or claimed status (§4.1 land/rework guard, KV-19).
 func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 	for i := range candidates {
 		r := &candidates[i]
@@ -13,7 +13,7 @@ func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 }
 
 // ReviewGateSatisfied evaluates KV-18 (0.1.2) on delivered implement handoff impl:
-//   - When !impl.RequiresVerify: settled reviews do not gate settle(impl) regardless of verdict (L5).
+//   - When !impl.RequiresVerify: settled reviews do not gate landing impl regardless of verdict (L5).
 //   - When impl.RequiresVerify: requires a settled governing review r (the settled tiebreak if one
 //     exists for (impl.ID, impl.Round, impl.DeliveredCommit), else the settled verify — falling back
 //     to settled verify if tiebreak terminated in dlq per TR-18) with r.Verdict == "approve",

@@ -1,5 +1,5 @@
-// Package bus implements Kvasir Protocol 0.1.3's file-locked coordination bus,
-// atomic *os.Root state store, two-phase merge.lock -> bus.lock settle/land,
+// Package bus implements Kvasir Protocol 0.2.0's file-locked coordination bus,
+// atomic *os.Root state store, two-phase merge.lock -> bus.lock land,
 // pending_head crash recovery (KV-03), and KV-25 events.jsonl trace validator.
 package bus
 

@@ -302,7 +302,7 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	okLauncher := writeExecutableStub(t, "ok.sh", "#!/bin/sh\nexit 0\n")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
 
-	// Delegate and approve a verify review, settle, advance main separately to exercise sync-merge land, then land.
+	// Delegate and approve a verify review, advance main separately, then land.
 	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0002", "--dedupe", "v1",
 		"--kind", "verify", "--cap", "core", "--parent", "H-0001", "--exclude", "gemini", "--write", "foo_test.go", "--actor", "claude")
 	runLF003CLI(t, bin, repo, "claim", "--actor", "claude")
@@ -314,14 +314,8 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	revSHA := strings.TrimSpace(runGitOut(t, wtRev, "rev-parse", "HEAD"))
 	runLF003CLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", revSHA, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
-	runLF003CLI(t, bin, repo, "settle", "--id", "H-0001", "--actor", "claude")
 
-	diff := mustStatusViewJSON(t, repo).Progress.Stimuli[0].InspectDiff
-	if !strings.Contains(runReportedGitDiffCommand(t, diff), "+ok") {
-		t.Fatalf("missing integrated change in %s", diff)
-	}
-
-	// Advance main independently so land performs a sync merge (landing_commit != tested_commit), then detach HEAD.
+	// Advance main independently so land merges onto a moved target, then detach HEAD.
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("independent main commit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -343,8 +337,11 @@ func assertLandedStatusHumanAndJSON(t *testing.T, repo, actualMainHead string) {
 	}
 	sp := p.Stimuli[0]
 	if sp.LandingBranch != "main" || string(sp.LandingCommit) != actualMainHead {
-		t.Fatalf("expected landing branch=main commit=%s, got branch=%q commit=%q (tested=%s)",
-			actualMainHead, sp.LandingBranch, sp.LandingCommit, sp.TestedCommit)
+		t.Fatalf("expected landing branch=main commit=%s, got branch=%q commit=%q",
+			actualMainHead, sp.LandingBranch, sp.LandingCommit)
+	}
+	if own := runReportedGitDiffCommand(t, sp.InspectDiff); !strings.Contains(own, "+ok") || strings.Contains(own, "independent main commit") {
+		t.Fatalf("expected %q to show only the landed stimulus, got:\n%s", sp.InspectDiff, own)
 	}
 	diffOut := runReportedGitDiffCommand(t, p.Handoffs[0].InspectDiff)
 	if !strings.Contains(diffOut, "+ok") {
@@ -571,7 +568,7 @@ func captureBusAndSessionFiles(t *testing.T, repo string) map[string]string {
 
 func readRawBusSnapshot(t *testing.T, repo string) bus.Snapshot {
 	t.Helper()
-	b, _, err := openBus(globalOpts{repo: repo, lockWait: bus.DefaultLockWait, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}})
+	b, _, err := openBus(globalOpts{repo: repo, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,7 +693,7 @@ func assertJSONErrorCodeAndFix(t *testing.T, stdout, wantCode, wantFixSubstr str
 }
 
 func TestStatusOwnerDiagnostic(t *testing.T) {
-	stm := model.Stimulus{ID: "STM-0001", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "abc"}
+	stm := model.Stimulus{ID: "STM-0001", Owner: "gemini", Status: model.StimulusActive}
 	h := model.Handoff{Stm: stm.ID, ID: "H-0001", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 2, ClaimEpoch: 3}
 	env := &inspectEnv{repoDir: t.TempDir(), events: eventsSummary{byStm: make(map[model.StimulusID]confirmedAction)}}
 	d := session.AttemptDiagnostic{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Round: h.Round, Epoch: h.ClaimEpoch}
@@ -722,28 +719,6 @@ func TestStatusOwnerDiagnostic(t *testing.T) {
 	env.events.byStm[stm.ID] = confirmedAction{TsNs: 11}
 	if b := classifyDeliveredHandoff(env, stm, h, &handoffProgress{}); b != nil {
 		t.Errorf("stale delivery: %+v", b)
-	}
-}
-
-func TestStatusOwnerDiagnosticLand(t *testing.T) {
-	stm := model.Stimulus{ID: "STM-0001", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "abc"}
-	d := session.AttemptDiagnostic{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, BusOutcome: "incomplete_owner_decision"}
-	env := &inspectEnv{
-		repoDir:     t.TempDir(),
-		events:      eventsSummary{byStm: map[model.StimulusID]confirmedAction{stm.ID: {TsNs: 11}}},
-		diagnostics: []diagRecord{{diag: d, path: "owner.json", finishedNs: 10}},
-	}
-	if b := populateLandReadyStimulus(env, stm, &stimulusProgress{}); b != nil {
-		t.Errorf("stale land: %+v", b)
-	}
-	env.diagnostics[0].finishedNs = 12
-	sp := stimulusProgress{}
-	if b := populateLandReadyStimulus(env, stm, &sp); b == nil || b.Code != "INCOMPLETE_OWNER_DECISION" || b.Diagnostic != "owner.json" || sp.State != stateBlocked {
-		t.Errorf("land: blocker=%+v progress=%+v", b, sp)
-	}
-	env.sessions = []session.Entry{{Role: session.RoleOwner, Family: stm.Owner, Stm: stm.ID, ActivePID: os.Getpid()}}
-	if b := populateLandReadyStimulus(env, stm, &sp); b != nil || sp.State != stateRunning {
-		t.Errorf("live owner: blocker=%+v progress=%+v", b, sp)
 	}
 }
 

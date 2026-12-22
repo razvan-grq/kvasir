@@ -1,4 +1,4 @@
-// Package model defines Kvasir Protocol 0.1.3's pure, zero-IO domain types,
+// Package model defines Kvasir Protocol 0.2.0's pure, zero-IO domain types,
 // algebraic evidence lattice (KV-09), integer escalation gate (KV-07),
 // zero-allocation lexical path scopes (KV-10), and review-gate predicates (KV-18).
 package model
@@ -329,7 +329,6 @@ const (
 	VerbFail     Verb = "fail"
 	VerbExpire   Verb = "expire"
 	VerbRework   Verb = "rework"
-	VerbSettle   Verb = "settle"
 	VerbLand     Verb = "land"
 	VerbEscalate Verb = "escalate"
 	VerbHalt     Verb = "halt"
@@ -341,7 +340,7 @@ const (
 func (v Verb) Valid() bool {
 	switch v {
 	case VerbOpen, VerbDelegate, VerbClaim, VerbRenew, VerbDeliver,
-		VerbRelease, VerbFail, VerbExpire, VerbRework, VerbSettle,
+		VerbRelease, VerbFail, VerbExpire, VerbRework,
 		VerbLand, VerbEscalate, VerbHalt, VerbResume, VerbReset:
 		return true
 	default:

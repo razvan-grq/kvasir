@@ -214,8 +214,6 @@ type VerifyConfig struct {
 // LimitsConfig defines [limits] positive integer ceilings in kvasir.toml (KV-06).
 type LimitsConfig struct {
 	MaxActiveStimuli     int   `json:"max_active_stimuli" toml:"max_active_stimuli"`
-	MaxWIPPerStimulus    int   `json:"max_wip_per_stimulus" toml:"max_wip_per_stimulus"`
-	MaxSlicesPerStimulus int   `json:"max_slices_per_stimulus" toml:"max_slices_per_stimulus"`
 	DefaultClaimTTLS     int64 `json:"default_claim_ttl_s" toml:"default_claim_ttl_s"`
 	LeaseCapS            int64 `json:"lease_cap_s" toml:"lease_cap_s"`
 	MaxRenewals          int   `json:"max_renewals" toml:"max_renewals"`
@@ -243,10 +241,8 @@ func (l LimitsConfig) Validate() error {
 }
 
 func (l LimitsConfig) allPositive() bool {
-	vals := [13]int64{
+	vals := [...]int64{
 		int64(l.MaxActiveStimuli),
-		int64(l.MaxWIPPerStimulus),
-		int64(l.MaxSlicesPerStimulus),
 		l.DefaultClaimTTLS,
 		l.LeaseCapS,
 		int64(l.MaxRenewals),

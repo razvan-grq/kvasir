@@ -82,7 +82,7 @@ func TestMaintenanceReviewHints(t *testing.T) {
 	commitFixtureFile(t, wt, "hello_test.go", "review")
 	sha := strings.TrimSpace(runGitOut(t, wt, "rev-parse", "HEAD"))
 	got := mustRunOK(t, base, "deliver", "--id", "H-2", "--actor", "claude", "--epoch", "1", "--commit", sha, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
-	if strings.Contains(got, "settle --id H-2") || !strings.Contains(got, "kvasir status") {
+	if strings.Contains(got, "land") || !strings.Contains(got, "kvasir status") {
 		t.Errorf("review already settled: %s", got)
 	}
 }
@@ -110,7 +110,8 @@ func TestPruneDirtyTerminal(t *testing.T) {
 	}
 	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", commit, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 	requireRetained(t, base, "V-1")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	gitOut(t, dir, "checkout", "-q", "--detach")
+	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
 	requireRetained(t, base, "H-1")
 	if err := os.Remove(filepath.Join(review, "review.log")); err != nil {
 		t.Fatal(err)

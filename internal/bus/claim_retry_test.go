@@ -23,7 +23,6 @@ func TestClaimRetriesOnce(t *testing.T) {
 	for _, changes := range []int{1, 2} {
 		b, _, git := openProbeBus(t)
 		ctx := t.Context()
-		_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
 		add := func(i int) {
 			if i <= changes {
 				delegatePriority(t, b, i)
@@ -46,8 +45,12 @@ func TestClaimRetriesOnce(t *testing.T) {
 func delegatePriority(t *testing.T, b *Bus, i int) {
 	t.Helper()
 	id := []string{"A", "B", "C"}[i]
+	stm := model.StimulusID("STM-" + id)
+	if _, err := b.OpenStimulus(t.Context(), stm, "claude"); err != nil {
+		t.Fatal(err)
+	}
 	_, err := b.Delegate(t.Context(), DelegateRequest{
-		ID: model.HandoffID(id), Stm: "STM-1", Actor: "claude", DedupeKey: model.DedupeKey(id),
+		ID: model.HandoffID(id), Stm: stm, Actor: "claude", DedupeKey: model.DedupeKey(id),
 		Kind: model.KindImplement, Capability: "core", WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(id + ".go")},
 		Priority: model.Priority{DurationEst: 1, CostOfDelay: i + 1},
 	})

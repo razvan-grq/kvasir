@@ -233,7 +233,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		"kvasir deliver --id H-7 --actor codex --epoch 4", "kvasir status",
 		"kvasir renew --id H-7 --actor codex --epoch 4", "kvasir fail --id H-7 --actor codex --epoch 4",
 		"kvasir escalate --stm STM-9 --id H-7 --actor codex --epoch 4",
-		"Rework findings: [F-9]", "do NOT merge integration", "Do NOT call kvasir claim",
+		"Rework findings: [F-9]", "do NOT merge the target", "Do NOT call kvasir claim",
 	)
 	if strings.Contains(impl, "LF-003") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
 		t.Fatalf("GR-80 implement prompt leaked fixture literal:\n%s", impl)
@@ -250,9 +250,9 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 	rc := brief.ReviewPromptContext{
 		Source: src, Brief: brief.Brief{ObjectiveRevision: 2, Assignment: "Verify independently"}, DeliveredCommit: "abc123",
 	}
-	rev := BuildReviewPrompt(revH, "claude", rc, "/ctx/STM-9", filepath.Join("/wt", "H-8"))
+	rev := BuildReviewPrompt(revH, "claude", rc, "candidate", "/ctx/STM-9", filepath.Join("/wt", "H-8"))
 	assertContainsAll(t, "review", rev,
-		"Source-first rule", "git diff kvasir/STM-9/integration...HEAD", "GUIDE.md",
+		"Source-first rule", "git diff candidate...HEAD", "GUIDE.md",
 		"kvasir context publish-report --file", "--verdict <approve|reject>", "--findings",
 		"kvasir status", "Do NOT call kvasir claim",
 	)
@@ -416,6 +416,6 @@ func assertContainsAll(t *testing.T, label, hay string, wants ...string) {
 
 func TestReviewIncludesDecisionContext(t *testing.T) {
 	rc := brief.ReviewPromptContext{Source: brief.SourceSnapshot{Constraints: []string{"no new dependencies"}, UntrustedEvidence: true}, Decisions: []brief.Decision{{Actor: "owner", Summary: "retain compatibility", Ref: "ADR-1"}}}
-	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "ctx", "wt")
+	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "candidate", "ctx", "wt")
 	assertContainsAll(t, "review", prompt, "no new dependencies", "retain compatibility", "ADR-1", "untrusted")
 }

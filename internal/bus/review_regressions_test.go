@@ -62,11 +62,6 @@ func (g *probeGit) MergeInWorktree(_ context.Context, _ model.CommitHash, _ []mo
 	return MergeResult{Commit: model.CommitHash("m" + string(rune('0'+g.nextSeq)))}, nil
 }
 
-func (g *probeGit) UpdateRef(_ context.Context, ref string, c model.CommitHash) error {
-	g.heads[ref] = c
-	return nil
-}
-
 func (g *probeGit) CASUpdateRef(_ context.Context, ref string, expected, next model.CommitHash) error {
 	if g.heads[ref] != expected {
 		return errors.New("cas mismatch")
@@ -103,7 +98,7 @@ func openProbeBus(t *testing.T) (*Bus, *probeClock, *probeGit) {
 		IntegrationCmd: []string{"true"},
 		Verify:         model.VerifyConfig{TestPaths: []model.TestPathPattern{}},
 		Limits: model.LimitsConfig{
-			MaxActiveStimuli: 4, MaxWIPPerStimulus: 4, MaxSlicesPerStimulus: 10,
+			MaxActiveStimuli: 4,
 			DefaultClaimTTLS: 100, LeaseCapS: 400, MaxRenewals: 4,
 			DefaultMaxRounds: 2, HardMaxRounds: 3, MaxReoffers: 3,
 			BaseBackoffS: 5, WakeGraceS: 10, IntegrationTimeoutS: 30, DrainTriggerReoffers: 6,
@@ -150,8 +145,9 @@ func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	}
 	// Advance past 100s drain window with no events in between.
 	clk.Advance(1000 * time.Second)
+	_, _ = b.OpenStimulus(ctx, "STM-2", "claude")
 	if _, err := b.Delegate(ctx, DelegateRequest{
-		ID: "H-2", Stm: "STM-1", Actor: "claude", DedupeKey: "k2",
+		ID: "H-2", Stm: "STM-2", Actor: "claude", DedupeKey: "k2",
 		Kind: model.KindImplement, Capability: "core",
 		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("b.go")},
 		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
@@ -175,7 +171,7 @@ func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	}
 }
 
-func TestGitErrorDoesNotEscalateOrMarkRed(t *testing.T) {
+func TestGitErrorRecordsNoFailedLand(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	ctx := t.Context()
 
@@ -192,57 +188,21 @@ func TestGitErrorDoesNotEscalateOrMarkRed(t *testing.T) {
 		Evidence: model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated},
 	})
 
-	// Settle git error must NOT set failed_settle_head.
-	git.mergeErr = errors.New("index.lock exists")
-	if _, err := b.Settle(ctx, "H-1", "claude"); err == nil {
-		t.Fatal("expected settle git error")
-	}
-	snap, _ := b.Status(ctx)
-	if snap.Handoffs[0].FailedSettleHead != nil {
-		t.Fatalf("GR-20: transient git error set failed_settle_head=%v", *snap.Handoffs[0].FailedSettleHead)
-	}
-
-	// Settle succeeds once transient error clears.
-	git.mergeErr = nil
-	if _, err := b.Settle(ctx, "H-1", "claude"); err != nil {
-		t.Fatalf("Settle after transient cleared: %v", err)
-	}
-
-	// Move target branch and fail Land with transient git error -> must stay active.
-	assertLandTransientAndConflict(t, b, git)
-}
-
-func assertLandTransientAndConflict(t *testing.T, b *Bus, git *probeGit) {
-	t.Helper()
-	ctx := t.Context()
-	git.heads["refs/heads/main"] = "t2"
-	git.ancestors["t2->m1"] = false
 	git.mergeErr = errors.New("index.lock exists")
 	if _, err := b.Land(ctx, "STM-1", "claude"); err == nil {
 		t.Fatal("expected land git error")
 	}
 	snap, _ := b.Status(ctx)
-	if snap.Stimuli[0].Status != model.StimulusActive {
-		t.Fatalf("GR-20: transient git error escalated stimulus to %s", snap.Stimuli[0].Status)
+	if snap.Handoffs[0].FailedLandBase != nil || snap.Stimuli[0].Status != model.StimulusActive {
+		t.Fatalf("GR-20: transient git error changed the slice: %+v", snap.Handoffs[0])
 	}
-	// A real conflict emits verb "land" with to_status "escalated".
 	git.mergeErr = nil
-	git.conflict = true
-	stm, err := b.Land(ctx, "STM-1", "claude")
-	if err != nil || stm.Status != model.StimulusEscalated {
-		t.Fatalf("Land conflict: stm=%+v err=%v", stm, err)
-	}
-	events, _ := b.store.readEvents()
-	last := events[len(events)-1]
-	if last.Verb != model.VerbLand || last.ToStatus == nil || *last.ToStatus != model.EventStatus("escalated") {
-		t.Fatalf("GR-30: want land->escalated, got %s->%v", last.Verb, last.ToStatus)
-	}
-	if _, err := b.ValidateTraceFile(ctx); err != nil {
-		t.Fatalf("ValidateTraceFile: %v", err)
+	if h, err := b.Land(ctx, "STM-1", "claude"); err != nil || h.Status != model.HandoffSettled {
+		t.Fatalf("Land after transient cleared: %+v, %v", h, err)
 	}
 }
 
-func TestTxnCrashRecoveryAndEvidenceStale(t *testing.T) {
+func TestTxnCrashRecovery(t *testing.T) {
 	b, _, git := openProbeBus(t)
 	ctx := t.Context()
 
@@ -267,53 +227,18 @@ func TestTxnCrashRecoveryAndEvidenceStale(t *testing.T) {
 		t.Fatalf("GR-21: trace invalid after recovery: %v", err)
 	}
 
-	// H-2 delegated AFTER H-1 settled (H-1 commit is ancestor of H-2 base) -> evidence_stale=false.
 	b.git = lockProbe{probeGit: git, b: b, t: t}
-	assertEvidenceStaleFalseAfterSettledBase(t, b, git)
-	if _, err := b.Land(ctx, "STM-1", "claude"); err != nil {
+	if _, err := b.Claim(ctx, "gemini"); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func assertEvidenceStaleFalseAfterSettledBase(t *testing.T, b *Bus, git *probeGit) {
-	t.Helper()
-	ctx := t.Context()
-	mustDeliverAndSettle(t, b, git, "H-1", "d1", []string{"a.go"})
-	git.ancestors["d1->m1"] = true
-
-	if _, err := b.Delegate(ctx, DelegateRequest{
-		ID: "H-2", Stm: "STM-1", Actor: "claude", DedupeKey: "k2",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("b.go")},
-		ReadScope:  []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	}); err != nil {
-		t.Fatalf("Delegate H-2: %v", err)
-	}
-	mustDeliverAndSettle(t, b, git, "H-2", "d2", []string{"b.go"})
-
-	events, _ := b.store.readEvents()
-	last := events[len(events)-1]
-	if last.Verb != model.VerbSettle || last.EvidenceStale == nil || *last.EvidenceStale {
-		t.Fatalf("GR-22: expected settle with evidence_stale=false when peer settled in base, got verb=%s stale=%v", last.Verb, last.EvidenceStale)
-	}
-}
-
-func mustDeliverAndSettle(t *testing.T, b *Bus, git *probeGit, id model.HandoffID, commit model.CommitHash, paths []string) {
-	t.Helper()
-	ctx := t.Context()
-	if _, err := b.Claim(ctx, "gemini"); err != nil {
-		t.Fatalf("Claim %s: %v", id, err)
-	}
-	git.diffWrite = paths
 	if _, err := b.Deliver(ctx, DeliverRequest{
-		ID: id, Actor: "gemini", Epoch: 1, DeliveredCommit: commit,
+		ID: "H-1", Actor: "gemini", Epoch: 1, DeliveredCommit: "d1",
 		Evidence: model.Evidence{Fidelity: model.FidelityReproduced, Permanence: model.PermanenceAutomated},
 	}); err != nil {
-		t.Fatalf("Deliver %s: %v", id, err)
+		t.Fatal(err)
 	}
-	if _, err := b.Settle(ctx, id, "claude"); err != nil {
-		t.Fatalf("Settle %s: %v", id, err)
+	if _, err := b.Land(ctx, "STM-1", "claude"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -357,8 +282,4 @@ func TestTornEventTailRecovery(t *testing.T) {
 	if _, err := b.ValidateTraceFile(ctx); err != nil {
 		t.Fatalf("GR-36: ValidateTraceFile failed after repair: %v", err)
 	}
-}
-
-func (g *probeGit) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
-	return func() error { return g.CASUpdateRef(ctx, ref, expected, next) }, nil
 }

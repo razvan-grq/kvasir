@@ -2,7 +2,6 @@ package bus
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -10,10 +9,13 @@ import (
 	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
+// claimFixture claims H-n as the slice of STM-n, which it opens unless the test already did.
 func claimFixture(t *testing.T, b *Bus, id model.HandoffID) model.Handoff {
 	t.Helper()
 	ctx := t.Context()
-	_, err := b.Delegate(ctx, DelegateRequest{ID: id, Stm: "STM-1", Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: model.KindImplement, Capability: "core", WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(string(id) + ".go")}, Priority: model.Priority{DurationEst: 1}})
+	stm := model.StimulusID("STM-" + strings.TrimPrefix(string(id), "H-"))
+	_, _ = b.OpenStimulus(ctx, stm, "claude")
+	_, err := b.Delegate(ctx, DelegateRequest{ID: id, Stm: stm, Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: model.KindImplement, Capability: "core", WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(string(id) + ".go")}, Priority: model.Priority{DurationEst: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,25 +33,6 @@ func TestRenewAfterExpiry(t *testing.T) {
 	clock.now = *h.LeaseExpiresAtNs
 	if _, err := b.Renew(t.Context(), h.ID, "gemini", h.ClaimEpoch); !IsKind(err, KindConflict) {
 		t.Fatalf("renewed at expiry: %v", err)
-	}
-}
-
-type brokenAncestor struct {
-	*probeGit
-	err error
-}
-
-func (g brokenAncestor) IsAncestor(context.Context, model.CommitHash, model.CommitHash) (bool, error) {
-	return false, g.err
-}
-
-func TestLandPropagatesAncestryError(t *testing.T) {
-	b, _, git := openProbeBus(t)
-	failure := errors.New("cannot establish ancestry")
-	b.git = brokenAncestor{git, failure}
-	_, err := b.landMerge(t.Context(), landSnapshot{})
-	if !errors.Is(err, failure) || git.nextSeq != 0 {
-		t.Fatalf("merge count %d err %v", git.nextSeq, err)
 	}
 }
 
@@ -125,18 +108,20 @@ func TestRecoveryKeepsUnjournaledCorruption(t *testing.T) {
 
 func TestPendingLandAdvancedTarget(t *testing.T) {
 	b, _, g := openProbeBus(t)
-	stm, err := b.OpenStimulus(t.Context(), "STM-1", "claude")
+	h := claimFixture(t, b, "H-1")
+	deliverSlice(t, b, g, h, "d1")
+	stm, err := b.store.loadStimulus(h.Stm)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: "landed"}
+	stm.PendingHead = &model.PendingHead{Ref: "refs/heads/main", Commit: "landed", HandoffID: h.ID}
 	g.heads[stm.PendingHead.Ref] = "descendant"
 	b.git = lockProbe{probeGit: g, b: b, t: t}
 	if err := b.store.saveStimulus(stm); err != nil {
 		t.Fatal(err)
 	}
 	snap, err := b.Status(t.Context())
-	if err != nil || snap.Stimuli[0].Status != model.StimulusSettled {
+	if err != nil || snap.Stimuli[0].Status != model.StimulusSettled || snap.Handoffs[0].Status != model.HandoffSettled {
 		t.Fatalf("lost landed target: %v", err)
 	}
 }

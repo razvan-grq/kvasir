@@ -81,11 +81,12 @@ func delegateAndClaim(t *testing.T, b *bus.Bus, id model.HandoffID, stm model.St
 	return h
 }
 
-// driftFixture has a settled handoff in STM-1, a claimed one in STM-2, and strict mode
+// driftFixture has a landed handoff in STM-1, a claimed one in STM-2, and strict mode
 // reached through halt and resume.
 func driftFixture(t *testing.T) (*bus.Bus, string) {
 	t.Helper()
-	b, _, dir := setupSettledBus(t)
+	b, git, dir := setupDeliveredBus(t)
+	requireLanded(t, b, git, "c1")
 	ctx := t.Context()
 	if _, err := b.OpenStimulus(ctx, "STM-2", "claude"); err != nil {
 		t.Fatal(err)
@@ -140,8 +141,8 @@ func TestDiagnoseRefusesDrift(t *testing.T) {
 			editRecord(t, dir, "bus.json", func(s *model.Bus) { s.Mode = model.ModeCruise })
 		}, []string{`bus.json mode is "cruise", events give "strict"`}},
 		{"stimulus status", func(t *testing.T, dir string) {
-			editRecord(t, dir, "stimuli/STM-1.json", func(s *model.Stimulus) { s.Status = model.StimulusSettled })
-		}, []string{`stimulus "STM-1" is "settled", events give "active"`}},
+			editRecord(t, dir, "stimuli/STM-1.json", func(s *model.Stimulus) { s.Status = model.StimulusActive })
+		}, []string{`stimulus "STM-1" is "active", events give "settled"`}},
 		{"handoff status", func(t *testing.T, dir string) {
 			editRecord(t, dir, "handoffs/H-1.json", func(h *model.Handoff) { h.Status = model.HandoffDelivered })
 		}, []string{`handoff "H-1" is "delivered", events give "settled"`}},
@@ -208,16 +209,18 @@ func copyRecord(t *testing.T, dir, from, to string) {
 	}
 }
 
-// liveAndDeadFixture has H-1 in the DLQ and H-2 claimed, both in STM-1.
+// liveAndDeadFixture has H-1 of STM-1 in the DLQ and H-2 of STM-2 claimed.
 func liveAndDeadFixture(t *testing.T) (*bus.Bus, string) {
 	t.Helper()
 	b, clk, _, _, dir := openTestBus(t)
-	if _, err := b.OpenStimulus(t.Context(), "STM-1", "claude"); err != nil {
-		t.Fatal(err)
+	for _, stm := range []model.StimulusID{"STM-1", "STM-2"} {
+		if _, err := b.OpenStimulus(t.Context(), stm, "claude"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	failUntilDLQ(t, b, clk, delegateAndClaim(t, b, "H-1", "STM-1"))
 	clk.Advance(time.Hour)
-	delegateAndClaim(t, b, "H-2", "STM-1")
+	delegateAndClaim(t, b, "H-2", "STM-2")
 	requireNoDrift(t, b)
 	return b, dir
 }
@@ -392,17 +395,10 @@ func TestDiagnoseEmptyTraceRefusesSeq(t *testing.T) {
 
 func TestDiagnoseTerminalRecords(t *testing.T) {
 	t.Parallel()
-	b, clk, _, _, dir := openTestBus(t)
+	b, dir := liveAndDeadFixture(t)
 	ctx := t.Context()
-	if _, err := b.OpenStimulus(ctx, "STM-1", "claude"); err != nil {
-		t.Fatal(err)
-	}
-	failUntilDLQ(t, b, clk, delegateAndClaim(t, b, "H-1", "STM-1"))
-	requireNoDrift(t, b)
-	clk.Advance(time.Hour)
-	delegateAndClaim(t, b, "H-2", "STM-1")
 	// Escalation records one event for the stimulus and moves its live handoffs with it.
-	if _, err := b.Escalate(ctx, "STM-1", nil, model.ActorHuman, nil); err != nil {
+	if _, err := b.Escalate(ctx, "STM-2", nil, model.ActorHuman, nil); err != nil {
 		t.Fatal(err)
 	}
 	snap, _ := requireNoDrift(t, b)

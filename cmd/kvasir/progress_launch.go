@@ -8,17 +8,11 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-func landLaunchBlocker(env *inspectEnv, stm model.Stimulus) *blockerDetail {
-	t := watch.LaunchTarget{Type: watch.WakeLandReady, Stm: stm.ID, Family: stm.Owner, Head: stm.TestedCommit}
-	return launchBlocker(env, t, string(session.RoleOwner), nil)
-}
-
 func ownerLaunchBlocker(env *inspectEnv, stm model.Stimulus, h model.Handoff, gov *model.Handoff, hp *handoffProgress) *blockerDetail {
 	t := watch.HandoffTarget(watch.WakeDelivered, stm.Owner, h)
 	if h.RequiresVerify && gov != nil {
 		t = watch.HandoffTarget(watch.WakeReviewSettled, stm.Owner, *gov)
 	}
-	t.Head = stm.TestedCommit
 	if b := launchBlocker(env, t, string(session.RoleOwner), hp); b != nil {
 		return b
 	}

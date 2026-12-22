@@ -40,10 +40,10 @@ func TestReplayTraceFinalState(t *testing.T) {
 
 // A crash after the commit point leaves records and trace apart until recovery runs.
 func TestDiagnoseAfterInterruptedWrite(t *testing.T) {
-	for write := 1; write <= 5; write++ {
+	for write := 1; write <= 4; write++ {
 		b, _, _ := openProbeBus(t)
 		_, _ = b.OpenStimulus(t.Context(), "STM-1", "claude")
-		// Delegation writes txn.json, three records and then the event.
+		// Delegation writes txn.json, two records and then the event.
 		b.store.crashAfterN = write
 		_, err := b.Delegate(t.Context(), DelegateRequest{
 			ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",

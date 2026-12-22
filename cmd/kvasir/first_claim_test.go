@@ -52,8 +52,9 @@ func TestFirstClaimExample(t *testing.T) {
 	mustRunOK(t, base, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", gitOut(t, review, "rev-parse", "HEAD"), "--verdict", "approve", "--fidelity", "read", "--permanence", "none")
 
-	// A failed integration also exits zero, leaving the handoff delivered.
-	if out := mustRunOK(t, base, "settle", "--id", "H-0001", "--actor", "claude"); !strings.Contains(out, "H-0001 -> settled") {
+	// A failed land also exits zero, leaving the handoff delivered.
+	gitOut(t, repo, "checkout", "-q", "--detach")
+	if out := mustRunOK(t, base, "land", "--stm", "STM-0001", "--actor", "claude"); !strings.Contains(out, "STM-0001 -> settled") {
 		t.Fatal(out)
 	}
 	checkFirstClaimGreeting(t, cfg)

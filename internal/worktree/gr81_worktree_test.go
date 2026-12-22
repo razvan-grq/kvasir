@@ -54,10 +54,8 @@ func TestWorktreesWithRefAndCASGuard(t *testing.T) {
 	}
 
 	// Kvasir refs remain unaffected by target checkout guard.
-	kRef := "refs/heads/kvasir/STM-1/integration"
-	if err := ga.UpdateRef(t.Context(), kRef, base); err != nil {
-		t.Fatal(err)
-	}
+	kRef := "refs/heads/kvasir/STM-1/H-1/e1"
+	runGitOK(t, repo, "update-ref", kRef, string(base))
 	if err := ga.CASUpdateRef(t.Context(), kRef, base, next); err != nil {
 		t.Fatalf("kvasir ref CAS must stay allowed: %v", err)
 	}

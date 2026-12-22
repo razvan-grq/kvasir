@@ -57,7 +57,7 @@ func assertValidTrace(t *testing.T, dir string) {
 	}
 }
 
-func TestEndToEndReviewSettleAndLand(t *testing.T) {
+func TestEndToEndReviewAndLand(t *testing.T) {
 	t.Parallel()
 	b, _, git, _, dir := openTestBus(t)
 	ctx := t.Context()
@@ -79,12 +79,7 @@ func TestEndToEndReviewSettleAndLand(t *testing.T) {
 		t.Fatalf("idempotent delegate got (%+v, %v), want %s", dup.ID, err, h.ID)
 	}
 	deliverAndVerifyRiskSlice(t, b, git)
-	if settled, err := b.Settle(ctx, "H-1", "claude"); err != nil || settled.Status != model.HandoffSettled {
-		t.Fatalf("Settle: (%+v, %v)", settled, err)
-	}
-	if landed, err := b.Land(ctx, "STM-1", "claude"); err != nil || landed.Status != model.StimulusSettled {
-		t.Fatalf("Land: (%+v, %v)", landed, err)
-	}
+	requireLanded(t, b, git, "c1", "vc1")
 	assertValidTrace(t, dir)
 }
 
@@ -106,8 +101,8 @@ func deliverAndVerifyRiskSlice(t *testing.T, b *bus.Bus, git *fakeGit) {
 	if err != nil || !delivered.RequiresVerify {
 		t.Fatalf("Deliver risk slice: (%+v, %v), want requires_verify=true", delivered, err)
 	}
-	if _, err := b.Settle(ctx, "H-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
-		t.Fatalf("expected conflict settling unverified risk slice, got %v", err)
+	if _, err := b.Land(ctx, "STM-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+		t.Fatalf("expected conflict landing unverified risk slice, got %v", err)
 	}
 	runApprovingVerify(t, b, git, "H-1")
 }
@@ -141,56 +136,65 @@ func runApprovingVerify(t *testing.T, b *bus.Bus, git *fakeGit, pid model.Handof
 	}
 }
 
-// TestSettleRejectsMidRunReworkAndReviewSpawn tests TR-03 (E_0) and TR-16 (B_0) commit re-checks.
-func TestSettleRejectsMidRunReworkAndReviewSpawn(t *testing.T) {
+// TestLandRejectsMidRunReworkAndReview tests the TR-03 (E_0) and TR-16 (B_0) re-checks before the target moves.
+func TestLandRejectsMidRunReworkAndReview(t *testing.T) {
 	t.Parallel()
-	b, _, git, _, dir := openTestBus(t)
-	ctx := t.Context()
-
-	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
-	_, _ = b.Delegate(ctx, bus.DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("pkg/**")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
-	c, _ := b.Claim(ctx, "gemini")
-	git.addCommit("c0", "c1", bus.DiffSummary{TouchedWrite: []string{"pkg/a.go"}, AllChangedFiles: []string{"pkg/a.go"}, SliceFiles: 1, SliceLOC: 10})
-	_, _ = b.Deliver(ctx, bus.DeliverRequest{
-		ID: "H-1", Actor: "gemini", Epoch: c.ClaimEpoch, DeliveredCommit: "c1",
-		Evidence: model.DefaultImplementEvidenceFloor,
-	})
-
-	// Simulate mid-settle rework (changes claim_epoch/status, violating E_0 / delivered re-check).
-	git.onMerge = func() {
-		git.onMerge = nil
-		if _, err := b.Rework(ctx, "H-1", "claude"); err != nil {
-			t.Errorf("mid-settle Rework failed: %v", err)
-		}
+	for name, during := range map[string]func(*testing.T, *bus.Bus, *fakeGit){
+		"rework": func(t *testing.T, b *bus.Bus, _ *fakeGit) {
+			if _, err := b.Rework(t.Context(), "H-1", "claude"); err != nil {
+				t.Errorf("mid-land Rework: %v", err)
+			}
+		},
+		"finished review": func(t *testing.T, b *bus.Bus, git *fakeGit) { runApprovingVerify(t, b, git, "H-1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, git, _, dir := openTestBus(t)
+			deliverSTM(t, b, git, "c1")
+			git.onMerge = func() {
+				git.onMerge = nil
+				during(t, b, git)
+			}
+			if _, err := b.Land(t.Context(), "STM-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+				t.Fatalf("land after a mid-run %s = %v, want a conflict", name, err)
+			}
+			if head := git.refs["refs/heads/main"]; head != "c0" {
+				t.Fatalf("refused land moved the target to %s", head)
+			}
+			snap, err := b.Status(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// L14: a reworked ready record holds no lease.
+			if h := snap.Handoffs[0]; h.Status == model.HandoffReady && (h.ClaimedBy != nil || h.ClaimedAtNs != nil || h.LeaseExpiresAtNs != nil) {
+				t.Fatalf("L14: reworked ready handoff must clear lease fields, got %+v", h)
+			}
+			assertValidTrace(t, dir)
+		})
 	}
-	if _, err := b.Settle(ctx, "H-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
-		t.Fatalf("expected Settle refusal after mid-run Rework, got %v", err)
-	}
-	// L14: Verify Rework cleared claimed_by, claimed_at_ns, lease_expires_at_ns on the ready record.
-	snap, err := b.Status(ctx)
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if snap.Handoffs[0].Status != model.HandoffReady || snap.Handoffs[0].ClaimedBy != nil ||
-		snap.Handoffs[0].ClaimedAtNs != nil || snap.Handoffs[0].LeaseExpiresAtNs != nil {
-		t.Fatalf("L14: reworked ready handoff must clear lease fields, got %+v", snap.Handoffs[0])
-	}
-	assertValidTrace(t, dir)
 }
 
-// TestMergeLockBoundedWaitReturns75 verifies §13.5 bounded lock wait + stderr progress callback.
+// A second land waits for the one ahead, reports that it waits, and exits 75 when the wait ends.
+// Without an explicit wait it allows for one full check run.
 func TestMergeLockBoundedWaitReturns75(t *testing.T) {
 	t.Parallel()
+	for want, configured := range map[string]time.Duration{"60ms": 60 * time.Millisecond, "1s": 0} {
+		t.Run(want, func(t *testing.T) {
+			t.Parallel()
+			requireLandGivesUp(t, configured, want)
+		})
+	}
+}
+
+func requireLandGivesUp(t *testing.T, configured time.Duration, want string) {
+	t.Helper()
 	var notified atomic.Bool
 	blockCh := make(chan struct{})
 	enteredCh := make(chan struct{})
 	b, _, git, _, _ := openTestBus(t, func(o *bus.Options) {
-		o.LockWait = 60 * time.Millisecond
+		o.LockWait = configured
+		cfg := defaultTestConfig()
+		cfg.Limits.IntegrationTimeoutS = 1
+		o.ConfigLoader = fakeConfigLoader{cfg: cfg}
 		o.OnLockWait = func(name string, _ time.Duration) {
 			if name == "merge.lock" {
 				notified.Store(true)
@@ -199,20 +203,7 @@ func TestMergeLockBoundedWaitReturns75(t *testing.T) {
 	})
 	ctx := t.Context()
 
-	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
-	_, _ = b.Delegate(ctx, bus.DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("pkg/**")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
-	c, _ := b.Claim(ctx, "gemini")
-	git.addCommit("c0", "c1", bus.DiffSummary{TouchedWrite: []string{"pkg/a.go"}, AllChangedFiles: []string{"pkg/a.go"}, SliceFiles: 1, SliceLOC: 5})
-	_, _ = b.Deliver(ctx, bus.DeliverRequest{
-		ID: "H-1", Actor: "gemini", Epoch: c.ClaimEpoch, DeliveredCommit: "c1",
-		Evidence: model.DefaultImplementEvidenceFloor,
-	})
-
+	deliverSTM(t, b, git, "c1")
 	git.onMerge = func() {
 		close(enteredCh)
 		<-blockCh
@@ -221,24 +212,23 @@ func TestMergeLockBoundedWaitReturns75(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, _ = b.Settle(ctx, "H-1", "claude")
+		_, _ = b.Land(ctx, "STM-1", "claude")
 	}()
 	<-enteredCh
 
-	// Second caller waits up to 60ms, invokes OnLockWait, and exits 75 before touching guards.
 	_, err := b.Land(ctx, "STM-1", "claude")
 	close(blockCh)
 	wg.Wait()
 
-	if bus.ExitCodeOf(err) != bus.ExitLockBusy {
-		t.Fatalf("expected ExitLockBusy (75), got %d (%v)", bus.ExitCodeOf(err), err)
+	if bus.ExitCodeOf(err) != bus.ExitLockBusy || !strings.Contains(err.Error(), "after "+want) {
+		t.Fatalf("expected ExitLockBusy (75) after %s, got %d (%v)", want, bus.ExitCodeOf(err), err)
 	}
 	if !notified.Load() {
 		t.Fatal("expected OnLockWait progress notification while waiting on merge.lock")
 	}
 }
 
-// TestLandRefusesRedCommitQueuedRetry verifies TR-22: queued land sees red failed_land_commit.
+// TestLandRefusesRedCommitQueuedRetry verifies TR-22: a queued land sees the failed land.
 func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 	t.Parallel()
 	b, _, git, runner, dir := openTestBus(t, func(o *bus.Options) {
@@ -246,25 +236,7 @@ func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 	})
 	ctx := t.Context()
 
-	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
-	_, _ = b.Delegate(ctx, bus.DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("pkg/**")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
-	c, _ := b.Claim(ctx, "gemini")
-	git.addCommit("c0", "c1", bus.DiffSummary{TouchedWrite: []string{"pkg/a.go"}, AllChangedFiles: []string{"pkg/a.go"}, SliceFiles: 1, SliceLOC: 5})
-	_, _ = b.Deliver(ctx, bus.DeliverRequest{
-		ID: "H-1", Actor: "gemini", Epoch: c.ClaimEpoch, DeliveredCommit: "c1",
-		Evidence: model.DefaultImplementEvidenceFloor,
-	})
-	if _, err := b.Settle(ctx, "H-1", "claude"); err != nil {
-		t.Fatalf("Settle: %v", err)
-	}
-	// External push to main forces sync merge; tests fail red.
-	git.addCommit("c0", "c_ext", bus.DiffSummary{})
-	_ = git.UpdateRef(ctx, "refs/heads/main", "c_ext")
+	deliverSTM(t, b, git, "c1")
 	runner.err = errors.New("red integration run")
 
 	entered := make(chan struct{})
@@ -283,7 +255,7 @@ func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 	}()
 	<-entered
 
-	// Queued second Land MUST wait on merge.lock, then observe failed_land_commit == M and refuse!
+	// Queued second Land MUST wait on merge.lock, then see failed_land_base and refuse.
 	var err2 error
 	wg.Add(1)
 	go func() {
@@ -295,7 +267,7 @@ func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 	wg.Wait()
 
 	if err1 != nil {
-		t.Fatalf("first red land should record failed_land_commit cleanly, got %v", err1)
+		t.Fatalf("first red land should record failed_land_base cleanly, got %v", err1)
 	}
 	if bus.ExitCodeOf(err2) != bus.ExitConflict {
 		t.Fatalf("TR-22: queued second land must refuse with ExitConflict (5), got %v", err2)
@@ -347,7 +319,7 @@ func TestPreClaimExpireSweepHaltResetAndRace(t *testing.T) {
 	// Delegates are refused for the whole drain window, so step past it: otherwise every
 	// concurrent call below fails at the KV-16 guard and nothing runs concurrently.
 	clk.Advance(101 * time.Second)
-	assertConcurrentDelegatesRespectWIP(t, b, 3)
+	assertConcurrentDelegatesKeepOneSlice(t, b)
 	assertValidTrace(t, dir)
 }
 
@@ -520,16 +492,19 @@ func claimByAny(ctx context.Context, b *bus.Bus) (model.Handoff, error) {
 	return model.Handoff{}, lastErr
 }
 
-// assertConcurrentDelegatesRespectWIP races six delegates on one *Bus (run under -race) and
-// checks that exactly wantOK fit under limits.max_wip_per_stimulus while the rest refuse with KV-12.
-func assertConcurrentDelegatesRespectWIP(t *testing.T, b *bus.Bus, wantOK int) {
+// assertConcurrentDelegatesKeepOneSlice races six delegates on one *Bus (run under -race) and
+// checks that a stimulus gets exactly one implement handoff (KV-23).
+func assertConcurrentDelegatesKeepOneSlice(t *testing.T, b *bus.Bus) {
 	t.Helper()
+	if _, err := b.OpenStimulus(t.Context(), "STM-2", "claude"); err != nil {
+		t.Fatal(err)
+	}
 	errs := make([]error, 6)
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
 			_, errs[i] = b.Delegate(t.Context(), bus.DelegateRequest{
-				ID: model.HandoffID(fmt.Sprintf("HP-%d", i)), Stm: "STM-1", Actor: "claude",
+				ID: model.HandoffID(fmt.Sprintf("HP-%d", i)), Stm: "STM-2", Actor: "claude",
 				DedupeKey: model.DedupeKey(fmt.Sprintf("kp-%d", i)), Kind: model.KindImplement, Capability: "core",
 				WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(fmt.Sprintf("race/p%d.go", i))},
 				Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
@@ -542,11 +517,11 @@ func assertConcurrentDelegatesRespectWIP(t *testing.T, b *bus.Bus, wantOK int) {
 		switch {
 		case err == nil:
 			ok++
-		case bus.ExitCodeOf(err) != bus.ExitConflict || !strings.Contains(err.Error(), "KV-12"):
-			t.Fatalf("concurrent delegate %d: want success or a KV-12 WIP refusal, got %v", i, err)
+		case bus.ExitCodeOf(err) != bus.ExitConflict || !strings.Contains(err.Error(), "KV-11"):
+			t.Fatalf("concurrent delegate %d: want success or a KV-11 refusal, got %v", i, err)
 		}
 	}
-	if ok != wantOK {
-		t.Fatalf("concurrent delegates: %d succeeded, want %d: %v", ok, wantOK, errs)
+	if ok != 1 {
+		t.Fatalf("concurrent delegates: %d succeeded, want 1: %v", ok, errs)
 	}
 }

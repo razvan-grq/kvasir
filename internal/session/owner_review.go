@@ -1,7 +1,6 @@
 package session
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 
@@ -14,13 +13,11 @@ import (
 // omitted the round, epoch or failed head. Ignore unrelated bus sequence changes.
 type ownerDecision struct {
 	wake            watch.WakeEvent
-	testedCommit    model.CommitHash
 	deliveredCommit model.CommitHash
 	parentID        model.HandoffID
 	reviewedCommit  model.CommitHash
 	verdict         model.Verdict
 	reoffers        int
-	implementations int
 }
 
 // captureOwnerDecision runs after resolveOwnerDecision on the same snapshot.
@@ -31,9 +28,6 @@ func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision 
 		return nil
 	}
 	d := &ownerDecision{wake: ev}
-	if ev.Type == watch.WakeLandReady || ev.Type == watch.WakeFailedLand {
-		return d.captureLand(stm)
-	}
 	h, ok := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
 	if !ok {
 		return nil
@@ -45,17 +39,8 @@ func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision 
 	if ev.Type == watch.WakeReviewSettled {
 		return d.captureReview(stm, h, snap.Handoffs)
 	}
-	d.testedCommit = stm.TestedCommit
 	if ev.Type == watch.WakeDelivered && deliveryAwaitsReviewWake(h, snap.Handoffs) {
 		return nil
-	}
-	return d
-}
-
-func (d *ownerDecision) captureLand(stm model.Stimulus) *ownerDecision {
-	d.testedCommit = stm.TestedCommit
-	if d.wake.Type == watch.WakeFailedLand {
-		d.wake.FailedLandCommit = *stm.FailedLandCommit
 	}
 	return d
 }
@@ -77,8 +62,8 @@ func (d *ownerDecision) captureReview(stm model.Stimulus, r model.Handoff, all [
 	if !ok || !parent.RequiresVerify || model.HasActiveReview(parent, all) {
 		return nil
 	}
-	if parent.FailedSettleHead != nil && *parent.FailedSettleHead == stm.TestedCommit {
-		return nil // WakeFailedSettle takes over.
+	if parent.FailedLandBase != nil {
+		return nil // WakeFailedLand takes over.
 	}
 	if governing := model.GoverningReview(parent, all); governing == nil || governing.ID != r.ID {
 		return nil
@@ -90,8 +75,8 @@ func (d *ownerDecision) captureReview(stm model.Stimulus, r model.Handoff, all [
 	return d
 }
 
-// DLQ records are terminal. Look for a new implementation on this stimulus
-// or a decision on the failed review's parent, which can settle or be reworked.
+// DLQ records are terminal. A dead implementation leaves only escalation, which ends the
+// stimulus. For a dead review, look for a decision on its parent, which can land or be reworked.
 func (d *ownerDecision) captureDLQ(h model.Handoff, all []model.Handoff) *ownerDecision {
 	d.reoffers = h.ReofferCount
 	if h.Kind != model.KindImplement {
@@ -105,11 +90,6 @@ func (d *ownerDecision) captureDLQ(h model.Handoff, all []model.Handoff) *ownerD
 		d.parentID, d.reviewedCommit = parent.ID, h.BaseCommit
 		return d
 	}
-	for i := range all {
-		if all[i].Stm == h.Stm && all[i].Kind == model.KindImplement {
-			d.implementations++
-		}
-	}
 	return d
 }
 
@@ -118,9 +98,6 @@ func (d ownerDecision) String() string {
 	if ev.Type == watch.WakeReviewSettled {
 		return fmt.Sprintf("%s owner=%s review=%s/r%d/e%d verdict=%s parent=%s/r%d commit=%s",
 			ev.Stm, ev.Family, ev.HandoffID, ev.Round, ev.Epoch, verdictLabel(d.verdict), d.parentID, ev.Round, d.reviewedCommit)
-	}
-	if ev.HandoffID == "" {
-		return fmt.Sprintf("%s owner=%s wake=%s head=%s", ev.Stm, ev.Family, ev.Type, cmp.Or(ev.FailedLandCommit, d.testedCommit))
 	}
 	return fmt.Sprintf("%s owner=%s wake=%s handoff=%s/r%d/e%d", ev.Stm, ev.Family, ev.Type, ev.HandoffID, ev.Round, ev.Epoch)
 }
@@ -132,9 +109,6 @@ func (a *WorkerAdapter) evaluateOwnerAfterExit(ctx context.Context, target owner
 		return "owner_post_check_failed", fmt.Errorf("%w: %s (%w)", ErrOwnerPostCheckFailed, target, err)
 	}
 	if _, ok := resolveOwnerDecision(snap, target.wake, ""); !ok {
-		if err := landHeadReadError(snap, target.wake); err != nil {
-			return "owner_post_check_failed", fmt.Errorf("%w: %s (%w)", ErrOwnerPostCheckFailed, target, err)
-		}
 		return "owner_exit_ok", nil
 	}
 	current := captureOwnerDecision(snap, target.wake)

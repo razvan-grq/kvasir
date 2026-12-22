@@ -201,13 +201,12 @@ func assertMergeCASAndRunner(t *testing.T, dir string, ga *worktree.GitAdapter, 
 	if err != nil || res.Conflict || res.Commit == "" {
 		t.Fatalf("MergeInWorktree = %+v, %v", res, err)
 	}
-	if err := ga.UpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base); err != nil {
-		t.Fatalf("UpdateRef: %v", err)
-	}
-	if err := ga.CASUpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base, res.Commit); err != nil {
+	const ref = "refs/heads/kvasir/STM-1/H-1/e1"
+	runGitCmd(t, dir, "update-ref", ref, string(base))
+	if err := ga.CASUpdateRef(t.Context(), ref, base, res.Commit); err != nil {
 		t.Fatalf("CASUpdateRef: %v", err)
 	}
-	if err := ga.CASUpdateRef(t.Context(), "refs/heads/kvasir/STM-1/integration", base, res.Commit); err == nil {
+	if err := ga.CASUpdateRef(t.Context(), ref, base, res.Commit); err == nil {
 		t.Fatal("expected stale CASUpdateRef to fail")
 	}
 	runner := worktree.NewExecRunner(ga.IntegrationWorktreeDir)

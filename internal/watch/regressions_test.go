@@ -19,7 +19,7 @@ func reconcileFixture() (*fakeStore, *structuredFake, *watch.Watcher) {
 	cfg.Roles.Implement = []model.FamilyID{"gemini"}
 	fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
 		Bus:      model.Bus{Mode: model.ModeCruise},
-		Stimuli:  []model.Stimulus{{ID: "S", Owner: "claude", Status: model.StimulusActive, TestedCommit: "old"}},
+		Stimuli:  []model.Stimulus{{ID: "S", Owner: "claude", Status: model.StimulusActive}},
 		Handoffs: []model.Handoff{{ID: "A", Stm: "S", Kind: model.KindImplement, Status: model.HandoffReady, Capability: "core"}},
 	}}
 	fn := &structuredFake{}
@@ -46,88 +46,38 @@ func TestReconcileStillReadyAfterClaimedPeerSettles(t *testing.T) {
 	t.Fatal("GR-46: no wake for still-ready A after B settled")
 }
 
-func TestOwnerLandsBeforeSettlingMoreWork(t *testing.T) {
+// A failed land asks for rework, and the reworked delivery asks for a new decision.
+func TestOwnerWakesFollowDelivery(t *testing.T) {
 	fs, fn, w := reconcileFixture()
-	fs.snap.Handoffs[0].Status = model.HandoffDelivered
-	fs.snap.Stimuli = append(fs.snap.Stimuli, model.Stimulus{ID: "S2", Owner: "claude", Status: model.StimulusActive, TestedCommit: "new"})
-	fs.snap.Handoffs = append(fs.snap.Handoffs, model.Handoff{ID: "B", Stm: "S2", Kind: model.KindImplement, Status: model.HandoffSettled, Capability: "core"})
-	if err := w.TickOnce(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if len(fn.events) != 1 || fn.events[0].Type != watch.WakeLandReady {
-		t.Fatalf("one free slot went to %+v, want land_ready for S2", fn.events)
-	}
-}
-
-func TestOwnerDecidesOnDeadSliceBeforeLanding(t *testing.T) {
-	for _, tc := range []struct {
-		slots int
-		turn  error
-	}{{1, nil}, {4, nil}, {4, errors.New("owner gave up")}} {
-		fs, fn, _ := reconcileFixture()
-		fn.failErr = tc.turn
-		w := watch.New(fs, fn, time.Second, watch.WithMaxConcurrent(tc.slots), watch.WithFamilyConcurrency(tc.slots),
-			watch.WithMaxRetries(1), watch.WithLogger(io.Discard))
-		tick := func(want ...watch.WakeType) {
-			t.Helper()
-			fn.events = nil
-			if err := w.TickOnce(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			got := make([]watch.WakeType, 0, len(fn.events))
-			for _, e := range fn.events {
-				got = append(got, e.Type)
-			}
-			if !slices.Equal(got, want) {
-				t.Fatalf("%+v: wakes = %v, want %v", tc, got, want)
-			}
+	base := model.CommitHash("t1")
+	h := &fs.snap.Handoffs[0]
+	h.Status, h.Round, h.ClaimEpoch = model.HandoffDelivered, 1, 1
+	tick := func(want ...string) {
+		t.Helper()
+		fn.events = nil
+		if err := w.TickOnce(t.Context()); err != nil {
+			t.Fatal(err)
 		}
-		dead, settled, replacement := fs.snap.Handoffs[0], fs.snap.Handoffs[0], fs.snap.Handoffs[0]
-		dead.Status = model.HandoffDLQ
-		settled.ID, settled.Status = "B", model.HandoffSettled
-		fs.snap.Handoffs = []model.Handoff{dead, settled}
-		tick(watch.WakeDLQ)
-
-		replacement.ID, replacement.Status = "C", model.HandoffClaimed
-		fs.snap.Handoffs = append(fs.snap.Handoffs, replacement)
-		tick()
-		fs.snap.Handoffs[2].Status = model.HandoffSettled
-		tick(watch.WakeLandReady)
-	}
-}
-
-func TestReconcileLandAndSettleAfterHeadAdvances(t *testing.T) {
-	fs, fn, w := reconcileFixture()
-	old := model.CommitHash("old")
-	fs.snap.Stimuli[0].FailedLandCommit = &old
-	fs.snap.Handoffs[0].Status = model.HandoffSettled
-	if err := w.TickOnce(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	fs.snap.Stimuli[0].TestedCommit = "new"
-	if err := w.TickOnce(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, e := range fn.events {
-		if e.Type == watch.WakeLandReady {
-			found = true
+		got := make([]string, 0, len(fn.events))
+		for _, e := range fn.events {
+			got = append(got, e.Key)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("wakes = %v, want %v", got, want)
 		}
 	}
-	if !found {
-		t.Fatalf("GR-47: no land_ready after TestedCommit moved past FailedLandCommit: %+v", fn.events)
+	tick("deliv:A:r1:e1")
+	h.FailedLandBase = &base
+	tick("failed_land:A:r1")
+	// A subprocess sees only the environment, so it must carry the target that failed.
+	if env := fn.events[0].EnvVars(); !slices.Contains(env, "KVASIR_FAILED_LAND_BASE=t1") {
+		t.Fatalf("failed_land environment lacks its target commit: %v", env)
 	}
-
-	// Settle head advance turns failed_settle back into delivered wake.
-	fs.snap.Handoffs[0].Status = model.HandoffDelivered
-	fs.snap.Handoffs[0].FailedSettleHead = &old
-	_ = w.TickOnce(t.Context())
-	for _, e := range fn.events {
-		if e.Type == watch.WakeDelivered {
-			return
-		}
-	}
-	t.Fatalf("GR-47: no delivered wake after TestedCommit moved past FailedSettleHead: %+v", fn.events)
+	tick()
+	h.FailedLandBase, h.Round, h.ClaimEpoch = nil, 2, 2
+	tick("deliv:A:r2:e2")
+	h.Status, fs.snap.Stimuli[0].Status = model.HandoffSettled, model.StimulusSettled
+	tick()
 }
 
 func TestBusyOwnerWakeRemainsPendingWithoutExhaustion(t *testing.T) {
@@ -138,10 +88,10 @@ func TestBusyOwnerWakeRemainsPendingWithoutExhaustion(t *testing.T) {
 		cfg: sampleConfig(),
 		snap: bus.Snapshot{
 			Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
-			Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive, TestedCommit: head}},
+			Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{
 				ID: "H-2", Stm: "STM-1", Kind: model.KindImplement, Capability: "core",
-				Status: model.HandoffDelivered, Round: 1, FailedSettleHead: &head,
+				Status: model.HandoffDelivered, Round: 1, FailedLandBase: &head,
 			}},
 		},
 	}
@@ -227,7 +177,7 @@ func TestContextMissingReadyWakeRecoversAfterBriefPublished(t *testing.T) {
 	cfg.Roles.Implement = []model.FamilyID{"gemini"}
 	fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
 		Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
-		Stimuli: []model.Stimulus{{ID: "S", Owner: "claude", Status: model.StimulusActive, TestedCommit: "t"}},
+		Stimuli: []model.Stimulus{{ID: "S", Owner: "claude", Status: model.StimulusActive}},
 		Handoffs: []model.Handoff{{
 			ID: "A", Stm: "S", Kind: model.KindImplement, Capability: "core",
 			Status: model.HandoffReady, Round: 1, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9,

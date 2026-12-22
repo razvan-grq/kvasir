@@ -28,7 +28,8 @@ func TestBinaryDelivery(t *testing.T) {
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "verify", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "claude")
 	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"), "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
+	gitOut(t, dir, "checkout", "-q", "--detach")
+	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "doctor")
 	checkBinaryTrace(t, filepath.Join(dir, ".kvasir", "events.jsonl"))
 }
@@ -41,7 +42,7 @@ func checkBinaryTrace(t *testing.T, path string) {
 	}
 	flag := []byte(`"has_binary":true`)
 	if bytes.Count(data, flag) != 2 {
-		t.Fatal("expected binary flag on both deliver and settle")
+		t.Fatal("expected binary flag on both deliver and land")
 	}
 	legacy := bytes.ReplaceAll(data, append(flag, ','), nil)
 	if err := bus.ValidateTrace(bytes.NewReader(legacy)); err != nil {

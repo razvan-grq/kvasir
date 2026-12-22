@@ -7,96 +7,59 @@ import (
 	"testing"
 )
 
-func TestRedIntegrationOutput(t *testing.T) {
+func TestFailedLandOutput(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, status, field, result string
-	}{
-		{"settle", "delivered", "failed_settle_head", "H-1 was not settled"},
-		{"land", "active", "failed_land_commit", "STM-1 was not landed"},
-		{"land-limit", "escalated", "failed_land_commit", "STM-1 was not landed"},
-	} {
-		for _, mode := range []string{"human", "json"} {
-			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				repo := setupGitRepo(t)
-				prepareRedIntegration(t, repo, tc.name)
-				base := []string{"--repo", repo}
-				if mode == "json" {
-					base = append(base, "--json")
-				}
-				args := []string{"settle", "--id", "H-1", "--actor", "claude"}
-				if tc.name != "settle" {
-					args = []string{"land", "--stm", "STM-1", "--actor", "claude"}
-				}
-				out := mustRunOK(t, base, args...)
-				head := gitOut(t, repo, "rev-parse", "kvasir/STM-1/integration")
-				if mode == "json" {
-					checkRedEnvelope(t, out, tc.status, tc.field, head)
-					return
-				}
-				if tc.name == "land-limit" {
-					// The failed merge stays in the worktree without advancing the ref.
-					head = gitOut(t, filepath.Join(repo, ".kvasir", "integration-worktree"), "rev-parse", "HEAD")
-				}
-				for _, want := range []string{"integration failed", head, tc.result, tc.status} {
-					if !strings.Contains(out, want) {
-						t.Errorf("missing %q in %s", want, out)
-					}
-				}
-			})
-		}
-	}
-}
-
-func prepareRedIntegration(t *testing.T, repo, verb string) {
-	t.Helper()
+	repo := setupGitRepo(t)
 	path := filepath.Join(repo, "kvasir.toml")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := strings.Replace(string(raw), `["true"]`, `["test","!","-f","red.txt"]`, 1)
-	if verb == "land-limit" {
-		cfg = strings.Replace(cfg, "max_slices_per_stimulus = 32", "max_slices_per_stimulus = 1", 1)
-	}
-	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitFixtureFile(t, repo, "kvasir.toml", "fail integration when red.txt exists")
-	if verb == "settle" {
-		commitRedMarker(t, repo)
+	for name, data := range map[string]string{"kvasir.toml": cfg, "red.txt": ""} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		commitFixtureFile(t, repo, name, "fail the checks when red.txt exists")
 	}
 	maintenanceClaim(t, repo)
-	base := []string{"--repo", repo}
+	base := []string{"--repo", repo, "--json"}
 	commit := commitInClaimWorktree(t, filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	if verb != "settle" {
-		mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
-		// Diverge the target so land must merge and re-run integration.
-		commitRedMarker(t, repo)
-		gitOut(t, repo, "checkout", "--detach")
-	}
-}
+	gitOut(t, repo, "checkout", "-q", "--detach")
+	target := gitOut(t, repo, "rev-parse", "refs/heads/main")
 
-func commitRedMarker(t *testing.T, repo string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, "red.txt"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitFixtureFile(t, repo, "red.txt", "break integration")
-}
-
-func checkRedEnvelope(t *testing.T, out, status, field, head string) {
-	t.Helper()
+	land := []string{"land", "--stm", "STM-1", "--actor", "claude"}
+	out := mustRunOK(t, base, land...)
 	data, ok := assertJSONOK(t, out)["data"].(map[string]any)
-	if !strings.Contains(out, "integration failed") || !strings.Contains(out, head) {
-		t.Errorf("missing failure warning and attempted head in %s", out)
+	if !ok || data["failed_land_base"] != target || data["status"] != "delivered" || !strings.Contains(out, "integration failed") {
+		t.Fatalf("want a delivered handoff with failed_land_base=%s, got %s", target, out)
 	}
-	var recorded any = head
-	if status == "escalated" {
-		recorded = nil
+	mustRunOK(t, base, "rework", "--id", "H-1", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "2", "--commit",
+		mergeInto(t, filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e2"), target), "--fidelity", "reproduced", "--permanence", "automated")
+	approveRework(t, base)
+	out = mustRunOK(t, base[:2], land...)
+	for _, want := range []string{"integration failed on target commit " + target, "STM-1 was not landed", "delivered"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
 	}
-	if !ok || data[field] != recorded || data["status"] != status {
-		t.Errorf("want %s with %s=%v, got %s", status, field, recorded, out)
-	}
+}
+
+func mergeInto(t *testing.T, dir, commit string) string {
+	t.Helper()
+	gitOut(t, dir, "merge", "-q", "--no-edit", commit)
+	return gitOut(t, dir, "rev-parse", "HEAD")
+}
+
+// approveRework supplies the review that every reworked slice of STM-1 needs.
+func approveRework(t *testing.T, base []string) {
+	t.Helper()
+	repo := base[1]
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-2", "--dedupe", "v2", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "claude")
+	mustRunOK(t, base, "deliver", "--id", "V-2", "--actor", "claude", "--epoch", "1",
+		"--commit", gitOut(t, repo, "rev-parse", "kvasir/STM-1/H-1/e2"), "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 }

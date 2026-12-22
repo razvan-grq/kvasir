@@ -237,7 +237,7 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	claimsBefore := fb.claims
 	reg.aliveFn = func(int) bool { return false }
 	ownerAd, _, _ := setupAdapter(t, fb, fr, "codex")
-	if err := ownerAd.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeFailedSettle, Family: "codex", Stm: "STM-1", HandoffID: "H-B", FailedHead: "h1"}); err != nil {
+	if err := ownerAd.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeFailedLand, Family: "codex", Stm: "STM-1", HandoffID: "H-B", FailedLandBase: "h1"}); err != nil {
 		t.Fatalf("HandleWake owner: %v", err)
 	}
 	if fb.claims != claimsBefore {

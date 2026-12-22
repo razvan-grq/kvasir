@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
-	"github.com/razvan-grq/kvasir/internal/model"
 )
 
 func TestPilotT1StatusUsageExit(t *testing.T) {
@@ -19,28 +18,6 @@ func TestPilotT1StatusUsageExit(t *testing.T) {
 				t.Errorf("%v returned %d, baseline returned %d", argv, code, bus.ExitUsage)
 			}
 		}
-	}
-}
-
-func TestPilotT1LandingSurvivesLaterMerge(t *testing.T) {
-	t.Parallel()
-	repo := setupGitRepo(t)
-	head := func() model.CommitHash {
-		return model.CommitHash(strings.TrimSpace(runGitOut(t, repo, "rev-parse", "HEAD")))
-	}
-	// A fast-forward land puts the tested commit directly on main.
-	landed := head()
-	runGitOut(t, repo, "checkout", "-b", "later")
-	runGitOut(t, repo, "commit", "--allow-empty", "-m", "unrelated")
-	runGitOut(t, repo, "checkout", "main")
-	runGitOut(t, repo, "merge", "--no-ff", "-m", "later merge", "later")
-	b, git, err := openBus(globalOpts{repo: repo})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = b.Close() }()
-	if got := resolveLandingCommit(t.Context(), git, repo, "main", head(), landed); got != landed {
-		t.Fatalf("reported %s for earlier landing at %s", got, landed)
 	}
 }
 

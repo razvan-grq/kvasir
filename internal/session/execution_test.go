@@ -258,7 +258,7 @@ func TestExecutionOwnerRebuildAndOutcomeCodes(t *testing.T) {
 	assertRebuildPair(t, ad.primaryRepo, ids[0], 3, execution.ResultIncompleteOwnerDecision)
 }
 
-func TestExecutionOwnerFailedSettleLedgerMatchesPostCheck(t *testing.T) {
+func TestExecutionOwnerFailedLandLedgerMatchesPostCheck(t *testing.T) {
 	cases := []struct {
 		name       string
 		mutate     func(*bus.Snapshot)
@@ -283,15 +283,15 @@ func TestExecutionOwnerFailedSettleLedgerMatchesPostCheck(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runOwnerFailedSettleLedgerCase(t, tc.mutate, tc.wantErr, tc.wantResult)
+			runOwnerFailedLandLedgerCase(t, tc.mutate, tc.wantErr, tc.wantResult)
 		})
 	}
 }
 
-func runOwnerFailedSettleLedgerCase(t *testing.T, mutate func(*bus.Snapshot), wantErr error, wantResult string) {
+func runOwnerFailedLandLedgerCase(t *testing.T, mutate func(*bus.Snapshot), wantErr error, wantResult string) {
 	t.Helper()
-	ev, pre := ownerWakeFixture(watch.WakeFailedSettle)
-	_, post := ownerWakeFixture(watch.WakeFailedSettle)
+	ev, pre := ownerWakeFixture(watch.WakeFailedLand)
+	_, post := ownerWakeFixture(watch.WakeFailedLand)
 	mutate(&post)
 	sb := &seqBus{
 		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
@@ -310,11 +310,11 @@ func runOwnerFailedSettleLedgerCase(t *testing.T, mutate func(*bus.Snapshot), wa
 	if hr.calls != 1 {
 		t.Fatalf("runner calls = %d, want 1", hr.calls)
 	}
-	assertOwnerFailedSettleAttempt(t, ad.primaryRepo, reg, wantResult)
+	assertOwnerFailedLandAttempt(t, ad.primaryRepo, reg, wantResult)
 	assertSessionAndSlotReleased(t, reg, "gemini")
 }
 
-func assertOwnerFailedSettleAttempt(t *testing.T, repo string, reg *Registry, wantResult string) {
+func assertOwnerFailedLandAttempt(t *testing.T, repo string, reg *Registry, wantResult string) {
 	t.Helper()
 	ids := listExecutionIDs(t, repo)
 	if len(ids) != 1 {

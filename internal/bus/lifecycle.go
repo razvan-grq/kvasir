@@ -26,13 +26,12 @@ func (b *Bus) OpenStimulus(ctx context.Context, stmID model.StimulusID, actor mo
 		if _, ok := cfg.Families[actor]; !ok {
 			return errForbidden("KV-01", "unregistered family %q", actor)
 		}
-		return b.commitOpenStimulus(ctx, &state, cfg, stmID, actor, &created)
+		return b.commitOpenStimulus(&state, cfg, stmID, actor, &created)
 	})
 	return created, err
 }
 
 func (b *Bus) commitOpenStimulus(
-	ctx context.Context,
 	state *model.Bus,
 	cfg model.Config,
 	stmID model.StimulusID,
@@ -40,13 +39,6 @@ func (b *Bus) commitOpenStimulus(
 	out *model.Stimulus,
 ) error {
 	if err := b.checkOpenLimits(stmID, cfg); err != nil {
-		return err
-	}
-	targetHead, err := b.git.Head(ctx, targetRef(state.TargetBranch))
-	if err != nil {
-		return err
-	}
-	if err := b.git.UpdateRef(ctx, integrationRef(stmID), targetHead); err != nil {
 		return err
 	}
 	all, err := b.store.listHandoffs(false)
@@ -58,12 +50,10 @@ func (b *Bus) commitOpenStimulus(
 		Verb: model.VerbOpen, Actor: model.FamilyActor(actor), Stm: &stmID, ToStatus: evStatus(model.StimulusActive), StmWIP: &wip, FamilyWIP: famWIP,
 	})
 	*out = model.Stimulus{
-		ID:           stmID,
-		Owner:        actor,
-		Status:       model.StimulusActive,
-		SliceCount:   0,
-		TestedCommit: targetHead,
-		CreatedSeq:   ev.Seq,
+		ID:         stmID,
+		Owner:      actor,
+		Status:     model.StimulusActive,
+		CreatedSeq: ev.Seq,
 	}
 	txn := newTxn()
 	if err := txn.putStimulus(*out); err != nil {
@@ -154,7 +144,7 @@ func (b *Bus) Delegate(ctx context.Context, req DelegateRequest) (model.Handoff,
 		if err != nil {
 			return err
 		}
-		out, err = b.executeDelegate(ctx, &state, &stm, cfg, all, req)
+		out, err = b.executeDelegate(ctx, &state, stm.ID, cfg, all, req)
 		return err
 	})
 	return out, err
@@ -185,18 +175,18 @@ func (b *Bus) checkDelegatePreconditions(state *model.Bus, stm model.Stimulus, r
 func (b *Bus) executeDelegate(
 	ctx context.Context,
 	state *model.Bus,
-	stm *model.Stimulus,
+	stmID model.StimulusID,
 	cfg model.Config,
 	all []model.Handoff,
 	req DelegateRequest,
 ) (model.Handoff, error) {
-	if err := validateDelegateScopes(cfg, stm.ID, req, all); err != nil {
+	if err := validateDelegateScopes(cfg, req); err != nil {
 		return model.Handoff{}, err
 	}
 	if len(baseEligible(cfg, req.Capability, req.Kind, req.ExcludeFamilies)) == 0 {
 		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s)", req.Capability, req.Kind)
 	}
-	h, parent, err := b.buildDelegatedHandoff(ctx, stm, cfg, all, req)
+	h, parent, err := b.buildDelegatedHandoff(ctx, state.TargetBranch, cfg, all, req)
 	if err != nil {
 		return model.Handoff{}, err
 	}
@@ -206,17 +196,14 @@ func (b *Bus) executeDelegate(
 			return model.Handoff{}, err
 		}
 	}
-	wip, famWIP := computeWIP(stm.ID, append(all, h))
+	wip, famWIP := computeWIP(stmID, append(all, h))
 	ev := b.newEvent(state, &h, model.Event{
-		Verb: model.VerbDelegate, Actor: model.FamilyActor(req.Actor), Stm: &stm.ID, ToStatus: evStatus(model.HandoffReady), StmWIP: &wip, FamilyWIP: famWIP,
+		Verb: model.VerbDelegate, Actor: model.FamilyActor(req.Actor), Stm: &stmID, ToStatus: evStatus(model.HandoffReady), StmWIP: &wip, FamilyWIP: famWIP,
 	})
 	h.CreatedSeq = ev.Seq
 	h.ReadySinceNs = ev.TsNs
 	h.ReadyAfterNs = ev.TsNs
 	if err := txn.putHandoff(h); err != nil {
-		return model.Handoff{}, err
-	}
-	if err := txn.putStimulus(*stm); err != nil {
 		return model.Handoff{}, err
 	}
 	if err := txn.putBus(*state); err != nil {
@@ -228,7 +215,7 @@ func (b *Bus) executeDelegate(
 
 func (b *Bus) buildDelegatedHandoff(
 	ctx context.Context,
-	stm *model.Stimulus,
+	targetBranch string,
 	cfg model.Config,
 	all []model.Handoff,
 	req DelegateRequest,
@@ -239,7 +226,7 @@ func (b *Bus) buildDelegatedHandoff(
 	}
 	h := model.Handoff{
 		ID:              req.ID,
-		Stm:             stm.ID,
+		Stm:             req.Stm,
 		ParentID:        req.ParentID,
 		DedupeKey:       req.DedupeKey,
 		Kind:            req.Kind,
@@ -257,14 +244,14 @@ func (b *Bus) buildDelegatedHandoff(
 		Evidence:        model.Evidence{Fidelity: model.FidelityNone, Permanence: model.PermanenceNone},
 	}
 	if req.Kind == model.KindImplement {
-		return b.initImplementHandoff(ctx, stm, cfg, all, req, h)
+		return b.initImplementHandoff(ctx, targetBranch, cfg, all, req, h)
 	}
-	return b.initReviewHandoff(stm.ID, all, req, h)
+	return b.initReviewHandoff(req.Stm, all, req, h)
 }
 
 func (b *Bus) initImplementHandoff(
 	ctx context.Context,
-	stm *model.Stimulus,
+	targetBranch string,
 	cfg model.Config,
 	all []model.Handoff,
 	req DelegateRequest,
@@ -273,12 +260,8 @@ func (b *Bus) initImplementHandoff(
 	if req.ParentID != nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "implement handoff must have parent_id == null")
 	}
-	if stm.SliceCount >= cfg.Limits.MaxSlicesPerStimulus {
-		return model.Handoff{}, nil, errConflict("KV-11", "slice limit reached (%d/%d)", stm.SliceCount, cfg.Limits.MaxSlicesPerStimulus)
-	}
-	wip, _ := computeWIP(stm.ID, all)
-	if wip >= cfg.Limits.MaxWIPPerStimulus {
-		return model.Handoff{}, nil, errConflict("KV-12", "stimulus WIP limit reached (%d/%d)", wip, cfg.Limits.MaxWIPPerStimulus)
+	if slice := findImplement(all, req.Stm); slice != nil {
+		return model.Handoff{}, nil, errConflict("KV-11", "%s already has its one implement handoff %s (%s); open another stimulus for more work", req.Stm, slice.ID, slice.Status)
 	}
 	maxR := req.MaxRounds
 	if maxR == 0 {
@@ -287,7 +270,7 @@ func (b *Bus) initImplementHandoff(
 	if maxR < 1 || maxR > cfg.Limits.HardMaxRounds {
 		return model.Handoff{}, nil, errConflict("KV-11", "max_rounds %d out of [1, %d]", maxR, cfg.Limits.HardMaxRounds)
 	}
-	base, err := b.git.Head(ctx, integrationRef(stm.ID))
+	base, err := b.git.Head(ctx, targetRef(targetBranch))
 	if err != nil {
 		return model.Handoff{}, nil, err
 	}
@@ -295,7 +278,6 @@ func (b *Bus) initImplementHandoff(
 	h.Round = 1
 	h.MaxRounds = maxR
 	h.ChildBudget = 2
-	stm.SliceCount++
 	return h, nil, nil
 }
 
@@ -350,7 +332,7 @@ func checkAndConsumeChildBudget(parent *model.Handoff, all []model.Handoff, req 
 	return nil
 }
 
-func validateDelegateScopes(cfg model.Config, stmID model.StimulusID, req DelegateRequest, all []model.Handoff) error {
+func validateDelegateScopes(cfg model.Config, req DelegateRequest) error {
 	for i := range req.WriteScope {
 		if !req.WriteScope[i].Valid() {
 			return errConflict("KV-10", "invalid write_scope entry")
@@ -366,22 +348,6 @@ func validateDelegateScopes(cfg model.Config, stmID model.StimulusID, req Delega
 	}
 	if req.Kind.IsReview() && !model.TestPathsContainScope(cfg.Verify.TestPaths, req.WriteScope) {
 		return errConflict("KV-10", "review write_scope must be wholly contained within verify.test_paths")
-	}
-	return checkWriteDisjointness(stmID, req, all)
-}
-
-func checkWriteDisjointness(stmID model.StimulusID, req DelegateRequest, all []model.Handoff) error {
-	for i := range all {
-		peer := &all[i]
-		if peer.Stm != stmID || !peer.Status.IsActive() {
-			continue
-		}
-		if req.Kind.IsReview() && req.ParentID != nil && peer.ID == *req.ParentID {
-			continue
-		}
-		if model.ScopesOverlap(req.WriteScope, peer.WriteScope) {
-			return errConflict("KV-10", "write_scope overlaps active handoff %s", peer.ID)
-		}
 	}
 	return nil
 }
@@ -907,6 +873,16 @@ func findByDedupeKey(all []model.Handoff, stm model.StimulusID, key model.Dedupe
 func findHandoff(all []model.Handoff, id model.HandoffID) *model.Handoff {
 	for i := range all {
 		if all[i].ID == id {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// findImplement returns the implement handoff of stm, of which there is at most one (KV-23).
+func findImplement(all []model.Handoff, stm model.StimulusID) *model.Handoff {
+	for i := range all {
+		if all[i].Stm == stm && all[i].Kind == model.KindImplement {
 			return &all[i]
 		}
 	}

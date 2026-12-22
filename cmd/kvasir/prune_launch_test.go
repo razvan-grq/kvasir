@@ -16,7 +16,6 @@ func TestPruneLaunchEvidence(t *testing.T) {
 	base := []string{"--repo", dir}
 	commit := commitInClaimWorktree(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	gitOut(t, dir, "switch", "-c", "operator")
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "open", "--stm", "STM-2", "--actor", "claude")
@@ -40,7 +39,7 @@ func TestPruneLaunchEvidence(t *testing.T) {
 func failedLaunch(t *testing.T, dir string, stm model.StimulusID) watch.LaunchTarget {
 	t.Helper()
 	n := watch.ExecNotifier{Dir: dir}
-	ev := watch.WakeEvent{Stm: stm, Family: "claude", Type: watch.WakeLandReady}
+	ev := watch.WakeEvent{Stm: stm, Family: "claude", Type: watch.WakeDelivered}
 	target := watch.LaunchTarget{Stm: stm, Family: ev.Family, Type: ev.Type}
 	err := n.WakeEvent(t.Context(), ev, []string{filepath.Join(dir, "absent")})
 	if err == nil || target.Failure(dir) == "" {

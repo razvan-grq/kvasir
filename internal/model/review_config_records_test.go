@@ -102,8 +102,6 @@ func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
 		Verify:         model.VerifyConfig{TestPaths: []model.TestPathPattern{tp1, tp2}},
 		Limits: model.LimitsConfig{
 			MaxActiveStimuli:     8,
-			MaxWIPPerStimulus:    4,
-			MaxSlicesPerStimulus: 32,
 			DefaultClaimTTLS:     1800,
 			LeaseCapS:            7200,
 			MaxRenewals:          16,

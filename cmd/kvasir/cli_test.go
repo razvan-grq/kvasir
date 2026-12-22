@@ -38,7 +38,7 @@ func setupGitRepo(t *testing.T) string {
 	git("config", "user.email", "test@kvasir.local")
 	git("config", "user.name", "Kvasir CLI Test")
 
-	// Use `true` for integration_cmd so settle/land execute fast in unit tests.
+	// Use `true` for integration_cmd so land executes fast in unit tests.
 	cfg := strings.Replace(worktree.DefaultStarterConfigTOML("main"), `["go", "test", "./..."]`, `["true"]`, 1)
 	if err := os.WriteFile(filepath.Join(dir, "kvasir.toml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,6 @@ func TestCLIEndToEndLifecycleAndDoctor(t *testing.T) {
 	commit := commitInClaimWorktree(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
-	mustRunOK(t, base, "settle", "--id", "H-1", "--actor", "claude")
 	// Leave target_branch detached/free before local landing so HEAD and index stay consistent.
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "checkout", "--detach", "HEAD").CombinedOutput(); err != nil {
 		t.Fatalf("detach HEAD before land: %v\n%s", err, out)
@@ -148,7 +147,7 @@ func TestCLIExitCodesAndHaltResume(t *testing.T) {
 
 func assertUsageErrors(t *testing.T, base []string) {
 	t.Helper()
-	for _, sub := range []string{"halt", "settle", "land", "resume", "reset"} {
+	for _, sub := range []string{"halt", "land", "resume", "reset"} {
 		if code, _, _ := runCLI(t, append(base, sub)...); code != bus.ExitUsage {
 			t.Fatalf("%s missing flags exit=%d, want %d", sub, code, bus.ExitUsage)
 		}

@@ -51,32 +51,25 @@ const (
 	WakeDelivered     WakeType = "delivered"
 	WakeDLQ           WakeType = "dlq"
 	WakeReviewSettled WakeType = "review_settled"
-	WakeLandReady     WakeType = "land_ready"
-	WakeFailedSettle  WakeType = "failed_settle"
 	WakeFailedLand    WakeType = "failed_land"
 	WakeHalt          WakeType = "halt"
 	WakeEscalated     WakeType = "escalated"
 )
 
-// EnvTestedCommit carries the tested head a wake was built from.
-const EnvTestedCommit = "KVASIR_TESTED_COMMIT"
-
 // WakeEvent carries legacy human reason text plus separate machine-readable fields.
 type WakeEvent struct {
-	Reoffers         int
-	TestedCommit     model.CommitHash
-	Type             WakeType
-	Family           model.FamilyID
-	Stm              model.StimulusID
-	HandoffID        model.HandoffID
-	Kind             model.HandoffKind
-	Capability       model.Capability
-	Round            int
-	Epoch            model.ClaimEpoch
-	FailedHead       model.CommitHash
-	FailedLandCommit model.CommitHash
-	Reason           string
-	Key              string
+	Reoffers       int
+	Type           WakeType
+	Family         model.FamilyID
+	Stm            model.StimulusID
+	HandoffID      model.HandoffID
+	Kind           model.HandoffKind
+	Capability     model.Capability
+	Round          int
+	Epoch          model.ClaimEpoch
+	FailedLandBase model.CommitHash
+	Reason         string
+	Key            string
 }
 
 // EnvVars returns legacy (KVASIR_FAMILY, KVASIR_WAKE_REASON) plus machine-readable
@@ -105,17 +98,8 @@ func (e WakeEvent) EnvVars() []string {
 	if e.Epoch > 0 {
 		vars = append(vars, "KVASIR_EPOCH="+strconv.FormatUint(uint64(e.Epoch), 10))
 	}
-	for _, head := range []struct {
-		name   string
-		commit model.CommitHash
-	}{
-		{EnvTestedCommit, e.TestedCommit},
-		{"KVASIR_FAILED_HEAD", e.FailedHead},
-		{"KVASIR_FAILED_LAND_COMMIT", e.FailedLandCommit},
-	} {
-		if head.commit != "" {
-			vars = append(vars, head.name+"="+string(head.commit))
-		}
+	if e.FailedLandBase != "" {
+		vars = append(vars, "KVASIR_FAILED_LAND_BASE="+string(e.FailedLandBase))
 	}
 	return vars
 }
@@ -236,8 +220,6 @@ type wakeState struct {
 }
 
 type dispatchJob struct {
-	held     bool     // Keep the key's state without dispatching.
-	after    []string // Keys whose wakes must finish first.
 	ev       WakeEvent
 	cmd      []string
 	isAlert  bool
@@ -581,14 +563,6 @@ func (w *Watcher) collectOwnerWakes(
 	hByID map[model.HandoffID]model.Handoff,
 ) []dispatchJob {
 	var jobs []dispatchJob
-	// Landings go first. A settle ahead of them would test on a target that is about to move.
-	for i := range snap.Stimuli {
-		stm := &snap.Stimuli[i]
-		if stm.Status != model.StimulusActive {
-			continue
-		}
-		jobs = append(jobs, buildOwnerLandJobs(snap, *stm, cfg)...)
-	}
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
 		stm, ok := stmByID[h.Stm]
@@ -601,61 +575,6 @@ func (w *Watcher) collectOwnerWakes(
 	}
 	return jobs
 }
-
-// buildOwnerLandJobs follows the live integration head, so a red land asks for a correction
-// and a settled correction re-enables WakeLandReady. While the head is unverified neither
-// wake is sent, but both keys stay live so that an earlier hold is not cleared and replayed.
-func buildOwnerLandJobs(snap bus.Snapshot, stm model.Stimulus, cfg model.Config) []dispatchJob {
-	if !model.ReadyToLand(stm.ID, snap.Handoffs) {
-		return nil
-	}
-	cmd := cfg.Families[stm.Owner].WakeCmd
-	state := snap.LandState(stm)
-	var jobs []dispatchJob
-	if state != model.LandFailed {
-		jobs = append(jobs, dispatchJob{
-			ev: WakeEvent{
-				Type: WakeLandReady, TestedCommit: stm.TestedCommit,
-				Family: stm.Owner,
-				Stm:    stm.ID,
-				Reason: fmt.Sprintf("ready to land %s", stm.ID),
-				Key:    fmt.Sprintf("land:%s:%s", stm.ID, stm.TestedCommit),
-			},
-			cmd:   cmd,
-			held:  state != model.LandEligible,
-			after: deadSliceKeys(stm.ID, snap.Handoffs),
-		})
-	}
-	if state != model.LandEligible && stm.FailedLandCommit != nil {
-		jobs = append(jobs, dispatchJob{
-			ev: WakeEvent{
-				Type: WakeFailedLand, TestedCommit: stm.TestedCommit,
-				Family:           stm.Owner,
-				Stm:              stm.ID,
-				FailedLandCommit: *stm.FailedLandCommit,
-				Reason:           fmt.Sprintf("failed land %s at %s", stm.ID, *stm.FailedLandCommit),
-				Key:              fmt.Sprintf("failed_land:%s:%s", stm.ID, *stm.FailedLandCommit),
-			},
-			cmd:  cmd,
-			held: state != model.LandFailed,
-		})
-	}
-	return jobs
-}
-
-// deadSliceKeys lists the DLQ wakes of stm's implementations. Landing closes the stimulus, so
-// the owner first gets a turn to replace a dead slice. A finished turn does not block again.
-func deadSliceKeys(stm model.StimulusID, all []model.Handoff) []string {
-	var keys []string
-	for i := range all {
-		if h := &all[i]; h.Stm == stm && h.Kind == model.KindImplement && h.Status == model.HandoffDLQ {
-			keys = append(keys, dlqKey(*h))
-		}
-	}
-	return keys
-}
-
-func dlqKey(h model.Handoff) string { return fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount) }
 
 func buildOwnerHandoffJob(
 	stm model.Stimulus,
@@ -670,9 +589,9 @@ func buildOwnerHandoffJob(
 	case model.HandoffDLQ:
 		return dispatchJob{
 			ev: WakeEvent{
-				Type: WakeDLQ, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Type: WakeDLQ, Reoffers: h.ReofferCount, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
-				Reason: fmt.Sprintf("dlq %s", h.ID), Key: dlqKey(h),
+				Reason: fmt.Sprintf("dlq %s", h.ID), Key: fmt.Sprintf("dlq:%s:o%d", h.ID, h.ReofferCount),
 			},
 			cmd: cmd,
 		}, true
@@ -684,26 +603,25 @@ func buildOwnerHandoffJob(
 	return dispatchJob{}, false
 }
 
-// buildDeliveredOwnerJob compares FailedSettleHead against current TestedCommit so moving
-// integration head produces a fresh actionable WakeDelivered key.
+// buildDeliveredOwnerJob asks for a review or a land, or for rework once a land has failed.
 func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) dispatchJob {
-	if h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit {
+	if h.FailedLandBase != nil {
 		return dispatchJob{
 			ev: WakeEvent{
-				Type: WakeFailedSettle, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
-				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch, FailedHead: *h.FailedSettleHead,
-				Reason: fmt.Sprintf("failed settle %s at %s", h.ID, *h.FailedSettleHead),
-				Key:    fmt.Sprintf("failed_settle:%s:r%d:%s", h.ID, h.Round, *h.FailedSettleHead),
+				Type: WakeFailedLand, Reoffers: h.ReofferCount, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+				Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch, FailedLandBase: *h.FailedLandBase,
+				Reason: fmt.Sprintf("failed land %s on %s", h.ID, *h.FailedLandBase),
+				Key:    fmt.Sprintf("failed_land:%s:r%d", h.ID, h.Round),
 			},
 			cmd: cmd,
 		}
 	}
 	return dispatchJob{
 		ev: WakeEvent{
-			Type: WakeDelivered, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Type: WakeDelivered, Reoffers: h.ReofferCount, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 			Reason: fmt.Sprintf("delivered %s", h.ID),
-			Key:    fmt.Sprintf("deliv:%s:r%d:e%d:%s", h.ID, h.Round, h.ClaimEpoch, stm.TestedCommit),
+			Key:    fmt.Sprintf("deliv:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),
 		},
 		cmd: cmd,
 	}
@@ -725,7 +643,7 @@ func buildSettledReviewOwnerJob(
 	}
 	return dispatchJob{
 		ev: WakeEvent{
-			Type: WakeReviewSettled, Reoffers: h.ReofferCount, TestedCommit: stm.TestedCommit, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+			Type: WakeReviewSettled, Reoffers: h.ReofferCount, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
 			Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
 			Reason: fmt.Sprintf("review settled %s", h.ID),
 			Key:    fmt.Sprintf("rev:%s:r%d:e%d", h.ID, h.Round, h.ClaimEpoch),
@@ -735,7 +653,7 @@ func buildSettledReviewOwnerJob(
 }
 
 func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatchJob, now int64) {
-	if job.held || len(job.cmd) == 0 {
+	if len(job.cmd) == 0 {
 		return
 	}
 	w.mu.Lock()
@@ -769,9 +687,6 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 			return false
 		}
 	}
-	if slices.ContainsFunc(job.after, w.unfinishedLocked) {
-		return false
-	}
 	st, ok := w.states[job.ev.Key]
 	if !ok {
 		return true
@@ -784,11 +699,6 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 		return job.ev.Type == WakeReady && job.readySig != st.readySig
 	}
 	return now >= st.nextRetryNs
-}
-
-func (w *Watcher) unfinishedLocked(key string) bool {
-	st, ok := w.states[key]
-	return !ok || !st.succeeded && !st.exhausted
 }
 
 func (w *Watcher) getOrCreateStateLocked(key string) *wakeState {

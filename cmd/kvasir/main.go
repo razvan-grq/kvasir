@@ -1,4 +1,4 @@
-// Command kvasir is the thin dual human/agent CLI for Kvasir Protocol 0.1.3.
+// Command kvasir is the thin dual human/agent CLI for Kvasir Protocol 0.2.0.
 package main
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
-const version = "0.1.3"
+const version = "0.2.0"
 
 type globalOpts struct {
 	repo     string
@@ -66,11 +66,11 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if len(rest) > 1 {
 			return p.noArgUsage("version", rest[1:], "USAGE\n  kvasir version\n")
 		}
-		text := "kvasir " + version + " (protocol 0.1.3)"
+		text := "kvasir " + version + " (protocol 0.2.0)"
 		if !platform.Durable {
 			text += " TEST BUILD: disk syncs are off, do not use for real work"
 		}
-		return p.ok(map[string]any{"version": version, "protocol": "0.1.3", "durable": platform.Durable}, text, "")
+		return p.ok(map[string]any{"version": version, "protocol": "0.2.0", "durable": platform.Durable}, text, "")
 	}
 	handlers := commandRegistry()
 	fn, ok := handlers[sub]
@@ -103,7 +103,6 @@ func commandRegistry() map[string]cmdHandler {
 		"release":     cmdRelease,
 		"fail":        cmdFail,
 		"rework":      cmdRework,
-		"settle":      cmdSettle,
 		"land":        cmdLand,
 		"escalate":    cmdEscalate,
 		"halt":        cmdHalt,
@@ -118,16 +117,15 @@ func parseGlobalArgs(args []string, stdout, stderr io.Writer) (globalOpts, []str
 		defaultRepo = "."
 	}
 	opts := globalOpts{
-		repo:     defaultRepo,
-		lockWait: bus.DefaultLockWait,
-		stdout:   stdout,
-		stderr:   stderr,
+		repo:   defaultRepo,
+		stdout: stdout,
+		stderr: stderr,
 	}
 	fs := flag.NewFlagSet("kvasir", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&opts.repo, "repo", opts.repo, "repository root directory (env: KVASIR_REPO)")
 	fs.BoolVar(&opts.asJSON, "json", false, "emit structured JSON envelope on stdout")
-	fs.DurationVar(&opts.lockWait, "lock-wait", opts.lockWait, "bounded wait on merge.lock before exit 75")
+	fs.DurationVar(&opts.lockWait, "lock-wait", opts.lockWait, "bounded wait for a land ahead before exit 75")
 	fs.Usage = func() { printRootHelp(stderr) }
 	if err := fs.Parse(args); err != nil {
 		return opts, nil, bus.ExitUsage
@@ -177,7 +175,7 @@ func readTargetBranchHint(repoDir string) string {
 }
 
 func printRootHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `kvasir — local-first, capability-routed multi-family coordination bus (Protocol 0.1.3)
+	_, _ = fmt.Fprint(w, `kvasir — local-first, capability-routed multi-family coordination bus (Protocol 0.2.0)
 
 USAGE
   kvasir [global flags] <command> [command flags]
@@ -191,14 +189,15 @@ EXAMPLES
 GLOBAL FLAGS (before <command>)
   --repo string        Repository root directory (env: KVASIR_REPO, default ".")
   --json               Emit structured JSON envelope on stdout
-  --lock-wait duration Bounded wait on merge.lock before exit 75 (default 30s)
+  --lock-wait duration Bounded wait for a land ahead before exit 75
+                       (default limits.integration_timeout_s)
 
 OPERATIONAL COMMANDS
   demo, init, status, usage, evidence, continue, watch, doctor, prune, session, context, wake-worker, version, help
 
-PROTOCOL VERBS (0.1.3)
+PROTOCOL VERBS (0.2.0)
   open, delegate, claim, renew, deliver, release, fail, rework,
-  settle, land, escalate, halt, resume, reset
+  land, escalate, halt, resume, reset
 
 EXIT CODES
   0 OK | 1 Internal | 2 Usage | 3 Not found | 4 Forbidden | 5 Conflict | 75 Lock busy | 78 Config

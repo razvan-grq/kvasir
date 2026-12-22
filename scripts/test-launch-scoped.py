@@ -93,20 +93,18 @@ def fake_provider(name):
             # Simulate a login shell putting incompatible tools before RUN/bin.
             env["PATH"] = str(repo.parent / "shadow") + os.pathsep + env["PATH"]
             if env.get("TEST_RED"):
-                result = subprocess.run(["kvasir", "settle", "--id", parent, "--actor", "codex"],
+                result = subprocess.run(["kvasir", "land", "--stm", stm, "--actor", "codex"],
                                         text=True, capture_output=True, timeout=30)
-                # Settle records a failed head as a successful bus transition.
+                # A failed land is still a successful bus transition.
                 assert result.returncode == 0 and "review lint failure" in result.stderr, result
                 (repo / ".kvasir/red-confirmed").touch()
             else:
-                kv("settle", "--id", parent, "--actor", "codex")
-        elif wake == "failed_settle" and env.get("TEST_RED"):
+                kv("land", "--stm", stm, "--actor", "codex")
+        elif wake == "failed_land" and env.get("TEST_RED"):
             # The injected review defect is outside the implementer's write scope.
             state = json.loads(kv("--json", "status"))["data"]
-            assert any(h.get("failed_settle_head") for h in state["Handoffs"])
+            assert any(h.get("failed_land_base") for h in state["Handoffs"])
             kv("escalate", "--stm", stm, "--actor", "codex")
-        elif wake == "land_ready":
-            kv("land", "--stm", stm, "--actor", "codex")
         else:
             raise RuntimeError(wake)
         print(json.dumps({"thread_id": "offline-owner-" + stm}))
@@ -289,7 +287,7 @@ def check_batch(state):
     assert len(state["Stimuli"]) == 4 and len(state["Handoffs"]) == 8
     for stim in state["Stimuli"]:
         assert stim["owner"] == "codex" and stim["status"] == "settled"
-        call("git", "merge-base", "--is-ancestor", stim["tested_commit"], "candidate")
+        call("git", "merge-base", "--is-ancestor", stim["landed_commit"], "candidate")
     for h in state["Handoffs"]:
         if h["kind"] == "implement":
             assert h["claimed_by"] == "gemini" and h["requires_verify"]
@@ -298,9 +296,9 @@ def check_batch(state):
     for stm in BATCH:
         assert "return true" in call("git", "show", f"candidate:{stm}/foo.go")
         assert "TestT1Control" in call("git", "show", f"candidate:{stm}/foo_test.go")
+    # Nobody pushes from outside, so each task runs the checks exactly once.
     gates = Path(".kvasir/gates").read_text().splitlines()
-    # Landings go before further settles, so at most a wake already under way causes a retest.
-    assert gates.count("review_settled") == 4 and gates.count("land_ready") <= 1, gates
+    assert gates == ["review_settled"] * 4, gates
     events = [json.loads(line) for line in Path(".kvasir/events.jsonl").read_text().splitlines()]
     for family, limit in (("gemini", 2), ("claude", 1)):
         active = peak = 0
@@ -310,7 +308,7 @@ def check_batch(state):
                 peak = max(active, peak)
         assert peak == limit and active == 0, (family, peak, active)
     print(kv("doctor"))
-    print("PASS: four stimuli, two concurrent implementations, four reviews,", gates.count("land_ready"), "target retests")
+    print("PASS: four stimuli, two concurrent implementations, four reviews, one check run each")
 
 
 def rehearse_interruption(run):
@@ -382,7 +380,8 @@ def rehearse(run, stimuli):
     base = call("git", "rev-parse", "candidate")
     # Keep one watcher alive to preserve its wake deduplication between sweeps.
     log = run / "watcher.log"
-    final_wake = "failed_settle" if os.environ.get("TEST_RED") else "land_ready"
+    final_wake = "failed_land" if os.environ.get("TEST_RED") else "review_settled"
+    final_count = 2 if os.environ.get("TEST_TIE") else len(stimuli)
     with log.open("wb") as stream:
         watcher = subprocess.Popen(["kvasir", "watch", "--interval", "250ms", "--max-retries", "1",
                                     "--wake-timeout", "45s"], stderr=stream)
@@ -396,10 +395,11 @@ def rehearse(run, stimuli):
             output = log.read_text()
             if "exhausted" in output:
                 raise RuntimeError(output)
-            if output.count(f"handled wake {final_wake} for codex") < len(stimuli):
+            if output.count(f"handled wake {final_wake} for codex") < final_count:
                 continue
             records = list((run / "repo/.kvasir/sessions/diagnostics").glob("*.json"))
-            expected = 7 if os.environ.get("TEST_TIE") else 5 * len(stimuli)
+            extra = {"TEST_TIE": 2, "TEST_RED": 1}
+            expected = 4 * len(stimuli) + sum(n for name, n in extra.items() if os.environ.get(name))
             assert len(records) == expected
             assert all(json.loads(p.read_text())["exit_code"] == 0 for p in records)
             break
@@ -419,7 +419,7 @@ def rehearse(run, stimuli):
     if os.environ.get("TEST_RED"):
         assert (run / "repo/.kvasir/red-confirmed").is_file()
         assert stimulus["status"] == "escalated"
-        assert call("git", "rev-parse", "candidate") == base == stimulus["tested_commit"]
+        assert call("git", "rev-parse", "candidate") == base and stimulus["landed_commit"] is None
         print(kv("doctor"))
         print("PASS: review lint failure blocks landing and wakes the owner to escalate")
         return
@@ -427,7 +427,7 @@ def rehearse(run, stimuli):
         check_batch(state)
         return
     assert stimulus["owner"] == "codex" and stimulus["status"] == "settled", stimulus
-    assert stimulus["tested_commit"] == call("git", "rev-parse", "candidate")
+    assert stimulus["landed_commit"] == call("git", "rev-parse", "candidate")
     by_kind = {h["kind"]: h for h in state["Handoffs"]}
     assert by_kind["implement"]["claimed_by"] == "gemini" and by_kind["implement"]["requires_verify"]
     assert by_kind["verify"]["claimed_by"] == "claude" and by_kind["verify"]["verdict"] == "approve"

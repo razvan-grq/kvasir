@@ -44,7 +44,7 @@ func settledReviewSnap(mode model.Mode, verdict model.Verdict, requiresVerify bo
 	v := verdict
 	return bus.Snapshot{
 		Bus:     model.Bus{Seq: 14, Mode: mode},
-		Stimuli: []model.Stimulus{{ID: "STM-0776", Owner: "gemini", Status: model.StimulusActive, TestedCommit: "c0128993"}},
+		Stimuli: []model.Stimulus{{ID: "STM-0776", Owner: "gemini", Status: model.StimulusActive}},
 		Handoffs: []model.Handoff{
 			{
 				ID: "H-0001", Stm: "STM-0776", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1,
@@ -183,9 +183,9 @@ func TestSettledReviewProgressAndIdleDeliveredWake(t *testing.T) {
 			p := model.HandoffID("H-0001")
 			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-0003", Stm: "STM-0776", ParentID: &p, Kind: model.KindTiebreak, Round: 1, Status: model.HandoffReady})
 		}},
-		{"failed_settle_guard", func(s *bus.Snapshot) {
-			h := s.Stimuli[0].TestedCommit
-			s.Handoffs[0].FailedSettleHead = &h
+		{"land_failed", func(s *bus.Snapshot) {
+			base := model.CommitHash("t1")
+			s.Handoffs[0].FailedLandBase = &base
 		}},
 	}
 	for _, tc := range cases {
@@ -351,18 +351,11 @@ func ownerWakeFixture(typ watch.WakeType) (watch.WakeEvent, bus.Snapshot) {
 	ev := watch.WakeEvent{Type: typ, Family: s.Stimuli[0].Owner, Stm: s.Stimuli[0].ID}
 	s.Handoffs = s.Handoffs[:1]
 	h := &s.Handoffs[0]
-	head := s.Stimuli[0].TestedCommit
-	if typ == watch.WakeLandReady || typ == watch.WakeFailedLand {
-		h.Status = model.HandoffSettled
-		if typ == watch.WakeFailedLand {
-			s.Stimuli[0].FailedLandCommit = &head
-		}
-		return ev, s
-	}
 	// Deliberately omit optional wake fields. The live tuple binds the check.
 	ev.HandoffID = h.ID
-	if typ == watch.WakeFailedSettle {
-		h.FailedSettleHead = &head
+	if typ == watch.WakeFailedLand {
+		base := model.CommitHash("t1")
+		h.FailedLandBase = &base
 	}
 	if typ == watch.WakeDLQ {
 		h.Status, h.DeliveredCommit = model.HandoffDLQ, nil
@@ -389,7 +382,7 @@ func checkOwnerExit(t *testing.T, ev watch.WakeEvent, pre, post bus.Snapshot, wa
 }
 
 func TestOwnerZeroExitRequiresDecision(t *testing.T) {
-	for _, typ := range []watch.WakeType{watch.WakeDelivered, watch.WakeDLQ, watch.WakeFailedSettle, watch.WakeLandReady, watch.WakeFailedLand} {
+	for _, typ := range []watch.WakeType{watch.WakeDelivered, watch.WakeDLQ, watch.WakeFailedLand} {
 		t.Run(string(typ), func(t *testing.T) {
 			ev, pre := ownerWakeFixture(typ)
 			_, post := ownerWakeFixture(typ)
@@ -408,12 +401,13 @@ func TestOwnerDecisionProgress(t *testing.T) {
 	}{
 		{"new_delivery_epoch", watch.WakeDelivered, func(s *bus.Snapshot) { s.Handoffs[0].ClaimEpoch++ }},
 		{"new_delivery_commit", watch.WakeDelivered, func(s *bus.Snapshot) { c := model.CommitHash("other"); s.Handoffs[0].DeliveredCommit = &c }},
-		{"new_land_head", watch.WakeLandReady, func(s *bus.Snapshot) { s.Stimuli[0].TestedCommit = "new" }},
-		{"failed_settle_reworked", watch.WakeFailedSettle, func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffReady; s.Handoffs[0].Round++ }},
-		{"failed_land_escalated", watch.WakeFailedLand, func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated }},
-		{"dlq_replacement", watch.WakeDLQ, func(s *bus.Snapshot) {
-			s.Handoffs = append(s.Handoffs, model.Handoff{ID: "H-new", Stm: s.Stimuli[0].ID, Kind: model.KindImplement, Status: model.HandoffReady})
+		{"landed", watch.WakeDelivered, func(s *bus.Snapshot) {
+			s.Stimuli[0].Status, s.Handoffs[0].Status = model.StimulusSettled, model.HandoffSettled
 		}},
+		{"land_failed", watch.WakeDelivered, func(s *bus.Snapshot) { base := model.CommitHash("t1"); s.Handoffs[0].FailedLandBase = &base }},
+		{"failed_land_reworked", watch.WakeFailedLand, func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffReady; s.Handoffs[0].Round++ }},
+		{"failed_land_escalated", watch.WakeFailedLand, func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated }},
+		{"dlq_escalated", watch.WakeDLQ, func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated }},
 		{"review_delegated", watch.WakeDelivered, func(s *bus.Snapshot) {
 			*s = settledReviewSnap(model.ModeCruise, model.VerdictApprove, true)
 			s.Handoffs[1].Status = model.HandoffReady

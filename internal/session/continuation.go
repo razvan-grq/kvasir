@@ -167,7 +167,7 @@ func (a *WorkerAdapter) recheckContinuation(ctx context.Context, req Continuatio
 	if err := a.confirmContinuation(ctx, req, first); err != nil {
 		return "", "", err
 	}
-	ctxDir, prompt, err := a.prepareWorkerPrompt(req.Family, first.handoff)
+	ctxDir, prompt, err := a.prepareWorkerPrompt(ctx, req.Family, first.handoff)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w: %w", ErrContinuationRefused, ErrContextMissing, err)
 	}

@@ -69,6 +69,7 @@ func (r *fakeRunner) Run(_ context.Context, cmd []string, _ time.Duration, disca
 }
 
 type fakeGit struct {
+	pushed        []model.CommitHash // every outside push, oldest first
 	mu            sync.Mutex
 	refs          map[string]model.CommitHash
 	parents       map[model.CommitHash][]model.CommitHash
@@ -97,6 +98,14 @@ func (g *fakeGit) addCommit(parent, commit model.CommitHash, diff bus.DiffSummar
 	defer g.mu.Unlock()
 	g.parents[commit] = []model.CommitHash{parent}
 	g.diffs[commit] = diff
+}
+
+// push moves the target branch to a new commit on top of its head, as an outside push would.
+func (g *fakeGit) push(commit model.CommitHash) {
+	const ref = "refs/heads/main"
+	g.addCommit(g.refs[ref], commit, bus.DiffSummary{})
+	g.refs[ref] = commit
+	g.pushed = append(g.pushed, commit)
 }
 
 func (g *fakeGit) Head(_ context.Context, ref string) (model.CommitHash, error) {
@@ -157,13 +166,6 @@ func (g *fakeGit) MergeInWorktree(_ context.Context, base model.CommitHash, othe
 	return bus.MergeResult{Commit: merged}, nil
 }
 
-func (g *fakeGit) UpdateRef(_ context.Context, ref string, commit model.CommitHash) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.refs[ref] = commit
-	return nil
-}
-
 func (g *fakeGit) CASUpdateRef(_ context.Context, ref string, expected, next model.CommitHash) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -172,6 +174,9 @@ func (g *fakeGit) CASUpdateRef(_ context.Context, ref string, expected, next mod
 			g.refs[ref] = next
 		}
 		return g.casErr
+	}
+	if holders := g.checkedOut[ref]; len(holders) > 0 {
+		return &bus.RefUpdateRefusedError{Ref: ref, Holders: holders}
 	}
 	cur := g.refs[ref]
 	if cur != expected {
@@ -229,8 +234,6 @@ func defaultTestConfig() model.Config {
 		Verify:         model.VerifyConfig{TestPaths: []model.TestPathPattern{tp1, tp2}},
 		Limits: model.LimitsConfig{
 			MaxActiveStimuli:     4,
-			MaxWIPPerStimulus:    4,
-			MaxSlicesPerStimulus: 8,
 			DefaultClaimTTLS:     100,
 			LeaseCapS:            300,
 			MaxRenewals:          2,
@@ -261,8 +264,4 @@ func defaultTestConfig() model.Config {
 			Tiebreak:  []model.FamilyID{"codex", "claude", "gemini"},
 		},
 	}
-}
-
-func (g *fakeGit) PrepareCASUpdateRef(ctx context.Context, ref string, expected, next model.CommitHash) (func() error, error) {
-	return func() error { return g.CASUpdateRef(ctx, ref, expected, next) }, nil
 }

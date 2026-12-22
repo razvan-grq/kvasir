@@ -67,8 +67,7 @@ def check_assignment(repo, family):
         check_file(ctx / "briefs" / f"{handoff}-r{number}.json")
     else:
         require(family == "codex", "wrong owner")
-        require(wake in {"delivered", "review_settled", "land_ready", "dlq",
-                         "failed_settle", "failed_land"}, "unexpected owner wake")
+        require(wake in {"delivered", "review_settled", "dlq", "failed_land"}, "unexpected owner wake")
     require(Path.cwd() == expected, "wrong worktree or symlink")
     require(git_path("--show-toplevel") == expected, "not a checkout root")
     require(git_path("--git-common-dir").resolve() == repo / ".git", "unrelated checkout")
