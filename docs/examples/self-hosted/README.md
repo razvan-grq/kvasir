@@ -109,6 +109,41 @@ The default configuration above still assigns the same roles to every stimulus. 
 
 Each review starts fresh. A returning Claude implementer can resume only after the first round. When Claude reports that the exact conversation is missing in the new worktree, the adapter rebuilds the session once from the published context. Inspect both attempts with `kvasir usage --identity`. An interrupted turn with a retained claim is a separate recovery decision. The offline rehearsal checks a rejection, a lost session and one rebuilt delivery using stand-ins.
 
+## Optional focused integration
+
+The sample configuration runs every `cmd` and `internal` test at each settlement and on each landing retest. When developing Kvasir itself, the operator can opt in to [integration-focused.sh](../../../scripts/integration-focused.sh) for a shorter local pass. It lints the whole project, compiles all `cmd` and `internal` tests and runs only the named tests, uncached.
+
+Before committing the setup and dispatching work, install the helper next to the pinned wrappers. This keeps it outside every worker's write scope.
+
+```sh
+install -m 500 "$src/scripts/integration-focused.sh" "$run/bin/integration-focused"
+```
+
+Then replace `integration_cmd` in the isolated copy of kvasir.toml. This example selects the owner, wake timeout and hung provider regressions.
+
+```toml
+integration_cmd = ["sh", "-ec", '''
+exec "${KVASIR_REPO:?}/../bin/integration-focused" \
+    TestOwnerCrashAfterRedIntegration TestOwnerWatchStopJoinsActiveWakes \
+    TestHungWakeRetriesAreBounded TestWakeTimeoutEvidenceFromRealProcess TestWakeTimeoutKillsDescendants \
+    TestHungProviderProcessIsKilled TestHungWorkerLeavesLeaseToSweep
+''']
+```
+
+Each argument is an exact top-level test name, not a pattern. The command fails on an empty selection, a missing, failed or skipped test, a lint error or a package whose tests do not compile. A skipped subtest does not fail it. Name the tests for the behavior each stimulus changes, including new ones once they are on the target branch. The selection applies to every stimulus in the round.
+
+A focused pass says nothing about the tests it left out. Keep the full default for changes to bus transitions, locking, Git integration, shared fixtures or dependencies, and whenever the affected tests are unclear. Before promoting to `main`, always run the complete CI suite on the exact combined commit. No focused result replaces it.
+
+To compare timings, run both commands on the same commit in `$run/repo/.kvasir/integration-worktree` while no settlement or landing is running. Repeat each one and compare the later runs, when the build and lint caches are warm.
+
+```sh
+export KVASIR_REPO="$run/repo"
+time "$run/bin/integration-focused" TestOwnerCrashAfterRedIntegration TestHungWakeRetriesAreBounded TestHungProviderProcessIsKilled
+time sh -ec '"$1/golangci-lint" run ./cmd/... ./internal/... && "$1/go" test -count=1 ./cmd/... ./internal/...' sh "$run/bin"
+```
+
+Check the helper itself offline with `python3 scripts/test-integration-focused.py`.
+
 ## Permission boundaries
 
 The launcher checks the pinned runner, active stimulus, role, context, working directory and Git common directory. It supports the project and Kvasir worktrees under its `.kvasir/worktrees`. Each family gets a separate Go build cache. There is no per-command list. The [Codex approval reviewer](https://developers.openai.com/codex/agent-approvals-security) and [agy auto mode](https://antigravity.google/docs/sandbox/?tab=cli) can approve requests beyond their sandboxes. [Claude's Bash sandbox](https://code.claude.com/docs/en/sandbox-setup) must start and permits sandboxed commands automatically. No provider gets a blanket bypass flag.
