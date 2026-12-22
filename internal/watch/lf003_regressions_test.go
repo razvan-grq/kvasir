@@ -12,7 +12,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-func TestGR78IncompleteTurnNoLoopAndNoFalseSuccess(t *testing.T) {
+func TestIncompleteTurnNotRetriedUntilReoffer(t *testing.T) {
 	clk := &fakeClock{}
 	clk.now.Store(100 * 1e9)
 	fs, sf, _ := reconcileFixture()
@@ -70,7 +70,7 @@ func assertIncompleteReadyAndReoffer(t *testing.T, clk *fakeClock, failErr error
 	}
 }
 
-func TestGR78OwnerRetryIgnoresIncompleteMarkers(t *testing.T) {
+func TestOwnerRetryIgnoresIncompleteMarkers(t *testing.T) {
 	cases := []struct {
 		name string
 		err  string
@@ -108,7 +108,7 @@ func TestGR78OwnerRetryIgnoresIncompleteMarkers(t *testing.T) {
 	}
 }
 
-func TestGR78WorkerOrdinaryErrorWithMarkersRetries(t *testing.T) {
+func TestWorkerOrdinaryErrorWithMarkersRetries(t *testing.T) {
 	cases := []struct {
 		name      string
 		err       string

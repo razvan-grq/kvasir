@@ -24,7 +24,7 @@ import (
 )
 
 // Default timing and concurrency bounds for the watcher dispatcher.
-// DefaultWakeTimeout bounds a single CLI execution independently of bus lease renewal (GR-61).
+// DefaultWakeTimeout bounds a single CLI execution independently of bus lease renewal.
 const (
 	DefaultPollInterval   = 2 * time.Second
 	DefaultMaxConcurrent  = 8
@@ -38,7 +38,7 @@ const (
 )
 
 // ErrBusy marks a transient busy session or full family capacity slot.
-// Busy wakes remain pending and do NOT consume retry attempts (GR-60).
+// Busy wakes remain pending and do NOT consume retry attempts.
 var ErrBusy = errors.New("busy")
 
 // WakeType classifies a machine-readable wake hint dispatched by the watcher.
@@ -130,7 +130,7 @@ type StructuredNotifier interface {
 }
 
 // ExecNotifier executes wake_cmd and notify_cmd subprocesses directly (no shell)
-// with process-group isolation and bounded stderr capture for error classification (GR-57).
+// with process-group isolation and bounded stderr capture for error classification.
 type ExecNotifier struct {
 	Dir string
 }
@@ -235,7 +235,7 @@ type dispatchJob struct {
 // Option configures optional Watcher dependencies and dispatch bounds.
 type Option func(*Watcher)
 
-// WithClock overrides the clock used for wake_grace_s, backoff, and drain checks (GR-19).
+// WithClock overrides the clock used for wake_grace_s, backoff, and drain checks.
 func WithClock(clk bus.Clock) Option {
 	return func(w *Watcher) {
 		if clk != nil {
@@ -244,7 +244,7 @@ func WithClock(clk bus.Clock) Option {
 	}
 }
 
-// WithMaxConcurrent caps total concurrent worker/owner wake subprocesses (alerts run independently, GR-61).
+// WithMaxConcurrent caps total concurrent worker/owner wake subprocesses (alerts run independently).
 func WithMaxConcurrent(n int) Option {
 	return func(w *Watcher) {
 		if n > 0 {
@@ -262,7 +262,7 @@ func WithFamilyConcurrency(n int) Option {
 	}
 }
 
-// WithWakeTimeout sets the per-invocation execution deadline (independent of bus lease renewal, GR-61).
+// WithWakeTimeout sets the per-invocation execution deadline (independent of bus lease renewal).
 func WithWakeTimeout(d time.Duration) Option {
 	return func(w *Watcher) {
 		if d > 0 {
@@ -465,7 +465,7 @@ func (w *Watcher) Tick(ctx context.Context) error {
 	workJobs := w.collectReadyWakes(snap, cfg, stmByID, wip, now, readySig)
 	workJobs = append(workJobs, w.collectOwnerWakes(snap, cfg, stmByID, hByID)...)
 	jobs := alerts
-	// GR-83.1: keep work dispatch paused during drain/incident while retaining still-valid
+	// Keep work dispatch paused during drain/incident while retaining still-valid
 	// wake state so paused holds (e.g. exhausted rev: keys) are not cleared and replayed on resume.
 	if snap.Bus.Mode != model.ModeIncident && now >= snap.Bus.DrainUntilNs {
 		jobs = append(append([]dispatchJob(nil), alerts...), workJobs...)
@@ -548,7 +548,7 @@ func (w *Watcher) collectReadyWakes(
 			if waitedNs < int64(k)*graceNs {
 				continue
 			}
-			// GR-62: key omits volatile rank k so rank changes do not churn duplicate wakes.
+			// Key omits volatile rank k so rank changes do not churn duplicate wakes.
 			ev := WakeEvent{
 				Type: WakeReady, Reoffers: h.ReofferCount,
 				Family:     fam,
@@ -597,7 +597,7 @@ func (w *Watcher) collectOwnerWakes(
 }
 
 // buildOwnerLandJob compares FailedLandCommit against current TestedCommit so a new
-// corrective settled commit re-enables WakeLandReady instead of staying hidden (GR-47).
+// corrective settled commit re-enables WakeLandReady instead of staying hidden.
 func buildOwnerLandJob(stm model.Stimulus, handoffs []model.Handoff, cfg model.Config) (dispatchJob, bool) {
 	if !readyToLand(stm, handoffs) {
 		return dispatchJob{}, false
@@ -656,7 +656,7 @@ func buildOwnerHandoffJob(
 }
 
 // buildDeliveredOwnerJob compares FailedSettleHead against current TestedCommit so moving
-// integration head produces a fresh actionable WakeDelivered key (GR-47).
+// integration head produces a fresh actionable WakeDelivered key.
 func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) dispatchJob {
 	if h.FailedSettleHead != nil && *h.FailedSettleHead == stm.TestedCommit {
 		return dispatchJob{
@@ -680,7 +680,7 @@ func buildDeliveredOwnerJob(stm model.Stimulus, h model.Handoff, cmd []string) d
 	}
 }
 
-// buildSettledReviewOwnerJob skips historical reviews of already-settled parents (GR-62).
+// buildSettledReviewOwnerJob skips historical reviews of already-settled parents.
 func buildSettledReviewOwnerJob(
 	stm model.Stimulus,
 	h model.Handoff,
@@ -727,7 +727,7 @@ func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatc
 }
 
 func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64) bool {
-	// GR-61: alerts bypass worker slot saturation so halt/escalation notifications fire promptly.
+	// Alerts bypass worker slot saturation so halt/escalation notifications fire promptly.
 	if !job.isAlert {
 		if w.inFlightTotal >= w.maxConcurrent {
 			return false
@@ -747,7 +747,7 @@ func (w *Watcher) canDispatchLocked(cfg model.Config, job dispatchJob, now int64
 	if st.inFlight || st.exhausted {
 		return false
 	}
-	// GR-46: re-dispatch still-ready hints whenever the ready set changes (e.g. B claimed/settled).
+	// Re-dispatch still-ready hints whenever the ready set changes (e.g. B claimed/settled).
 	if st.succeeded {
 		return job.ev.Type == WakeReady && job.readySig != st.readySig
 	}
@@ -808,14 +808,14 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 		return
 	}
 	st.lastErr = err.Error()
-	// GR-83.2: authoritative settled-review owner rules take precedence over broad
+	// Authoritative settled-review owner rules take precedence over broad
 	// busy/context substrings that may appear inside repo or diagnostic paths.
 	if reason, ok := incompleteOwnerDecisionReason(job, err); ok {
 		st.exhausted = true
 		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
 		return
 	}
-	// GR-78: authoritative incomplete/post-check failures on ready worker wakes never retry in a loop.
+	// Authoritative incomplete/post-check failures on ready worker wakes never retry in a loop.
 	// Owner wakes, alerts, and ordinary failures quoting those strings keep normal retry behavior.
 	if isIncompleteTurnError(job, err) {
 		st.exhausted = true
@@ -823,13 +823,13 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 			job.ev.Key, err)
 		return
 	}
-	// GR-60: busy sessions/capacity stay pending without consuming retry budget.
+	// Busy sessions/capacity stay pending without consuming retry budget.
 	if isBusyError(err) {
 		st.nextRetryNs = now + int64(w.retryBackoff)
 		w.logf("watch: %s deferred (busy); keeping pending without consuming retries: %s\n", job.ev.Key, err)
 		return
 	}
-	// GR-64: pre-claim missing context stays pending with capped exponential backoff
+	// Pre-claim missing context stays pending with capped exponential backoff
 	// so late-published briefs recover without watcher restart or premature claim.
 	if isContextMissingError(err) {
 		st.deferredCount++

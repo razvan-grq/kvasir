@@ -217,7 +217,7 @@ func ctxCheck(opts globalOpts, p printer, cs *brief.Store, args []string) int {
 	return p.ok(map[string]any{"source": src, "brief": br}, fmt.Sprintf("context OK (%s %s r%d obj=%d)", stm, hid, round, br.ObjectiveRevision), "")
 }
 
-// ctxMatchReport verifies the tuple against the live bus delivery before returning the report (GR-48).
+// ctxMatchReport verifies the tuple against the live bus delivery before returning the report.
 func ctxMatchReport(ctx context.Context, opts globalOpts, p printer, cs *brief.Store, args []string) int {
 	var stm, hid, commit string
 	var round int

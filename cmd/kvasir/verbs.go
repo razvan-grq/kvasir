@@ -203,7 +203,7 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	// GR-26: resolve revision to canonical 40/64-hex commit hash at CLI boundary.
+	// Resolve the revision to a canonical 40/64-hex commit hash at the CLI boundary.
 	resolved, err := ga.ResolveCommit(ctx, string(req.DeliveredCommit))
 	if err != nil {
 		return p.usageErr(err.Error(), "Pass a valid git commit hash to --commit.")

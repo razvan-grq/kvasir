@@ -16,7 +16,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-func TestGR78AndGR80CLIIncompleteAndCompletedTurn(t *testing.T) {
+func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kvasir")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -61,7 +61,7 @@ func TestGR78AndGR80CLIIncompleteAndCompletedTurn(t *testing.T) {
 	}
 }
 
-func TestGR78CLICompletedDeliverReturnsZero(t *testing.T) {
+func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kvasir")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -141,7 +141,7 @@ func (n *recordingNotifier) NotifyAlert(ctx context.Context, ev watch.WakeEvent,
 	return n.inner.NotifyAlert(ctx, ev, cmd)
 }
 
-func TestGR78CLIWatchBoundaryOwnerRetryAndWorkerIncomplete(t *testing.T) {
+func TestWatchRetriesOwnerFailureButNotIncompleteWorker(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kvasir")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build kvasir: %v\n%s", err, out)

@@ -14,7 +14,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/watch"
 )
 
-func setupGR83RejectedFixture(t *testing.T) (bin, repo string) {
+func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	t.Helper()
 	bin = filepath.Join(t.TempDir(), "kvasir")
 	build := exec.Command("go", "build", "-o", bin, ".")
@@ -74,8 +74,8 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-func TestGR83CLIAndWatchBoundaryIncompleteAndResolved(t *testing.T) {
-	bin, repo := setupGR83RejectedFixture(t)
+func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
+	bin, repo := setupRejectedReviewFixture(t)
 	noop := filepath.Join(t.TempDir(), "owner-noop.sh")
 	script := "#!/bin/sh\nset -eu\n" +
 		bin + " context decision --stm STM-0776 --actor gemini --summary 'triggering rework' >/dev/null\n" +
@@ -121,11 +121,11 @@ func TestGR83CLIAndWatchBoundaryIncompleteAndResolved(t *testing.T) {
 	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertGR83BoundaryEvents(t, rec, logBuf.String())
-	assertGR83ReworkExitsZero(t, bin, repo)
+	assertOwnerBoundaryEvents(t, rec, logBuf.String())
+	assertReworkExitsZero(t, bin, repo)
 }
 
-func assertGR83BoundaryEvents(t *testing.T, rec *recordingNotifier, logOut string) {
+func assertOwnerBoundaryEvents(t *testing.T, rec *recordingNotifier, logOut string) {
 	t.Helper()
 	if len(rec.events) != 2 || rec.events[0].Type != watch.WakeDelivered || rec.errs[0] != nil {
 		t.Fatalf("GR-83 CLI boundary: expected idle delivered wake ok first, events=%+v errs=%v", rec.events, rec.errs)
@@ -138,7 +138,7 @@ func assertGR83BoundaryEvents(t *testing.T, rec *recordingNotifier, logOut strin
 	}
 }
 
-func assertGR83ReworkExitsZero(t *testing.T, bin, repo string) {
+func assertReworkExitsZero(t *testing.T, bin, repo string) {
 	t.Helper()
 	rework := filepath.Join(t.TempDir(), "owner-rework.sh")
 	reworkScript := "#!/bin/sh\nset -eu\n" +
