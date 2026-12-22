@@ -2,9 +2,9 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–6. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4, Step 5 and Step 6 sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–7. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4, Step 5, Step 6 and Step 7 sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/51088676650) on `98688fa`.
+**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/51120236756) on `9c376f2`.
 
 <a id="step-1"></a>
 
@@ -51,8 +51,13 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Resolve continuation paths consistently, check evidence identifiers before starting a command and report the current target for multiple settled stimuli.
 - [x] Test published and interrupted reviews, owner crashes after red integration, hung workers and session loss. Check the recovery fixture against wrong-package reports.
 - [x] Compare saved state with replayable event facts in `kvasir doctor`.
-- [ ] Show the failed integration head consistently after a failed landing. The watcher can still suggest another landing that the bus will refuse.
-- [ ] Distinguish wake timeouts from ordinary process failures in watcher logs. Bound cancellation when a child retains the provider’s output pipes.
+
+## Step 7 — Recovery fixes and local integration
+
+- [x] Use the current integration ref to distinguish failed landings from stale failure records. Show corrective guidance in the watcher, owner prompt and status.
+- [x] Distinguish wake deadlines from ordinary process failures and shutdown. Keep timeout evidence tied to the correct handoff.
+- [x] Bound how long the session runner waits for inherited output pipes. Descendant cleanup on Windows remains a separate issue (GR-56).
+- [x] Offer [focused local integration](docs/examples/self-hosted/README.md#optional-focused-integration) for self-hosted work. Keep the full default and require full CI on the combined commit before promotion.
 
 ## Open items carried forward
 
@@ -92,7 +97,7 @@ These cases from the Step 3.5 loop tests still have only partial coverage. See [
 
 - [ ] Complete the end-to-end exit-code matrix for session failures. Step 6 covers hung workers without automatic renewal and contrasts session loss with ordinary failure.
 - [ ] Crash injection between an archive write and the `current.json` rename in shared context, and live provider strings for session-loss detection.
-- [x] Exercise failed `settle` and `land` after an owner crash, with the watcher left running or restarted, in a real repository. See the failed landing guidance issue in Step 6.
+- [x] Exercise failed `settle` and `land` after an owner crash, with the watcher left running or restarted, in a real repository. Step 7 covers corrective guidance after a failed landing.
 - [ ] Parked review findings from the final Step 3.5 round: GR-67 and GR-68 wake churn, GR-72 retry timing, GR-73 and GR-57 extra authentication and exit diagnostics, GR-61 operator guidance on timeouts, GR-56 Windows process-tree cleanup and additional GR-63 coverage. Revisit when evidence shows one causes lost or duplicated work, corrupted state or a stalled run.
 
 ### Deferred Go maintenance (Step 3.5 D)
