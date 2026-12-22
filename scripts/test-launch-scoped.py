@@ -132,6 +132,9 @@ def fake_provider(name):
         sandbox = json.loads(args[args.index("--settings") + 1])["sandbox"]
         assert sandbox["enabled"] and sandbox["failIfUnavailable"]
         assert sandbox["autoAllowBashIfSandboxed"] and not sandbox["allowUnsandboxedCommands"]
+        if env.get("TEST_INTERRUPT") and implementing:
+            assert "--session-id" in args and "--resume" not in args
+            raise SystemExit(1)
         if "--resume" in args:
             assert implementing and env["KVASIR_ROUND"] == "2"
             assert args[args.index("--resume") + 1] == "t1-implement-conv"
@@ -306,6 +309,34 @@ def check_batch(state):
     print("PASS: four stimuli, two concurrent implementations, four reviews, three target retests")
 
 
+def rehearse_interruption(run):
+    """The same implementation claim can be continued explicitly once."""
+    prepare(run, Path(__file__).resolve().parents[1], (STM,), rework=True)
+    env = dict(os.environ, KVASIR_FAMILY="claude", KVASIR_STM=STM, KVASIR_WAKE_TYPE="ready",
+               KVASIR_HANDOFF_ID="H-1", KVASIR_HANDOFF_KIND="implement", KVASIR_ROUND="1",
+               TEST_INTERRUPT="1")
+    failed = subprocess.run(["kvasir", "wake-worker", "--bin", "launch-scoped"],
+                            env=env, capture_output=True, timeout=30)
+    assert failed.returncode
+    usage = json.loads(kv("--json", "usage", "--identity"))["data"]
+    prior, = usage["groups"][0]["attempts"]
+    assert prior["outcome"]["bus_outcome"] == "provider_error"
+    head = call("git", "rev-parse", "kvasir/STM-1/H-1/e1")
+    args = ["continue", "--stm", STM, "--id", "H-1", "--actor", "claude",
+            "--round", "1", "--epoch", "1", "--from", prior["invocation_id"],
+            "--commit", head, "--no-report"]
+    kv(*args)
+    assert subprocess.run(["kvasir", *args], capture_output=True, timeout=30).returncode
+    first, second = json.loads(kv("--json", "usage", "--identity"))["data"]["groups"][0]["attempts"]
+    assert first == prior and second["invocation_id"] != prior["invocation_id"]
+    assert second["identity"]["launch"]["session_mode"] == "fresh"
+    assert second["outcome"]["bus_outcome"] == "completed_transition"
+    h, = json.loads(kv("--json", "status"))["data"]["Handoffs"]
+    assert (h["status"], h["claim_epoch"]) == ("delivered", 1)
+    print(kv("doctor"))
+    print("PASS: held implementation continued once through the configured sandbox")
+
+
 def rehearse_rework(run):
     """Drive a rejected Sonnet turn through one lost resume and a fresh rebuild."""
     prepare(run, Path(__file__).resolve().parents[1], (STM,), rework=True)
@@ -413,6 +444,7 @@ if __name__ == "__main__":
         check_claude_sessions()
         start = Path.cwd()
         original_env = os.environ.copy()
+        original_env.pop("TEST_INTERRUPT", None)
         for stimuli, tie, red in ((BATCH, "", ""), ((STM,), "", ""), ((STM,), "yes", ""), ((STM,), "", "yes")):
             os.environ.clear()
             os.environ.update(original_env, TEST_TIE=tie, TEST_RED=red)
@@ -422,9 +454,11 @@ if __name__ == "__main__":
                 finally:
                     os.chdir(start)
         os.environ.clear()
-        os.environ.update(original_env)
-        with tempfile.TemporaryDirectory(prefix="kvasir rework ") as tmp:
-            try:
-                rehearse_rework(Path(tmp).resolve())
-            finally:
-                os.chdir(start)
+        for scenario in (rehearse_rework, rehearse_interruption):
+            os.environ.clear()
+            os.environ.update(original_env)
+            with tempfile.TemporaryDirectory(prefix="kvasir rework ") as tmp:
+                try:
+                    scenario(Path(tmp).resolve())
+                finally:
+                    os.chdir(start)

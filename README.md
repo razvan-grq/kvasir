@@ -112,6 +112,34 @@ The command reads `.kvasir/executions/` without taking bus or merge locks, chang
 
 The optional [Ollama probe](docs/examples/ollama/README.md) runs a fixed synthetic request against a local server. It has no tools or bus role. It requires an installed model and a local-only backend.
 
+## Record a check before delivery
+
+Commit your changes in the claim worktree. From the primary checkout, use the actual handoff, holder and epoch from `kvasir status`. For example, to run the Go tests under a held implementation claim, run
+
+```sh
+kvasir evidence run --id H-1 --actor gemini --epoch 1 -- go test ./...
+kvasir evidence show --check "$check_id"
+```
+
+Set `check_id` to the ID printed by the first command. The check runs directly in the registered worktree with your environment. Use a trusted command. Keep caches and build products outside the worktree. Kvasir verifies the clean checkout and claim before and after the check. The timeout defaults to ten minutes and can be set up to one hour with `--timeout` before `--`.
+
+The receipt under `.kvasir/evidence/` records the commit, claim, times, outcome, byte counts and SHA-256 fingerprints of the arguments and output streams. It omits the arguments and output themselves. A failed check exits nonzero. If the check never started or the checkout changed, do not expect a receipt.
+
+Add `--check "$check_id"` to your normal `kvasir deliver` command to require a passing receipt for that exact claim and commit. You still supply the evidence levels and any verdict. The option checks the local receipt at delivery time. It does not change the bus record, judge whether the test is adequate or protect against a writer who can alter local files.
+
+## Continue an interrupted claim
+
+First inspect `kvasir status`, `kvasir session list` and `kvasir --json usage --stm STM-1`. Confirm that the original worker has stopped and the same family still holds an unexpired claim. Find the Kvasir invocation ID of the last started attempt that ended with `incomplete_claimed` or `provider_error`. Check the full commit at the clean claim HEAD and the SHA-256 of the original report bytes under `.kvasir/context/STM-1/reports/`.
+
+For a reviewer, substitute the verified values in this example and use the actual IDs, round and epoch.
+
+```sh
+kvasir continue --stm STM-1 --id V-1 --actor claude --round 1 --epoch 1 \
+  --from "$invocation_id" --commit "$commit" --report-sha256 "$digest"
+```
+
+Only an implementer with no published report can use `--no-report` instead of the digest. The command requires a direct configured `kvasir wake-worker` launcher. It starts a fresh session with the configured provider and records the link under `.kvasir/continuations/`. The worker remains responsible for checking and delivering its work. A continuation consumes the one opportunity for that claim even if the new launch fails. Inspect the records and escalate if the outcome is uncertain. The watcher never invokes this command automatically.
+
 ## Current limits
 
 - Built-in headless adapters cover Codex, Claude Code and Gemini via `agy`. The tested Claude Code version starts a new session when rework moves to another worktree. The brief and rejection report carry the context forward.
@@ -121,7 +149,7 @@ The optional [Ollama probe](docs/examples/ollama/README.md) runs a fixed synthet
 
 ## Current priorities
 
-The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 added local execution records and the [usage view](#inspect-local-attempts-and-usage). Step 3 separates launch identity from observations and adds the standalone Ollama probe. Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
+The [roadmap](TODO.md) lists current work, the next steps and open items. Step 1 added CI, [offline interruption tests](cmd/kvasir/t1_interruption_test.go) and a documentation index. Step 2 added local execution records and the [usage view](#inspect-local-attempts-and-usage). Step 3 separates launch identity from observations and adds the standalone Ollama probe. Step 4 adds [check receipts](#record-a-check-before-delivery) and [explicit continuation](#continue-an-interrupted-claim). Parked ideas and the evidence that would bring them back are in the [cold backlog](docs/COLD-BACKLOG.md).
 
 ## Repository guide
 

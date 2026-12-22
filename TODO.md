@@ -2,9 +2,9 @@
 
 This file is the single public home for current work, the next planned steps and open items carried over from earlier milestones. Parked ideas and their triggers live in the [cold backlog](docs/COLD-BACKLOG.md). Completed milestones are summarized [at the end](#completed-milestones). Their full checklists and review procedures remain in Git history: `git show 2a40408:TODO.md`.
 
-**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
+**Naming.** The current plan numbers its steps 1–5. Earlier milestones used the same "Step" numbering. Outside the current Step 1, Step 2, Step 3, Step 4 and next steps sections, names such as "Step 3.5", "Step 4", "Step 4+", "Step 4B" or "Phase 2", here, in the cold backlog and in older documents, refer to the earlier milestones.
 
-**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/50913809285) on `3211146`.
+**Status on 22 December 2026.** The CLI implements [protocol 0.1.3](spec/PROTOCOL-V2.md), which is in review. See the [README](README.md) for the offline demo, setup checks and progress view. [Hosted Linux and Windows checks passed](https://github.com/razvan-grq/kvasir/actions/runs/50923944963) on `118279b`.
 
 <a id="step-1"></a>
 
@@ -32,9 +32,15 @@ The four parts started at `2a40408` and were coordinated manually. Each received
 - [x] Exercise a [standalone open-model probe](docs/examples/ollama/README.md) against local Ollama.
 - [ ] Qualify additional provider-specific identity evidence. The bus continues to enforce review exclusions by family.
 
+## Step 4 — Evidence and recovery
+
+- [x] Record [check receipts](README.md#record-a-check-before-delivery) separately from usage and optionally check them at delivery.
+- [x] Run a bounded local command and fingerprint its arguments and output without recording their text.
+- [x] Allow [one explicit continuation](README.md#continue-an-interrupted-claim) of an interrupted claim and link the two invocations.
+- [x] Test interrupted review through approval and rejection with the offline CLI.
+
 ## Next steps
 
-4. **Evidence and recovery.** Capture delivery evidence, and make recovery of interrupted work attributable.
 5. **Kvasir on Kvasir.** Move real development rounds into Kvasir and restructure the specifications.
 
 ## Open items carried forward
