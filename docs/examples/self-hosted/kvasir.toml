@@ -7,7 +7,7 @@ bin="$KVASIR_REPO/../bin"
 "$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 ./cmd/... ./internal/...
 ''']
 # Changes here always need a review. Other small first-round changes settle without one.
-risk_paths = ["internal/bus/**", "internal/model/**", "internal/worktree/**", "spec/**"]
+risk_paths = ["internal/bus/**", "internal/model/**", "internal/platform/**", "internal/worktree/**", "spec/**"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 
