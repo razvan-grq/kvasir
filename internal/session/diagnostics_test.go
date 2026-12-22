@@ -27,6 +27,8 @@ func TestSanitizeDiagTextRedactsCredentials(t *testing.T) {
 		{"pushed with ghp_0123456789abcdefghijABCDEFGHIJ012345 ok", "ghp_0123456789", "pushed with <redacted-key> ok"},
 		{"key AIzaSyA0123456789abcdefghijklmnopqrstuv rejected", "AIzaSyA0123456789", "key <redacted-key> rejected"},
 		{"id AKIAIOSFODNN7EXAMPLE denied", "AKIAIOSFODNN7EXAMPLE", "id <redacted-key> denied"},
+		{"used foo_sk-abcdefghijkl1234 ok", "sk-abcdefghijkl1234", "used foo_<redacted-key> ok"},
+		{"used token_ghp_0123456789abcdefghijABCDEFGHIJ012345 ok", "ghp_0123456789", "used token_<redacted-key> ok"},
 		{"fetch https://alice:hunter2@example.com/repo.git failed", "hunter2", "fetch https://<redacted>@example.com/repo.git failed"},
 	}
 	for _, tc := range cases {
@@ -43,6 +45,7 @@ func TestSanitizeDiagTextKeepsNonSecrets(t *testing.T) {
 		"max_tokens=4096",
 		"total_tokens: 1200 tokens_in=800",
 		"token limit reached",
+		"started task-runner-service",
 		"GET https://example.com:8443/v1/items@latest 404",
 		"git@github.com:org/repo.git",
 	} {

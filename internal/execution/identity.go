@@ -10,16 +10,13 @@ import (
 )
 
 var (
-	// reIdentityUUID matches UUID-shaped session IDs of any version or letter
-	// case, bare or embedded after a prefix/separator (including underscores,
-	// where \b would not trigger). Kept separate from isValidUUIDv4, which
-	// validates canonical lowercase v4 invocation keys.
-	reIdentityUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-	// reIdentitySKKey and reIdentityVendorKey mirror the recognizable credential
-	// patterns in internal/session/diagnostics.go so issuer-prefixed secrets are
-	// refused without blocking ordinary words such as "task-runner".
-	reIdentitySKKey     = regexp.MustCompile(`(?:^|[^A-Za-z])sk-[A-Za-z0-9_-]{8,}`)
-	reIdentityVendorKey = regexp.MustCompile(`(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16})`)
+	// These patterns have no leading \b because an underscore before a secret,
+	// as in foo_sk-..., is a word character and would hide it.
+	reSessionID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	// The letter guard keeps ordinary words such as "task-runner" readable.
+	reSKKey = regexp.MustCompile(`(^|[^A-Za-z])sk-[A-Za-z0-9_-]{8,}`)
+	// GitHub tokens, Google API keys and AWS access key IDs.
+	reVendorKey = regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16}`)
 )
 
 const (
@@ -207,9 +204,14 @@ func isDisallowedIdentifierForm(s string) bool {
 }
 
 func isDisallowedIdentityPattern(s string) bool {
-	return reIdentityUUID.MatchString(s) ||
-		reIdentitySKKey.MatchString(s) ||
-		reIdentityVendorKey.MatchString(s)
+	return reSessionID.MatchString(s) || reSKKey.MatchString(s) || reVendorKey.MatchString(s)
+}
+
+// RedactSecrets replaces credentials and session IDs recognizable by shape.
+func RedactSecrets(s string) string {
+	s = reSKKey.ReplaceAllString(s, "${1}<redacted-key>")
+	s = reVendorKey.ReplaceAllString(s, "<redacted-key>")
+	return reSessionID.ReplaceAllString(s, "<redacted-id>")
 }
 
 func hasDisallowedSubstring(s string) bool {

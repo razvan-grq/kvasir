@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/razvan-grq/kvasir/internal/execution"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/platform"
 )
@@ -85,17 +86,12 @@ type UsageSummary struct {
 }
 
 var (
-	reUUID   = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
-	reSKKey  = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{8,}\b`)
 	reBearer = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/-]+=*`)
 	// reKVSec matches name=value and name: value pairs whose name contains a secret keyword.
 	// The name may carry a prefix and a separator-led suffix, so OPENAI_API_KEY, GITHUB_TOKEN
 	// and AWS_SECRET_ACCESS_KEY match, while counters such as max_tokens do not.
-	reKVSec = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:token|api[_-]?key|access[_-]?key|password|passwd|secret)(?:[_-][a-z0-9_-]*)?)\s*[:=]\s*['"]?[^\s'",;]+['"]?`)
-	// reVendorKey matches bare credentials recognizable by their issuer prefix: GitHub tokens,
-	// Google API keys and AWS access key IDs.
-	reVendorKey = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|AKIA[A-Z0-9]{16})\b`)
-	reURLCreds  = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
+	reKVSec    = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:token|api[_-]?key|access[_-]?key|password|passwd|secret)(?:[_-][a-z0-9_-]*)?)\s*[:=]\s*['"]?[^\s'",;]+['"]?`)
+	reURLCreds = regexp.MustCompile(`://[^/\s:@]+:[^/\s@]+@`)
 )
 
 // DiagnosticsDir returns the absolute directory for adapter-owned attempt diagnostics.
@@ -540,11 +536,9 @@ func sanitizeDiagText(raw string, maxLen int) (string, bool) {
 		return "", false
 	}
 	s := reBearer.ReplaceAllString(raw, "Bearer <redacted>")
-	s = reSKKey.ReplaceAllString(s, "<redacted-key>")
-	s = reVendorKey.ReplaceAllString(s, "<redacted-key>")
+	s = execution.RedactSecrets(s)
 	s = reURLCreds.ReplaceAllString(s, "://<redacted>@")
 	s = reKVSec.ReplaceAllString(s, "$1=<redacted>")
-	s = reUUID.ReplaceAllString(s, "<redacted-id>")
 	var b strings.Builder
 	b.Grow(min(len(s), maxLen))
 	for _, r := range s {
