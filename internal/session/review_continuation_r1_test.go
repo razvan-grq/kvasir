@@ -635,34 +635,23 @@ func TestR1ContPostCheckFailureConsumesOneShotAndKeepsClaim(t *testing.T) {
 func TestR1ContCompetingSupervisorAfterFirstFailure(t *testing.T) {
 	fx := newContFixture(t, contSetup{})
 	other := competingSupervisor(t, fx)
-	firstDone := make(chan struct{})
+	providerErr := errors.New("exit status 2")
 	fx.runner.onRun = func(int, []string, string, []string) ExecResult {
-		return ExecResult{Started: true, Err: errors.New("exit status 2")}
+		return ExecResult{Started: true, Err: providerErr}
 	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	errs := make([]error, 2)
-	go func() {
-		defer wg.Done()
-		errs[0] = fx.ad.Continue(t.Context(), fx.req)
-		close(firstDone)
-	}()
-	go func() {
-		defer wg.Done()
-		req := fx.req
-		calls := 0
-		req.Validate = func(context.Context, model.Handoff, string) error {
-			calls++
-			if calls == 1 {
-				<-firstDone
-			}
-			return nil
-		}
-		errs[1] = other.Continue(t.Context(), req)
-	}()
-	wg.Wait()
-	if errs[0] == nil || !errors.Is(errs[1], ErrContinuationUsed) {
-		t.Fatalf("errs=%v, want [provider_error, ErrContinuationUsed]", errs)
+
+	// Let the other supervisor pass the idle check before the first takes the
+	// session. Run the first to completion while the other is still in its guard.
+	var first sync.Once
+	var firstErr error
+	req := fx.req
+	req.Validate = func(context.Context, model.Handoff, string) error {
+		first.Do(func() { firstErr = fx.ad.Continue(t.Context(), fx.req) })
+		return nil
+	}
+	otherErr := other.Continue(t.Context(), req)
+	if !errors.Is(firstErr, providerErr) || !errors.Is(otherErr, ErrContinuationUsed) {
+		t.Fatalf("first=%v other=%v, want provider failure then ErrContinuationUsed", firstErr, otherErr)
 	}
 	if fx.runner.calls != 1 || len(fx.records(t)) != 1 {
 		t.Fatalf("calls=%d records=%v", fx.runner.calls, fx.records(t))
