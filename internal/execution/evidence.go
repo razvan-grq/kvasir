@@ -92,7 +92,7 @@ func NewCheckID() (string, error) {
 }
 
 func validateCheckReceipt(r CheckReceipt) error {
-	if err := validateCheckReceiptIDs(r); err != nil {
+	if err := ValidateCheckReceiptIDs(r); err != nil {
 		return err
 	}
 	if err := validateCheckReceiptHashes(r); err != nil {
@@ -104,7 +104,10 @@ func validateCheckReceipt(r CheckReceipt) error {
 	return validateCheckResultAndExit(r.Result, r.ExitCode)
 }
 
-func validateCheckReceiptIDs(r CheckReceipt) error {
+// ValidateCheckReceiptIDs applies the receipt format's rules to the check,
+// stimulus, handoff and family IDs only, so a caller can refuse a check before
+// running a command whose receipt could not be written.
+func ValidateCheckReceiptIDs(r CheckReceipt) error {
 	if !isValidUUIDv4(r.ID) {
 		return fmt.Errorf("%w: id must be a canonical lowercase uuid v4", ErrInvalidCheckReceipt)
 	}

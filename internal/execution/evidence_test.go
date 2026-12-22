@@ -438,6 +438,46 @@ func TestWriteCheckReceiptRejectsInvalidInputsWithoutWriting(t *testing.T) {
 	}
 }
 
+// The pre-run check and the writer must agree on every identifier, or a command
+// could run and then leave no receipt.
+func TestValidateCheckReceiptIDsAgreesWithWriter(t *testing.T) {
+	kvasirIDs := map[string]bool{
+		"H-1": true, strings.Repeat("a", 64): true,
+		"": false, "H+1": false, "H 1": false, "unknown": false, evSecretSentinel: false, strings.Repeat("a", 65): false,
+	}
+	fields := map[string]struct {
+		set    func(*execution.CheckReceipt, string)
+		values map[string]bool
+	}{
+		"id":         {func(r *execution.CheckReceipt, v string) { r.ID = v }, map[string]bool{evTestID: true, strings.ToUpper(evTestID): false, "H-1": false, "": false}},
+		"stm":        {func(r *execution.CheckReceipt, v string) { r.Stm = v }, kvasirIDs},
+		"handoff_id": {func(r *execution.CheckReceipt, v string) { r.HandoffID = v }, kvasirIDs},
+		"family":     {func(r *execution.CheckReceipt, v string) { r.Family = v }, kvasirIDs},
+	}
+	for field, tc := range fields {
+		for value, valid := range tc.values {
+			t.Run(field+"/"+value, func(t *testing.T) {
+				r := evValidReceipt()
+				tc.set(&r, value)
+				// Before a run only the identifiers are known.
+				early := execution.ValidateCheckReceiptIDs(execution.CheckReceipt{ID: r.ID, Stm: r.Stm, HandoffID: r.HandoffID, Family: r.Family})
+				evAssertValidity(t, "validate", early, valid)
+				evAssertValidity(t, "write", execution.WriteCheckReceipt(evNewRepo(t), r), valid)
+			})
+		}
+	}
+}
+
+func evAssertValidity(t *testing.T, op string, err error, valid bool) {
+	t.Helper()
+	if valid && err != nil {
+		t.Errorf("%s err = %v, want nil", op, err)
+	}
+	if !valid && !errors.Is(err, execution.ErrInvalidCheckReceipt) {
+		t.Errorf("%s err = %v, want ErrInvalidCheckReceipt", op, err)
+	}
+}
+
 func TestWriteCheckReceiptRejectsDuplicateEvenIdentical(t *testing.T) {
 	repo := evNewRepo(t)
 	r := evValidReceipt()

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +141,116 @@ func TestEvidenceRecordsCancellation(t *testing.T) {
 	}
 	mustRunOK(t, base, "evidence", "show", "--check", r.ID)
 	requireCheckConflict(t, base, checkedDelivery(head, r.ID))
+}
+
+const evidenceMarkerEnv = "KVASIR_EVIDENCE_MARKER"
+
+// TestEvidenceMark is the child process for TestEvidenceRunNeedsRecordableIDs.
+// It appends one byte per run.
+func TestEvidenceMark(t *testing.T) {
+	marker := os.Getenv(evidenceMarkerEnv)
+	if marker == "" {
+		t.Skip("child process only")
+	}
+	f, err := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("x")
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The bus accepts IDs that the receipt format refuses. Refuse such a claim
+// before its command has any effect.
+func TestEvidenceRunNeedsRecordableIDs(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, stm, id string
+		recordable    bool
+	}{
+		{"plain", "STM-1", "H-1", true},
+		{"64 chars", "STM-1", strings.Repeat("h", 64), true},
+		{"65 chars", "STM-1", strings.Repeat("h", 65), false},
+		{"handoff", "STM-1", "H+1", false},
+		{"stimulus", "STM+1", "H-1", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := setupGitRepo(t)
+			base := []string{"--repo", dir, "--json"}
+			mustRunOK(t, base, "init")
+			mustRunOK(t, base, "open", "--stm", tc.stm, "--actor", "claude")
+			mustRunOK(t, base, "delegate", "--stm", tc.stm, "--id", tc.id, "--dedupe", "k1", "--write", "hello.txt", "--actor", "claude")
+			mustRunOK(t, base, "claim", "--actor", "gemini")
+			head := commitInClaimWorktree(t, filepath.Join(dir, ".kvasir", "worktrees", "kvasir__"+tc.stm+"__"+tc.id+"__e1"))
+
+			marker := filepath.Join(t.TempDir(), "marker")
+			t.Setenv(evidenceMarkerEnv, marker)
+			claim := []string{"--id", tc.id, "--actor", "gemini", "--epoch", "1"}
+			run := append(append([]string{"evidence", "run"}, claim...), "--", exe, "-test.run=^TestEvidenceMark$")
+			if !tc.recordable {
+				if out := requireCheckConflict(t, base, run); !strings.Contains(out, `"CHECK_UNRECORDABLE"`) {
+					t.Errorf("refusal: %s", out)
+				}
+				requireAbsent(t, marker)
+				requireAbsent(t, filepath.Join(dir, ".kvasir", "evidence"))
+				return
+			}
+			r := decodeCheck(t, mustRunOK(t, base, run...))
+			if got, err := os.ReadFile(marker); err != nil || string(got) != "x" {
+				t.Fatalf("marker = %q %v, want one run", got, err)
+			}
+			mustRunOK(t, base, append(append([]string{"deliver"}, claim...), "--commit", head,
+				"--fidelity", "reproduced", "--permanence", "automated", "--check", r.ID)...)
+		})
+	}
+}
+
+func requireAbsent(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s: err = %v, want not exist", filepath.Base(path), err)
+	}
+}
+
+func TestEvidenceShowDistinguishesAbsentReceipt(t *testing.T) {
+	const corruptID, dirID = "550e8400-a29b-41d4-a716-446655440002", "550e8400-a29b-41d4-a716-446655440003"
+	dir := setupGitRepo(t)
+	base := []string{"--repo", dir, "--json"}
+	mustRunOK(t, base, "init")
+	show := func(label, id string, wantCode int, want string) {
+		t.Helper()
+		code, out, _ := runCLI(t, append(base, "evidence", "show", "--check", id)...)
+		if code != wantCode || !strings.Contains(out, want) {
+			t.Errorf("%s: exit %d, want %d with %s: %s", label, code, wantCode, want, out)
+		}
+	}
+	show("no store", usageTestUUID1, bus.ExitNotFound, `"CHECK_NOT_FOUND"`)
+
+	store := filepath.Join(dir, ".kvasir", "evidence")
+	if err := os.MkdirAll(filepath.Join(store, dirID+".json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, corruptID+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	show("no receipt", usageTestUUID1, bus.ExitNotFound, `"CHECK_NOT_FOUND"`)
+	show("invalid ID", "H-1", bus.ExitInternal, "id must be a canonical lowercase uuid v4")
+	show("corrupt", corruptID, bus.ExitInternal, "expected single json object")
+	show("unreadable", dirID, bus.ExitInternal, "receipt path is not a regular file")
+
+	if err := os.RemoveAll(store); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	show("broken store", usageTestUUID1, bus.ExitInternal, "evidence path is not a directory")
 }
 
 func TestEvidenceRefusesWorktreeDrift(t *testing.T) {

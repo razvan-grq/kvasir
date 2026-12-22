@@ -53,6 +53,9 @@ func showEvidence(opts globalOpts, args []string) int {
 		return p.usageErr("missing --check", evidenceHelp)
 	}
 	r, err := execution.ReadCheckReceipt(opts.repo, id)
+	if errors.Is(err, execution.ErrCheckReceiptNotFound) {
+		return p.fail(&bus.Error{Kind: bus.KindNotFound, Rule: "CHECK_NOT_FOUND", Msg: err.Error()}, "Use the check ID printed by kvasir evidence run.")
+	}
 	if err != nil {
 		return p.fail(err, "Check the ID and preserve the original evidence file.")
 	}
@@ -157,6 +160,14 @@ func (k claimKey) capture(ctx context.Context, opts globalOpts, argv []string, t
 	if err != nil {
 		return p.fail(err, "")
 	}
+	r := execution.CheckReceipt{
+		ID: id, Stm: string(target.stm), HandoffID: k.id, Family: k.actor, Commit: string(target.head), Round: target.round, Epoch: k.epoch,
+	}
+	// The bus accepts IDs that a receipt cannot hold. Refuse them before the command runs.
+	if err := execution.ValidateCheckReceiptIDs(r); err != nil {
+		return p.fail(&bus.Error{Kind: bus.KindConflict, Rule: "CHECK_UNRECORDABLE", Msg: err.Error()},
+			"The command did not run. A receipt cannot hold this claim's IDs, so deliver without --check.")
+	}
 	check, err := worktree.RunCheck(ctx, target.dir, argv, timeout)
 	if err != nil {
 		return p.fail(err, "Check the executable and timeout.")
@@ -168,12 +179,10 @@ func (k claimKey) capture(ctx context.Context, opts globalOpts, argv []string, t
 	if err != nil || current != target {
 		return claimConflict(p, "check finished but the claim, checkout or commit could not be confirmed")
 	}
-	r := execution.CheckReceipt{
-		ID: id, Stm: string(target.stm), HandoffID: k.id, Family: k.actor, Commit: string(target.head), Round: target.round, Epoch: k.epoch,
-		CommandSHA256: check.CommandSHA256, StdoutSHA256: check.StdoutSHA256, StderrSHA256: check.StderrSHA256,
-		Result: check.Result, StartedAtNS: check.StartedAtNS, FinishedAtNS: check.FinishedAtNS, ExitCode: check.ExitCode,
-		StdoutBytes: check.StdoutBytes, StderrBytes: check.StderrBytes,
-	}
+	r.CommandSHA256, r.StdoutSHA256, r.StderrSHA256 = check.CommandSHA256, check.StdoutSHA256, check.StderrSHA256
+	r.Result, r.ExitCode = check.Result, check.ExitCode
+	r.StartedAtNS, r.FinishedAtNS = check.StartedAtNS, check.FinishedAtNS
+	r.StdoutBytes, r.StderrBytes = check.StdoutBytes, check.StderrBytes
 	if err := execution.WriteCheckReceipt(opts.repo, r); err != nil {
 		return p.fail(err, "Inspect the local evidence store.")
 	}
