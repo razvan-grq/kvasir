@@ -276,13 +276,14 @@ func TestOwnerWatchStopJoinsActiveWakes(t *testing.T) {
 
 func writeOwnerPeerContext(t *testing.T, fx ownerFixture) {
 	t.Helper()
-	for verb, data := range map[string]string{
-		"publish-source": `{"stm":%q,"provenance":"local://owner-fixture","owner_objective":"hold","acceptance_cases":["case1"]}`,
-		"publish-brief":  `{"stm":%q,"handoff_id":"` + ownerPeerID + `","round":1,"objective_revision":1,"kind":"implement","assignment":"hold a ready wake"}`,
+	// A brief needs its source first.
+	for _, doc := range [][2]string{
+		{"publish-source", `{"stm":%q,"provenance":"local://owner-fixture","owner_objective":"hold","acceptance_cases":["case1"]}`},
+		{"publish-brief", `{"stm":%q,"handoff_id":"` + ownerPeerID + `","round":1,"objective_revision":1,"kind":"implement","assignment":"hold a ready wake"}`},
 	} {
-		file := filepath.Join(t.TempDir(), verb+".json")
-		writeT1File(t, file, fmt.Sprintf(data, ownerPeerStm))
-		t1MustRunOK(t, fx.t1Fixture, "context", verb, "--file", file)
+		file := filepath.Join(t.TempDir(), doc[0]+".json")
+		writeT1File(t, file, fmt.Sprintf(doc[1], ownerPeerStm))
+		t1MustRunOK(t, fx.t1Fixture, "context", doc[0], "--file", file)
 	}
 }
 

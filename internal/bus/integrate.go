@@ -53,7 +53,7 @@ func (m checkedMerge) recordIn(ev *model.Event) {
 // A failed merge or check is not an error. The returned handoff is then still delivered.
 func (b *Bus) Land(ctx context.Context, stmID model.StimulusID, actor model.FamilyID) (model.Handoff, error) {
 	var out model.Handoff
-	err := b.withMergeLock(ctx, func() error {
+	err := b.withMergeLock(ctx, func(ctx context.Context) error {
 		snap, err := b.landPhase1(ctx, stmID, actor)
 		if err != nil {
 			return err
@@ -216,7 +216,7 @@ func (b *Bus) mergeAndCheck(ctx context.Context, base model.CommitHash, parents 
 
 func (b *Bus) landPhase2(ctx context.Context, snap landSnapshot, merge checkedMerge) (landState, error) {
 	var cur landState
-	err := b.withBusLock(ctx, func() error {
+	err := b.withInheritedBusLock(ctx, func(ctx context.Context) error {
 		var err error
 		if cur, err = b.loadLandState(ctx, snap.stm.ID); err != nil {
 			return err
@@ -266,7 +266,7 @@ func recheckLand(cur landState, snap landSnapshot) error {
 // recovery can finish or drop the land after a crash.
 func (b *Bus) advanceTarget(ctx context.Context, cur *landState, merged model.CommitHash) error {
 	ref := targetRef(cur.bus.TargetBranch)
-	cur.stm.PendingHead = &model.PendingHead{Ref: ref, Commit: merged, HandoffID: cur.h.ID}
+	cur.stm.PendingHead = &model.PendingHead{Ref: ref, Base: cur.target, Commit: merged, HandoffID: cur.h.ID}
 	if err := b.store.saveStimulus(cur.stm); err != nil {
 		return err
 	}

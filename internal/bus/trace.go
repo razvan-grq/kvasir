@@ -380,6 +380,22 @@ func (ts *traceState) checkProtocolFields(ev model.Event) error {
 	if ev.ClockShiftNs != nil {
 		return ts.checkResetShift(ev)
 	}
+	if ev.Verb == model.VerbLand {
+		return ts.checkLand(ev)
+	}
+	return ts.checkReworkBase(ev)
+}
+
+// checkLand accepts one land per round, and only an outcome that matches the new status (KV-19).
+func (ts *traceState) checkLand(ev model.Event) error {
+	if ts.failed[*ev.HandoffID] {
+		return fmt.Errorf("seq %d: land of %s repeats a failed land without rework", ev.Seq, *ev.HandoffID)
+	}
+	settled := *ev.ToStatus == model.EventStatus(model.HandoffSettled)
+	if ev.IntegrationPassed == nil || *ev.IntegrationPassed != settled {
+		return fmt.Errorf("seq %d: land of %s to %s contradicts integration_passed", ev.Seq, *ev.HandoffID, *ev.ToStatus)
+	}
+	ts.failed[*ev.HandoffID] = !settled
 	return ts.checkReworkBase(ev)
 }
 
@@ -387,8 +403,8 @@ func (ts *traceState) checkReworkBase(ev model.Event) error {
 	if ev.ReworkBase != "" && (ev.Verb != model.VerbRework || ev.HandoffID == nil || !ts.failed[*ev.HandoffID]) {
 		return fmt.Errorf("seq %d: rework_base without a failed land", ev.Seq)
 	}
-	if ev.HandoffID != nil && (ev.Verb == model.VerbLand || ev.Verb == model.VerbRework) {
-		ts.failed[*ev.HandoffID] = ev.Verb == model.VerbLand && ev.IntegrationPassed != nil && !*ev.IntegrationPassed
+	if ev.HandoffID != nil && ev.Verb == model.VerbRework {
+		ts.failed[*ev.HandoffID] = false
 	}
 	return nil
 }

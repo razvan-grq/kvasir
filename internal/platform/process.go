@@ -1,9 +1,11 @@
 package platform
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 )
 
@@ -24,6 +26,21 @@ func TryLock(f *os.File) (bool, error) {
 // Unlock releases the lock, including for children that inherited f.
 func Unlock(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
+type heldLocks struct{}
+
+// HoldLock returns a context that carries the lock on f to the commands given to InheritLocks.
+func HoldLock(ctx context.Context, f *os.File) context.Context {
+	held, _ := ctx.Value(heldLocks{}).([]*os.File)
+	return context.WithValue(ctx, heldLocks{}, append(slices.Clip(held), f))
+}
+
+// InheritLocks makes cmd share the locks held in ctx. If this process is killed, they stay
+// held until cmd exits, so nobody else starts while it can still write.
+func InheritLocks(ctx context.Context, cmd *exec.Cmd) {
+	held, _ := ctx.Value(heldLocks{}).([]*os.File)
+	cmd.ExtraFiles = append(cmd.ExtraFiles, held...)
 }
 
 // KillGroupOnCancel runs cmd in its own process group and kills the whole group

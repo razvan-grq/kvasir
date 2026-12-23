@@ -465,7 +465,7 @@ func deriveStimulusProgress(
 	}
 	switch stm.Status {
 	case model.StimulusSettled:
-		populateSettledStimulus(env, stm, handoffs, &sp)
+		populateSettledStimulus(env, stm, &sp)
 		return sp, nil
 	case model.StimulusEscalated:
 		return populateEscalatedStimulus(stm, &sp)
@@ -476,16 +476,12 @@ func deriveStimulusProgress(
 	return sp, nil
 }
 
-func populateSettledStimulus(env *inspectEnv, stm model.Stimulus, handoffs []handoffProgress, sp *stimulusProgress) {
+func populateSettledStimulus(env *inspectEnv, stm model.Stimulus, sp *stimulusProgress) {
 	sp.State = stateSettled
 	sp.LandingBranch = env.snap.Bus.TargetBranch
 	sp.LandingCommit = deref(stm.LandedCommit)
 	// The target head that the land started from leaves out other stimuli.
-	base := env.events.byStm[stm.ID].LandBase
-	if base == "" && len(handoffs) > 0 {
-		base = handoffs[0].BaseCommit // crash recovery does not know the land base
-	}
-	if base != "" {
+	if base := env.events.byStm[stm.ID].LandBase; base != "" {
 		sp.InspectDiff = fmt.Sprintf("git -C %s diff %s..%s", shellQuotePath(env.repoDir), base, sp.LandingCommit)
 	}
 	sp.NextAction = "Check conformance with: kvasir doctor"

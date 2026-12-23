@@ -41,6 +41,7 @@ func (r *ExecRunner) Run(ctx context.Context, cmd []string, timeout time.Duratio
 	c := exec.CommandContext(runCtx, cmd[0], cmd[1:]...)
 	// Isolate the subprocess group so timeout kills grandchildren too.
 	platform.KillGroupOnCancel(c)
+	platform.InheritLocks(ctx, c)
 	c.WaitDelay = 2 * time.Second
 	if r.dirFn != nil {
 		c.Dir = r.dirFn()

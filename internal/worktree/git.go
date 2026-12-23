@@ -16,6 +16,7 @@ import (
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 const (
@@ -269,14 +270,13 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 
 func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, base model.CommitHash) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		_, _ = g.runGit(ctx, dir, "merge", "--abort")
-		if _, err := g.runGit(ctx, dir, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
-			return fmt.Errorf("reset integration worktree: %w", err)
+		if g.resetWorktree(ctx, dir, base) == nil {
+			return nil
 		}
-		if _, err := g.runGit(ctx, dir, "clean", "-fdx"); err != nil {
+		// A killed land can leave a stale index.lock. merge.lock keeps everyone else out, so start over.
+		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("clean integration worktree: %w", err)
 		}
-		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
@@ -286,6 +286,15 @@ func (g *GitAdapter) ensureDetachedWorktree(ctx context.Context, dir string, bas
 		return fmt.Errorf("create integration worktree: %w", err)
 	}
 	return nil
+}
+
+func (g *GitAdapter) resetWorktree(ctx context.Context, dir string, base model.CommitHash) error {
+	_, _ = g.runGit(ctx, dir, "merge", "--abort")
+	if _, err := g.runGit(ctx, dir, "checkout", "--force", "--detach", "--end-of-options", string(base)); err != nil {
+		return err
+	}
+	_, err := g.runGit(ctx, dir, "clean", "-fdx")
+	return err
 }
 
 // CASUpdateRef atomically advances a KV-05-allowed ref from expected to next.
@@ -488,11 +497,13 @@ func (g *GitAdapter) validateAllowedRef(ref string) error {
 }
 
 func (g *GitAdapter) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	full := make([]string, 0, len(args)+4)
-	full = append(full, "-C", dir, "-c", "core.hooksPath="+os.DevNull)
+	full := make([]string, 0, len(args)+6)
+	// A file system monitor would outlive the command and keep its inherited locks.
+	full = append(full, "-C", dir, "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false")
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	platform.InheritLocks(ctx, cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

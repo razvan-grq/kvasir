@@ -53,14 +53,18 @@ func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 		name    string
 		errMsg  string
 		wantLog string
+		wakes   int
 	}{
 		{
+			// The target can move during a land, or another land can be running. Ask once more.
 			name:    "incomplete_owner_decision",
+			wakes:   2,
 			errMsg:  "exit status 5: error [INCOMPLETE_OWNER_DECISION]: STM-0776 review=H-0002/r1/e2\nFix: Inspect kvasir status, decisions, briefs, and the session diagnostic before acting; do not rely on exit 0 alone.",
 			wantLog: "incomplete owner decision",
 		},
 		{
 			name:    "owner_post_check_failed",
+			wakes:   1,
 			errMsg:  "exit status 1: error [OWNER_POST_CHECK_FAILED]: STM-0776 review=H-0002/r1/e2\nFix: Run kvasir status and inspect the session diagnostic before acting; owner completion could not be verified.",
 			wantLog: "owner post-turn verification failed",
 		},
@@ -82,8 +86,8 @@ func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if len(sf.events) != 1 {
-				t.Fatalf("GR-83: unchanged key must not replay, got %d wakes", len(sf.events))
+			if len(sf.events) != tc.wakes {
+				t.Fatalf("GR-83: want %d wakes for an unchanged key, got %d", tc.wakes, len(sf.events))
 			}
 			if !strings.Contains(logBuf.String(), tc.wantLog) || strings.Contains(logBuf.String(), "handled wake") {
 				t.Fatalf("GR-83: bad log output %q", logBuf.String())
@@ -94,7 +98,7 @@ func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 			if err := w.TickOnce(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if len(sf.events) != 2 {
+			if len(sf.events) != tc.wakes+1 {
 				t.Fatalf("GR-83: distinct later epoch must wake, got %d wakes", len(sf.events))
 			}
 		})
@@ -162,7 +166,7 @@ func assertPauseCase(t *testing.T, pauseMode, errMsg string) {
 	t.Helper()
 	fs, sf, clk := rejectedReviewFixture()
 	var logBuf bytes.Buffer
-	w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(3), watch.WithLogger(&logBuf))
+	w := watch.New(fs, sf, time.Second, watch.WithClock(clk), watch.WithMaxRetries(1), watch.WithLogger(&logBuf))
 	advanceToSettledReview(t, w, fs, sf)
 
 	sf.failErr = errors.New(errMsg)
@@ -218,8 +222,12 @@ func TestPathSubstringsDoNotBypassOwnerHold(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if len(sf.events) != 1 {
-						t.Fatalf("GR-83.2: budget=%d marker=%s expected 1 launch, got %d log=%s", budget, m, len(sf.events), logBuf.String())
+					launches := 1
+					if budget > 1 && r.code == bus.ExitConflict {
+						launches = 2
+					}
+					if len(sf.events) != launches {
+						t.Fatalf("GR-83.2: budget=%d marker=%s expected %d launches, got %d log=%s", budget, m, launches, len(sf.events), logBuf.String())
 					}
 					if strings.Contains(logBuf.String(), "deferred (") {
 						t.Fatalf("GR-83.2: must not misclassify as deferral: %s", logBuf.String())
@@ -240,7 +248,7 @@ func TestExecNotifierJSONEnvelopeParsing(t *testing.T) {
 		{
 			name:       "valid_json_exit_5_holds",
 			script:     `printf '{"status":"error","error":{"code":"INCOMPLETE_OWNER_DECISION","message":"unfinished","fix":"inspect","transient":false}}\n'; exit 5`,
-			maxRetries: 3, wantWakes: 1,
+			maxRetries: 3, wantWakes: 2,
 		},
 		{
 			name:       "valid_json_exit_1_holds",

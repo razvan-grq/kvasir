@@ -758,6 +758,12 @@ func (w *Watcher) finishJob(job dispatchJob, err error) {
 	// Authoritative settled-review owner rules take precedence over broad
 	// busy/context substrings that may appear inside repo or diagnostic paths.
 	if reason, ok := incompleteOwnerDecisionReason(job, err); ok {
+		st.attempts++
+		if st.attempts == 1 && w.maxRetries > 1 && landMayHaveBeenRefused(job, err) {
+			st.nextRetryNs = now + int64(w.retryBackoff)
+			w.logf("watch: %s incomplete owner decision; asking once more: %s\n", job.ev.Key, err)
+			return
+		}
 		st.exhausted = true
 		w.logf("watch: %s %s: %s\n", job.ev.Key, reason, err)
 		return
@@ -863,6 +869,12 @@ func incompleteOwnerDecisionReason(job dispatchJob, err error) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// landMayHaveBeenRefused covers an owner that tried to land while the target moved or another
+// land was running. That leaves the same decision open without a new wake.
+func landMayHaveBeenRefused(job dispatchJob, err error) bool {
+	return (job.ev.Type == WakeDelivered || job.ev.Type == WakeReviewSettled) && hasExitCode(err, bus.ExitConflict)
 }
 
 func hasExitCode(err error, want int) bool {

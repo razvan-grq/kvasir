@@ -84,8 +84,8 @@ func (d *ownerDecision) captureDLQ(h model.Handoff, all []model.Handoff) *ownerD
 			return nil
 		}
 		parent, ok := findHandoffForStm(all, h.Stm, *h.ParentID)
-		if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round {
-			return nil
+		if !ok || parent.Status != model.HandoffDelivered || parent.Round != h.Round || parent.FailedLandBase != nil {
+			return nil // WakeFailedLand takes over once a land has failed.
 		}
 		d.parentID, d.reviewedCommit = parent.ID, h.BaseCommit
 		return d

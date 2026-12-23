@@ -294,6 +294,9 @@ func (b *Bus) initReviewHandoff(
 	if parent == nil || parent.Stm != stmID || parent.Kind != model.KindImplement || parent.Status != model.HandoffDelivered {
 		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q must be a delivered implement handoff in %s", *req.ParentID, stmID)
 	}
+	if parent.FailedLandBase != nil {
+		return model.Handoff{}, nil, errConflict("KV-11", "%s round %d failed to land, so a review cannot help; rework or escalate it", parent.ID, parent.Round)
+	}
 	if parent.DeliveredCommit == nil || parent.ClaimedBy == nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q missing delivered_commit or claimed_by", parent.ID)
 	}

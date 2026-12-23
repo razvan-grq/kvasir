@@ -14,16 +14,23 @@ func TestOwnerFailedLandWake(t *testing.T) {
 		name string
 		typ  watch.WakeType
 		hint model.CommitHash
+		redo bool  // The slice was reworked and delivered again.
 		want error // Set only when the owner runs and leaves the failure undecided.
 	}{
-		{"current_failure", watch.WakeFailedLand, "t1", ErrIncompleteOwnerDecision},
-		{"current_failure_without_hint", watch.WakeFailedLand, "", ErrIncompleteOwnerDecision},
-		{"other_failure", watch.WakeFailedLand, "older", nil},
-		{"stale_delivered", watch.WakeDelivered, "", nil},
+		{"current_failure", watch.WakeFailedLand, "t1", false, ErrIncompleteOwnerDecision},
+		{"current_failure_without_hint", watch.WakeFailedLand, "", false, ErrIncompleteOwnerDecision},
+		{"other_failure", watch.WakeFailedLand, "older", false, nil},
+		{"stale_delivered", watch.WakeDelivered, "", false, nil},
+		{"round_one_failure_after_rework", watch.WakeFailedLand, "t1", true, nil},
+		{"round_one_delivery_after_rework", watch.WakeDelivered, "", true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev, snap := ownerWakeFixture(watch.WakeFailedLand)
 			ev.Type, ev.FailedLandBase = tc.typ, tc.hint
+			if h := &snap.Handoffs[0]; tc.redo {
+				ev.Round, ev.Epoch = h.Round, h.ClaimEpoch
+				h.Round, h.ClaimEpoch, h.FailedLandBase = h.Round+1, h.ClaimEpoch+1, nil
+			}
 			sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: snap}}
 			fr := &fakeRunner{results: []ExecResult{{Started: true}}}
 			ad, _, _ := setupAdapter(t, &sb.fakeBus, fr, "gemini")

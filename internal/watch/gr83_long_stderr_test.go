@@ -84,8 +84,12 @@ func assertLongStderrHold(t *testing.T, budget int, rule string, code int, marke
 			t.Fatal(err)
 		}
 	}
-	if cn.review != 1 {
-		t.Fatalf("GR-83.2: want 1 review wake, got %d log=%s", cn.review, logBuf.String())
+	want := 1
+	if budget > 1 && code == bus.ExitConflict {
+		want = 2 // A land may have been refused, so the owner is asked once more.
+	}
+	if cn.review != want {
+		t.Fatalf("GR-83.2: want %d review wakes, got %d log=%s", want, cn.review, logBuf.String())
 	}
 	out := logBuf.String()
 	if !strings.Contains(out, wantLog) || strings.Contains(out, "deferred (") || strings.Contains(out, "exhausted ") || strings.Contains(out, "handled wake") {

@@ -3,6 +3,7 @@ package bus_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,13 @@ func TestFailedLandReworksOnCurrentTarget(t *testing.T) {
 			if _, err := b.Land(ctx, "STM-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
 				t.Fatalf("repeat without rework = %v, want a conflict", err)
 			}
+			if _, err := b.Delegate(ctx, bus.DelegateRequest{
+				ID: "V-1", Stm: "STM-1", Actor: "claude", DedupeKey: "late", Kind: model.KindVerify, Capability: "core",
+				ParentID: new(model.HandoffID("H-1")), ExcludeFamilies: []model.FamilyID{"gemini"}, Priority: model.Priority{CostOfDelay: 1, DurationEst: 1},
+			}); bus.ExitCodeOf(err) != bus.ExitConflict || !strings.Contains(err.Error(), "failed to land") {
+				t.Fatalf("review of a failed round = %v, want a conflict", err)
+			}
+			assertLandReplayRules(t, readEvents(t, dir))
 			if h, err := b.Rework(ctx, "H-1", "claude"); err != nil || h.BaseCommit != "later" || h.FailedLandBase != nil {
 				t.Fatalf("rework base %s, want the current target: %v", h.BaseCommit, err)
 			}
@@ -125,6 +133,25 @@ func TestFailedLandReworksOnCurrentTarget(t *testing.T) {
 			}
 			assertValidTrace(t, dir)
 		})
+	}
+}
+
+// assertLandReplayRules takes a log that ends in a failed land and adds events that cannot follow.
+func assertLandReplayRules(t *testing.T, log string) {
+	t.Helper()
+	lines := strings.SplitAfter(strings.TrimSpace(log)+"\n", "\n")
+	lines = lines[:len(lines)-1]
+	last := lines[len(lines)-1]
+	next := strings.Replace(last, fmt.Sprintf(`"seq":%d,`, len(lines)), fmt.Sprintf(`"seq":%d,`, len(lines)+1), 1)
+	passed := strings.Replace(last, `"integration_passed":false`, `"integration_passed":true`, 1)
+	if next == last || passed == last {
+		t.Fatalf("not a failed land: %s", last)
+	}
+	head := strings.Join(lines[:len(lines)-1], "")
+	for name, events := range map[string]string{"second land without rework": log + next, "delivered after passing": head + passed} {
+		if err := bus.ValidateTrace(strings.NewReader(events)); err == nil || !strings.Contains(err.Error(), "land of H-1") {
+			t.Errorf("replay of a %s = %v, want a land error", name, err)
+		}
 	}
 }
 

@@ -20,6 +20,11 @@ func TestIntegrationWorktreeDropsIgnoredArtifacts(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("ignored artifact survived reuse")
 	}
+	// A git command killed with its land leaves this behind.
+	writeFile(t, filepath.Join(dir, ".git", "worktrees", filepath.Base(g.IntegrationWorktreeDir()), "index.lock"), "")
+	if _, err := g.MergeInWorktree(t.Context(), base, nil); err != nil {
+		t.Fatalf("stale index.lock blocks the next land: %v", err)
+	}
 }
 
 func TestRemoveChecksBranchIdentity(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 // PendingHead records an in-flight single git-ref update under bus.lock crash recovery (KV-03, KV-19).
 type PendingHead struct {
 	Ref       string     `json:"ref"`
+	Base      CommitHash `json:"base"` // target commit the land started from
 	Commit    CommitHash `json:"commit"`
 	HandoffID HandoffID  `json:"handoff_id"`
 }

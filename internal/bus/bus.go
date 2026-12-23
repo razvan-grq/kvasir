@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/platform"
 )
 
 // DefaultBusLockWait is the bounded wait on bus.lock for short metadata critical sections.
@@ -255,6 +256,12 @@ func (b *Bus) loadConfig(ctx context.Context, targetBranch string) (model.Config
 // withBusLock acquires bus.lock, runs pending_head recovery (KV-03), and executes fn.
 // Never call withBusLock from inside another withBusLock.
 func (b *Bus) withBusLock(ctx context.Context, fn func() error) error {
+	return b.withInheritedBusLock(ctx, func(context.Context) error { return fn() })
+}
+
+// withInheritedBusLock is withBusLock for a verb that writes a ref. Git commands run with fn's
+// context keep bus.lock until they exit, so recovery never runs before a late ref update.
+func (b *Bus) withInheritedBusLock(ctx context.Context, fn func(context.Context) error) error {
 	var checked ancestryCheck
 	for {
 		err := b.lockedAttempt(ctx, &checked, fn)
@@ -275,7 +282,7 @@ type ancestryCheck struct {
 
 var errCheckAncestry = errors.New("pending land requires ancestry check")
 
-func (b *Bus) lockedAttempt(ctx context.Context, checked *ancestryCheck, fn func() error) error {
+func (b *Bus) lockedAttempt(ctx context.Context, checked *ancestryCheck, fn func(context.Context) error) error {
 	f, err := b.store.acquireLock(ctx, busLockName, b.busLockWait, nil)
 	if err != nil {
 		return err
@@ -287,7 +294,7 @@ func (b *Bus) lockedAttempt(ctx context.Context, checked *ancestryCheck, fn func
 	if err := b.recoverPendingHeads(ctx, checked); err != nil {
 		return err
 	}
-	return fn()
+	return fn(platform.HoldLock(ctx, f))
 }
 
 // mergeLockWait defaults to one full check run, because the land ahead holds merge.lock that long.
@@ -305,17 +312,21 @@ func (b *Bus) mergeLockWait(ctx context.Context) (time.Duration, error) {
 
 // withMergeLock runs fn holding merge.lock. It gives up with ExitLockBusy (75) after a bounded wait.
 // Enforces KV-03 total lock order: merge.lock is always acquired BEFORE bus.lock.
-func (b *Bus) withMergeLock(ctx context.Context, fn func() error) error {
+// Commands run with fn's context keep the lock until they exit, even if this process is killed.
+func (b *Bus) withMergeLock(ctx context.Context, fn func(context.Context) error) error {
 	wait, err := b.mergeLockWait(ctx)
 	if err != nil {
 		return err
 	}
 	f, err := b.store.acquireLock(ctx, mergeLockName, wait, b.onLockWait)
+	if ctx.Err() == nil && ExitCodeOf(err) == ExitLockBusy {
+		return errLockBusy("KV-03", "%s still belongs to another land after %s, or to the checks of one that was killed; run `kvasir land` again (`lsof .kvasir/%s` names the process)", mergeLockName, wait, mergeLockName)
+	}
 	if err != nil {
 		return err
 	}
 	defer releaseLock(f)
-	return fn()
+	return fn(platform.HoldLock(ctx, f))
 }
 
 // recoverPendingHeads completes or clears any non-null stm.pending_head on entering bus.lock (KV-03).
@@ -382,6 +393,7 @@ func (b *Bus) completePendingLand(txn *txnRecord, stm *model.Stimulus, ph *model
 	replaceInSlice(all, h)
 	ev := b.landEvent(&state, h, all, model.ActorBus, true)
 	ev.Recovered = true
+	ev.LandBase = ph.Base
 	if err := txn.putHandoff(h); err != nil {
 		return err
 	}

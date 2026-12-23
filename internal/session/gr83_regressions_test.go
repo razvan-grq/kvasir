@@ -443,6 +443,9 @@ func TestOwnerDLQReviewParentRework(t *testing.T) {
 		ID: "H-0003", Stm: ev.Stm, Kind: model.KindImplement, Round: 1, Status: model.HandoffReady,
 	})
 	checkOwnerExit(t, ev, pre, post, ErrIncompleteOwnerDecision)
+	post.Handoffs[0].FailedLandBase = new(model.CommitHash("t1")) // The owner landed it and has a new wake.
+	checkOwnerExit(t, ev, pre, post, nil)
+	post.Handoffs[0].FailedLandBase = nil
 	post.Handoffs[0].Round++
 	post.Handoffs[0].Status = model.HandoffReady
 	checkOwnerExit(t, ev, pre, post, nil)
