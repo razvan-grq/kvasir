@@ -188,8 +188,8 @@ func (b *Bus) executeDelegate(
 	if err != nil {
 		return model.Handoff{}, err
 	}
-	if len(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies)) == 0 {
-		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s) after excluding %v", h.Capability, h.Kind, h.ExcludeFamilies)
+	if len(cfg.BaseEligible(h)) == 0 {
+		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s) after excluding %v and vendor %q", h.Capability, h.Kind, h.ExcludeFamilies, h.ExcludeVendor)
 	}
 	txn := newTxn()
 	if parent != nil {
@@ -247,7 +247,7 @@ func (b *Bus) buildDelegatedHandoff(
 	if req.Kind == model.KindImplement {
 		return b.initImplementHandoff(ctx, targetBranch, cfg, all, req, h)
 	}
-	return b.initReviewHandoff(cfg, all, req, h)
+	return b.initReviewHandoff(all, req, h)
 }
 
 func (b *Bus) initImplementHandoff(
@@ -284,7 +284,6 @@ func (b *Bus) initImplementHandoff(
 }
 
 func (b *Bus) initReviewHandoff(
-	cfg model.Config,
 	all []model.Handoff,
 	req DelegateRequest,
 	h model.Handoff,
@@ -305,11 +304,7 @@ func (b *Bus) initReviewHandoff(
 	if parent.DeliveredCommit == nil || parent.ClaimedBy == nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q missing delivered_commit or claimed_by", parent.ID)
 	}
-	if err := consumeChildBudget(parent, all, req.Kind); err != nil {
-		return model.Handoff{}, nil, err
-	}
-	var err error
-	if h.ExcludeFamilies, err = reviewExclusions(cfg, parent, h); err != nil {
+	if err := consumeChildBudget(parent, all, &h); err != nil {
 		return model.Handoff{}, nil, err
 	}
 	h.BaseCommit = *parent.DeliveredCommit
@@ -319,9 +314,10 @@ func (b *Bus) initReviewHandoff(
 	return h, parent, nil
 }
 
-// consumeChildBudget spends one of the parent's two reviews.
-func consumeChildBudget(parent *model.Handoff, all []model.Handoff, kind model.HandoffKind) error {
-	if kind == model.KindVerify {
+// consumeChildBudget spends one of the parent's two reviews on h. The second review of a complex
+// change also excludes the author's vendor.
+func consumeChildBudget(parent *model.Handoff, all []model.Handoff, h *model.Handoff) error {
+	if h.Kind == model.KindVerify {
 		if parent.ChildBudget != 2 {
 			return errConflict("KV-11", "verify requires parent child_budget == 2 (got %d)", parent.ChildBudget)
 		}
@@ -334,28 +330,15 @@ func consumeChildBudget(parent *model.Handoff, all []model.Handoff, kind model.H
 	if findSettledVerifyForParent(all, parent) == nil {
 		return errConflict("KV-11", "tiebreak requires a settled verify for (%s, round %d)", parent.ID, parent.Round)
 	}
+	if parent.Complex {
+		if parent.ClaimedVendor == "" {
+			return errConflict("KV-11", "%s has no recorded vendor, so nobody can give its second review; rework or escalate it", parent.ID)
+		}
+		// Names are not enough here, because one vendor can have several families.
+		h.ExcludeVendor = parent.ClaimedVendor
+	}
 	parent.ChildBudget = 0
 	return nil
-}
-
-// reviewExclusions returns the families that cannot give review r of parent. For the second
-// review of a complex change, that adds every family that shares the author's vendor. Names
-// alone are not enough, because one vendor can have several families.
-func reviewExclusions(cfg model.Config, parent *model.Handoff, r model.Handoff) ([]model.FamilyID, error) {
-	excluded, author := r.ExcludeFamilies, *parent.ClaimedBy
-	if !parent.Complex || r.Kind != model.KindTiebreak {
-		return excluded, nil
-	}
-	fam, ok := cfg.Families[author]
-	if !ok {
-		return nil, errConflict("KV-11", "family %q is no longer in kvasir.toml, so its vendor is unknown and nobody can give the second review", author)
-	}
-	for _, id := range cfg.FamiliesOfVendor(fam.Vendor) {
-		if !slices.Contains(excluded, id) {
-			excluded = append(excluded, id)
-		}
-	}
-	return excluded, nil
 }
 
 func validateDelegateScopes(cfg model.Config, req DelegateRequest) error {
@@ -488,6 +471,7 @@ func (b *Bus) commitClaim(state *model.Bus, cfg model.Config, actor model.Family
 	now := state.LastNowNs
 	h.Status = model.HandoffClaimed
 	h.ClaimedBy = new(actor)
+	h.ClaimedVendor = cfg.Families[actor].Vendor
 	h.ClaimEpoch++
 	h.ClaimedAtNs = new(now)
 	exp := min(now+h.ClaimTTLS*1e9, now+h.LeaseCapS*1e9)
@@ -495,7 +479,7 @@ func (b *Bus) commitClaim(state *model.Bus, cfg model.Config, actor model.Family
 	h.RenewCount = 0
 
 	wip, famWIP := computeWIP(h.Stm, all)
-	rank := slices.Index(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
+	rank := slices.Index(cfg.BaseEligible(*h), actor)
 	ev := b.newEvent(state, h, model.Event{
 		Verb: model.VerbClaim, Actor: model.FamilyActor(actor), Stm: &h.Stm, FromStatus: evStatus(model.HandoffReady), ToStatus: evStatus(model.HandoffClaimed), StmWIP: &wip, FamilyWIP: famWIP,
 	})
@@ -549,10 +533,7 @@ func isClaimableBy(
 	if h.Status != model.HandoffReady || !activeStms[h.Stm] || nowNs < h.ReadyAfterNs {
 		return false
 	}
-	if slices.Contains(h.TriedFamilies, actor) {
-		return false
-	}
-	return slices.Contains(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies), actor)
+	return slices.Contains(cfg.Candidates(*h), actor)
 }
 
 func betterCandidate(cfg model.Config, actor model.FamilyID, cand, best *model.Handoff) bool {
@@ -849,17 +830,6 @@ func resolveLeaseBounds(limits model.LimitsConfig, ttl, leaseCap int64) (int64, 
 		return 0, 0, errConflict("KV-14", "invalid lease bounds ttl=%d cap=%d (limit=%d)", ttl, leaseCap, limits.LeaseCapS)
 	}
 	return ttl, leaseCap, nil
-}
-
-func baseEligible(cfg model.Config, capTag model.Capability, kind model.HandoffKind, exclude []model.FamilyID) []model.FamilyID {
-	ranked := cfg.Ranked(capTag, kind)
-	out := make([]model.FamilyID, 0, len(ranked))
-	for _, f := range ranked {
-		if !slices.Contains(exclude, f) {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 func findByDedupeKey(all []model.Handoff, stm model.StimulusID, key model.DedupeKey) *model.Handoff {

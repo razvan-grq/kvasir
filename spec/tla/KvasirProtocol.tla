@@ -20,7 +20,8 @@
 (*    guard (KV-18)                                                        *)
 (*  - Operating modes (cruise, strict, incident halt/resume) & metastable  *)
 (*    drain window (KV-07, KV-08, KV-16)                                   *)
-(*  - 20 single-guard boolean mutation toggles across 24 controls          *)
+(*  - Vendors that change while work is under way (KV-06, KV-11)           *)
+(*  - Boolean mutation toggles, each with a control that must fail          *)
 (***************************************************************************)
 
 EXTENDS Naturals, Sequences, FiniteSets, TLC
@@ -36,7 +37,8 @@ CONSTANTS
     AllowTargetDrift,           \* BOOLEAN: enable external commit on target_branch
     AllowCrashes,               \* BOOLEAN: enable mid-commit pending_head crash
     AllowReviews,               \* BOOLEAN: enable verify / tiebreak gate
-    SharedVendor,               \* Subset of Families with one common vendor; every other family has its own
+    SharedVendor,               \* Subset of Families that start with one common vendor; every other family has its own
+    AllowVendorChange,          \* BOOLEAN: a landed config change moves one family to another vendor
     ReviewSmall,                \* gate.review_small: simple deliveries need a review too, by any family
     AllowEmptyDeliver,          \* BOOLEAN: enable KV-17 empty delivery (delivered_commit == base_commit)
     CapFaultsForLiveness,       \* BOOLEAN: FALSE in safety (unbounded faults); TRUE in liveness
@@ -63,6 +65,7 @@ CONSTANTS
     MutPublishUntested,         \* Mut25: when the target moved, publish the tested merge plus the new commits
     MutPublishFailed,           \* Mut29: publish the merge although its checks failed
     MutVendorByName,            \* Mut30 (KV-11): exclude the author by name only, not its vendor
+    MutVendorSnapshot,          \* Mut32 (KV-11): exclude the vendor's families by name when the review is delegated
     MutOneReview,               \* Mut31 (KV-18): land a complex change after its first review
     NULL                        \* TLC model value
 
@@ -103,13 +106,13 @@ CommitAtom(id, r, e) ==
 \* Two capabilities on 3-family suites
 CapSet == IF Cardinality(Families) >= 3 THEN {"cap2", "cap3"} ELSE {"cap2"}
 
-VendorOf(f) == IF f \in SharedVendor THEN "shared" ELSE f
+InitVendor == [f \in Families |-> IF f \in SharedVendor THEN "shared" ELSE f]
 
 \* KV-06: every ranked list holds two vendors, so a complex delivery always has a possible reviewer
 RankedSet(cap) ==
     IF cap = "cap2" THEN
         IF Cardinality(Families) <= 2 THEN Families
-        ELSE CHOOSE S \in SUBSET Families : Cardinality(S) = 2 /\ Cardinality({VendorOf(f) : f \in S}) = 2
+        ELSE CHOOSE S \in SUBSET Families : Cardinality(S) = 2 /\ Cardinality({InitVendor[f] : f \in S}) = 2
     ELSE Families
 
 VARIABLES
@@ -124,11 +127,12 @@ VARIABLES
     pending_head,       \* NULL or [commit, hid]
     in_flight_merge,    \* NULL or [hid, snap_target, snap_epoch, snap_budget, merged]
     h,                  \* Function [AllIds -> HandoffRecord]
+    vendor,             \* Function [Families -> vendor] from the current kvasir.toml (KV-06)
     last_op,            \* Diagnostic tag classifying bus_step vs env_* for KV-23
     land_waiting        \* BOOLEAN (Mut19 / TR-22 only): pre-verified land call waiting to acquire merge.lock
 
 vars == <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
-          stm_status, pending_head, in_flight_merge, h, last_op, land_waiting>>
+          stm_status, pending_head, in_flight_merge, h, vendor, last_op, land_waiting>>
 
 -----------------------------------------------------------------------------
 (* Helper Predicates & Functions                                           *)
@@ -140,6 +144,7 @@ BlankHandoff(id) == [
     parent_id          |-> IF id[1] = "I" THEN NULL ELSE <<"I", id[2]>>,
     cap                |-> "cap2",
     exclude_families   |-> {},
+    exclude_vendor     |-> NULL,
     tried_families     |-> {},
     base_commit        |-> {},
     failed_land_base   |-> NULL,
@@ -148,6 +153,7 @@ BlankHandoff(id) == [
     reoffer_count      |-> 0,
     claim_epoch        |-> 0,
     claimed_by         |-> NULL,
+    claimed_vendor     |-> NULL,
     lease_fresh        |-> FALSE,
     holder_fault       |-> "none",
     renew_count        |-> 0,
@@ -169,19 +175,27 @@ FamilyClaimedCount(f) ==
 UsedImplCount ==
     Cardinality({id \in ImplIds : h[id].status # "unused"})
 
+\* KV-11: exclusions by vendor follow the current configuration
 BaseEligible(id) ==
-    RankedSet(h[id].cap) \ h[id].exclude_families
+    {f \in RankedSet(h[id].cap) \ h[id].exclude_families : vendor[f] # h[id].exclude_vendor}
 
 \* KV-11 lets any family give the first review, and lets the owner exclude more. Only the suites
 \* with ReviewSmall let the author's family give it. Elsewhere the owner excludes it, to save states.
 FirstReviewExclusions(pid) == IF ReviewSmall THEN {} ELSE {h[pid].claimed_by}
 
-\* KV-11: the second review of a complex delivery excludes every family that shares the author's
-\* vendor. No other review excludes anybody. An owner can exclude more, which only removes behaviors.
-SecondReviewExclusions(pid) ==
+\* KV-11: the second review of a complex delivery excludes the vendor that the author had when it
+\* claimed. No other review excludes anybody. An owner can exclude more, which only removes behaviors.
+SecondReviewVendor(pid) ==
+    IF ~h[pid].complex \/ MutVendorByName \/ MutVendorSnapshot THEN NULL ELSE h[pid].claimed_vendor
+
+SecondReviewNames(pid) ==
     IF ~h[pid].complex THEN {}
     ELSE IF MutVendorByName THEN {h[pid].claimed_by}
-    ELSE {f \in Families : VendorOf(f) = VendorOf(h[pid].claimed_by)}
+    ELSE IF MutVendorSnapshot THEN {f \in Families : vendor[f] = h[pid].claimed_vendor}
+    ELSE {}
+
+SecondReviewers(pid) ==
+    {f \in RankedSet(h[pid].cap) \ SecondReviewNames(pid) : vendor[f] # SecondReviewVendor(pid)}
 
 \* KV-12 single definition of eligibility
 EligibleFamilies(id) ==
@@ -204,7 +218,7 @@ StrictReviewGateSatisfied(impl_id) ==
         t_matches == t.status = "settled" /\ t.round = r /\ t.base_commit = dc
     IN IF t_matches THEN
            /\ t.verdict = "approve"
-           /\ ~(v_matches /\ v.verdict = "reject" /\ v.fidelity = "reproduced" /\ t.fidelity = "read")
+           /\ ~(v_matches /\ v.verdict = "reject" /\ v.fidelity = "reproduced" /\ t.fidelity # "reproduced")
        ELSE
            /\ ~h[impl_id].complex
            /\ v_matches
@@ -286,7 +300,7 @@ RecoverPendingHead ==
        ELSE UNCHANGED <<h, stm_status>>
     /\ pending_head' = NULL
     /\ last_op' = "env_recover"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
@@ -300,7 +314,7 @@ OpenStimulus ==
     /\ bus_mode # "incident"
     /\ stm_status' = "active"
     /\ last_op' = "open"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    pending_head, in_flight_merge, h, land_waiting>>
 
 \* §4.1 delegate (implement) — KV-11, KV-12, SM-6
@@ -320,7 +334,7 @@ DelegateImplement(slot, cap) ==
                 !.round        = 1,
                 !.child_budget = 2]]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 delegate (verify) — KV-11, SR-09
@@ -350,7 +364,7 @@ DelegateVerify(slot) ==
                     !.round            = r,
                     !.child_budget     = 0]]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 delegate (tiebreak) — KV-11, SR-09, SR-13
@@ -359,7 +373,6 @@ DelegateTiebreak(slot) ==
         r    == h[pid].round
         vid  == <<"V", slot, r>>
         tid  == <<"T", slot, r>>
-        excl == SecondReviewExclusions(pid)
     IN
     /\ AllowReviews
     /\ pending_head = NULL
@@ -374,18 +387,19 @@ DelegateTiebreak(slot) ==
     /\ h[vid].round = r
     /\ h[vid].base_commit = h[pid].delivered_commit
     /\ h[tid].status = "unused"
-    /\ (RankedSet(h[pid].cap) \ excl) # {}
+    /\ SecondReviewers(pid) # {}
     /\ h' = [h EXCEPT
                 ![pid].child_budget = IF MutChildBudgetOnReview THEN 1 ELSE 0,
                 ![tid] = [BlankHandoff(tid) EXCEPT
                     !.status           = "ready",
                     !.cap              = h[pid].cap,
-                    !.exclude_families = excl,
+                    !.exclude_families = SecondReviewNames(pid),
+                    !.exclude_vendor   = SecondReviewVendor(pid),
                     !.base_commit      = h[pid].delivered_commit,
                     !.round            = r,
                     !.child_budget     = 0]]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 claim — KV-05, KV-12, KV-13, KV-14, SR-32
@@ -403,12 +417,13 @@ Claim(id, f) ==
     /\ h' = [h EXCEPT
                 ![id].status       = "claimed",
                 ![id].claimed_by   = f,
+                ![id].claimed_vendor = vendor[f],
                 ![id].claim_epoch  = new_epoch,
                 ![id].lease_fresh  = (MaxRenewals > 0 \/ MutUnboundedRenew \/ CapFaultsForLiveness),
                 ![id].holder_fault = "none",
                 ![id].renew_count  = 0]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 renew by current live holder — KV-13, KV-14 (saturates at MaxRenewals + 1 for finite lasso on Mut04)
@@ -424,7 +439,7 @@ Renew(id) ==
                 ![id].renew_count = IF @ <= MaxRenewals THEN @ + 1 ELSE @,
                 ![id].lease_fresh = TRUE]
     /\ last_op' = BusStepTag(h[id].renew_count <= MaxRenewals)
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 deliver (implement) by active holder — KV-07, KV-13, KV-14, KV-17 (including reflexive base_commit when is_noop)
@@ -446,7 +461,7 @@ DeliverImplement(id, gate_fires, is_noop) ==
                 ![id].lease_fresh      = FALSE,
                 ![id].renew_count      = 0]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 deliver (verify | tiebreak -> straight to settled!) by active holder — SR-09, KV-17
@@ -471,7 +486,7 @@ DeliverReview(id, verd, fid) ==
                 ![id].tried_families   = {},
                 ![id].zombies          = {}]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* Shared KV-15 transition helper for expire, fail, and release
@@ -490,6 +505,7 @@ ReofferOrDLQ(id, inc_reoffer) ==
            [h EXCEPT
                ![id].status         = "ready",
                ![id].claimed_by     = NULL,
+               ![id].claimed_vendor = NULL,
                ![id].reoffer_count  = new_reoffer,
                ![id].tried_families = next_tried,
                ![id].lease_fresh    = FALSE,
@@ -536,7 +552,7 @@ ZombieDeliver(id, zf, ze) ==
                    ![id].delivered_commit = cmt,
                    ![id].zombie_mutated   = TRUE]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieRenew(id, zf, ze) ==
@@ -550,7 +566,7 @@ ZombieRenew(id, zf, ze) ==
                 ![id].lease_fresh    = TRUE,
                 ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieReleaseOrFail(id, zf, ze) ==
@@ -561,7 +577,7 @@ ZombieReleaseOrFail(id, zf, ze) ==
     /\ ZombieFenceBypassed(id, zf, ze)
     /\ h' = [h1 EXCEPT ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ZombieEscalate(id, zf, ze) ==
@@ -574,7 +590,7 @@ ZombieEscalate(id, zf, ze) ==
     /\ stm_status' = "escalated"
     /\ h' = [h1 EXCEPT ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                        pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 release / fail — KV-13, KV-15, SR-07
@@ -584,7 +600,7 @@ ReleaseOrFail(id, is_release) ==
     /\ h[id].holder_fault = "none"
     /\ h' = ReofferOrDLQ(id, ~(is_release /\ MutReleaseNoReofferCount))
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 expire — KV-14, KV-15, SR-06
@@ -595,7 +611,7 @@ Expire(id) ==
     /\ ~h[id].lease_fresh
     /\ h' = ReofferOrDLQ(id, TRUE)
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
@@ -624,7 +640,7 @@ StartMerge(id) ==
            merged      |-> (IF MutKeepStaleBase THEN h[id].base_commit ELSE target_head)
                                \cup h[id].delivered_commit \cup ApprovingReviewCommits(id)]
     /\ last_op' = "env_merge_begin"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, h>>
 
 LandBegin(id) ==
@@ -641,7 +657,7 @@ LandVerifyPreLock(id) ==
     /\ LandGuards(id)
     /\ land_waiting' = TRUE
     /\ last_op' = "env_merge_begin"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h>>
 
 \* Mut19 (TR-22): acquire merge.lock later and snapshot without verifying the guards again
@@ -688,7 +704,7 @@ LandCommit(tests_pass, crash_phase) ==
            /\ pending_head' = [commit |-> commit, hid |-> id]
            /\ crash_used' = CapFaultsForLiveness
            /\ last_op' = "env_crash"
-    /\ UNCHANGED <<bus_mode, draining, ext_drifted, halt_used, drain_used, land_waiting>>
+    /\ UNCHANGED <<vendor, bus_mode, draining, ext_drifted, halt_used, drain_used, land_waiting>>
 
 \* KV-19 refusal on bus.lock re-check mismatch: zero .kvasir/ state, git ref, or seq mutation
 MergeRefuse ==
@@ -698,7 +714,7 @@ MergeRefuse ==
     /\ ~LandRecheckHolds
     /\ in_flight_merge' = NULL
     /\ last_op' = "env_merge_refuse"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, h, land_waiting>>
 
 -----------------------------------------------------------------------------
@@ -723,13 +739,14 @@ Rework(id) ==
                                             THEN target_head ELSE @,
                 ![id].failed_land_base   = NULL,
                 ![id].claimed_by         = NULL,
+                ![id].claimed_vendor     = NULL,
                 ![id].lease_fresh        = FALSE,
                 ![id].holder_fault       = "none",
                 ![id].reoffer_count      = 0,
                 ![id].tried_families     = {},
                 ![id].zombies            = @ \cup {<<h[id].claimed_by, h[id].claim_epoch>>}]
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 escalate (handoff, by stm.owner or human) — KV-20, TR-06
@@ -740,7 +757,7 @@ EscalateHandoff(id) ==
     /\ stm_status' = "escalated"
     /\ h' = CascadeEscalateHandoffs(id)
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                        pending_head, in_flight_merge, land_waiting>>
 
 \* §4.1 escalate (handoff, by current live claimed_by holder) — KV-13, KV-20, TR-06
@@ -752,7 +769,7 @@ EscalateByHolder(id) ==
     /\ stm_status' = "escalated"
     /\ h' = CascadeEscalateHandoffs(id)
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                        pending_head, in_flight_merge, land_waiting>>
 
 \* §4.2 escalate (stimulus-level, by stm.owner or human) — KV-20, SR-24, TR-06
@@ -762,7 +779,7 @@ EscalateStimulus ==
     /\ stm_status' = "escalated"
     /\ h' = CascadeEscalateHandoffs(NULL)
     /\ last_op' = "bus_step"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                        pending_head, in_flight_merge, land_waiting>>
 
 -----------------------------------------------------------------------------
@@ -777,7 +794,7 @@ Halt ==
     /\ bus_mode' = "incident"
     /\ halt_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
     /\ last_op' = "env_halt"
-    /\ UNCHANGED <<draining, target_head, ext_drifted, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, draining, target_head, ext_drifted, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 Resume(new_mode) ==
@@ -786,7 +803,7 @@ Resume(new_mode) ==
     /\ new_mode \in {"cruise", "strict"}
     /\ bus_mode' = new_mode
     /\ last_op' = "env_resume"
-    /\ UNCHANGED <<draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 ShiftDeadline(old, utc, due) ==
@@ -813,7 +830,7 @@ DrainStart ==
     /\ h' = [id \in AllIds |-> [h[id] EXCEPT !.lease_fresh = ResetLease(@)]]
     /\ drain_used' = IF CapFaultsForLiveness THEN TRUE ELSE FALSE
     /\ last_op' = "env_drain"
-    /\ UNCHANGED <<bus_mode, target_head, ext_drifted, halt_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, target_head, ext_drifted, halt_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 DrainExpire ==
@@ -821,7 +838,7 @@ DrainExpire ==
     /\ draining
     /\ draining' = FALSE
     /\ last_op' = "env_drain_end"
-    /\ UNCHANGED <<bus_mode, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 TickLease(id) ==
@@ -830,7 +847,7 @@ TickLease(id) ==
     /\ h[id].lease_fresh
     /\ h' = [h EXCEPT ![id].lease_fresh = FALSE]
     /\ last_op' = "env_tick"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 InjectWorkerFault(id, fault) ==
@@ -841,7 +858,7 @@ InjectWorkerFault(id, fault) ==
     /\ (fault = "crashed" \/ (fault = "renew_loop" /\ (MaxRenewals > 0 \/ MutUnboundedRenew)))
     /\ h' = [h EXCEPT ![id].holder_fault = fault]
     /\ last_op' = "env_fault"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
 ExternalTargetAdvance ==
@@ -851,7 +868,19 @@ ExternalTargetAdvance ==
     /\ target_head' = target_head \cup {1}
     /\ ext_drifted' = TRUE
     /\ last_op' = "env_ext"
-    /\ UNCHANGED <<bus_mode, draining, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, halt_used, drain_used, crash_used,
+                   stm_status, pending_head, in_flight_merge, h, land_waiting>>
+
+\* KV-06: a landed kvasir.toml moves one family into or out of the shared vendor. It has to stay
+\* valid, so every ranked list keeps two vendors. Bounded to one change.
+ChangeVendor(f) ==
+    /\ AllowVendorChange
+    /\ vendor = InitVendor
+    /\ stm_status = "active"
+    /\ vendor' = [vendor EXCEPT ![f] = IF @ = "shared" THEN f ELSE "shared"]
+    /\ \A cap \in CapSet : Cardinality({vendor'[g] : g \in RankedSet(cap)}) >= 2
+    /\ last_op' = "env_vendor"
+    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 Terminated ==
@@ -859,7 +888,7 @@ Terminated ==
     /\ in_flight_merge = NULL
     /\ stm_status \in {"settled", "escalated"}
     /\ last_op' = "terminated"
-    /\ UNCHANGED <<bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, h, land_waiting>>
 
 -----------------------------------------------------------------------------
@@ -878,6 +907,7 @@ Init ==
     /\ pending_head = NULL
     /\ in_flight_merge = NULL
     /\ h = [id \in AllIds |-> BlankHandoff(id)]
+    /\ vendor = InitVendor
     /\ last_op = "init"
     /\ land_waiting = FALSE
 
@@ -921,6 +951,7 @@ Next ==
     \/ \E id \in AllIds : TickLease(id)
     \/ \E id \in AllIds, flt \in {"crashed", "renew_loop"} : InjectWorkerFault(id, flt)
     \/ ExternalTargetAdvance
+    \/ \E f \in Families : ChangeVendor(f)
     \/ Terminated
 
 
@@ -938,7 +969,7 @@ ReviewStuck(id) ==
     /\ h[<<"V", id[2], h[id].round>>].status \in {"settled", "dlq"}
     /\ (   h[id].child_budget = 0
         \/ h[<<"V", id[2], h[id].round>>].status = "dlq"
-        \/ (RankedSet(h[id].cap) \ SecondReviewExclusions(id)) = {})
+        \/ SecondReviewers(id) = {})
 
 \* TR-07: In Fairness, escalate applies only when no non-escalate owner progress verb is enabled
 EscalateHandoffStuck(id) ==
@@ -1066,7 +1097,7 @@ KV11_OtherVendorReviews ==
     \A id \in ImplIds :
         LET t == h[<<"T", id[2], h[id].round>>]
         IN (h[id].status \in {"delivered", "settled"} /\ h[id].complex /\ t.claimed_by # NULL) =>
-               VendorOf(t.claimed_by) # VendorOf(h[id].claimed_by)
+               t.claimed_vendor # h[id].claimed_vendor
 
 \* KV-19 (TR-03): Every settled implement handoff's final delivered_commit is on the target
 SettledWorkIntegrated ==
@@ -1088,10 +1119,11 @@ SM3_NoLiveHandoffsWhenEscalated ==
     stm_status = "escalated" =>
         \A id \in AllIds : h[id].status \notin ActiveStatuses
 
-\* SR-07: No handoff enters dlq before exhausting MaxReoffers while at least one base-eligible family exists
+\* SR-07: No handoff enters dlq before exhausting MaxReoffers while at least one base-eligible family exists.
+\* A vendor change after the fact can add such a family, so this holds for unchanged vendors only.
 SR07_NoPrematureDLQ ==
     \A id \in AllIds :
-        (h[id].status = "dlq" /\ BaseEligible(id) # {}) => (h[id].reoffer_count > MaxReoffers)
+        (h[id].status = "dlq" /\ vendor = InitVendor /\ BaseEligible(id) # {}) => (h[id].reoffer_count > MaxReoffers)
 
 SafetyInvariants ==
     /\ TypeOK

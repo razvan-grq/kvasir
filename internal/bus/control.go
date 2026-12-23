@@ -112,7 +112,7 @@ func (b *Bus) reofferOrDLQ(r *reoffers, h *model.Handoff, ev model.Event, retryA
 		h.TriedFamilies = append(h.TriedFamilies, *h.ClaimedBy)
 	}
 	h.ReofferCount++
-	base := baseEligible(r.cfg, h.Capability, h.Kind, h.ExcludeFamilies)
+	base := r.cfg.BaseEligible(*h)
 	if h.ReofferCount <= r.cfg.Limits.MaxReoffers && len(base) > 0 {
 		applyReofferFields(r.state, r.cfg.Limits, h, base, retryAfterS)
 	} else {
@@ -139,6 +139,7 @@ func applyReofferFields(
 ) {
 	h.Status = model.HandoffReady
 	h.ClaimedBy = nil
+	h.ClaimedVendor = ""
 	h.ClaimedAtNs = nil
 	h.LeaseExpiresAtNs = nil
 	if !hasUntriedFamily(base, h.TriedFamilies) {
@@ -231,6 +232,7 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, h *model.Hando
 	h.FailedLandBase = nil
 	// L14 (Obs-Rework-Lease): clear lease fields so every ready record has claimed_by == null.
 	h.ClaimedBy = nil
+	h.ClaimedVendor = ""
 	h.ClaimedAtNs = nil
 	h.LeaseExpiresAtNs = nil
 	h.ReofferCount = 0

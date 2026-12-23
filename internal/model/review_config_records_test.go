@@ -65,14 +65,17 @@ func TestReviewGateKV18TruthTable(t *testing.T) {
 	}
 
 	// 6. A complex change needs its settled tiebreak, whatever the verify says.
+	noneApproveTB := readApproveTB
+	noneApproveTB.Evidence.Fidelity = model.FidelityNone
 	impl.Complex = true
 	for name, tc := range map[string]struct {
 		reviews []model.Handoff
 		want    bool
 	}{
-		"approving verify alone": {[]model.Handoff{appVerify}, false},
-		"tiebreak in dlq":        {[]model.Handoff{appVerify, dlqTB}, false},
-		"approving tiebreak":     {[]model.Handoff{rejVerify, reproApproveTB}, true},
+		"approving verify alone":              {[]model.Handoff{appVerify}, false},
+		"tiebreak in dlq":                     {[]model.Handoff{appVerify, dlqTB}, false},
+		"approving tiebreak":                  {[]model.Handoff{rejVerify, reproApproveTB}, true},
+		"approving tiebreak that ran nothing": {[]model.Handoff{rejVerify, noneApproveTB}, false},
 	} {
 		if got := model.ReviewGateSatisfied(impl, tc.reviews); got != tc.want {
 			t.Errorf("complex change with %s: gate satisfied = %v, want %v", name, got, tc.want)

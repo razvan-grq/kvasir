@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ const (
 	opResume
 	opAdvanceClock
 	opReset
+	opVendor
 )
 
 type dstStep struct {
@@ -45,20 +47,20 @@ type dstStep struct {
 func (s dstStep) String() string {
 	names := []string{
 		"delegate", "claim", "renew", "deliver", "review", "release", "fail",
-		"rework", "land", "push", "halt", "resume", "tick", "reset",
+		"rework", "land", "push", "halt", "resume", "tick", "reset", "vendor",
 	}
 	return fmt.Sprintf("%s(actor=%s,slice=%d,c=%d,s=%d)", names[s.kind], s.actor, s.slice, s.commit, s.secs)
 }
 
 // dstWeights keeps halts and lost claims rare, so that sequences get as far as landing.
 var dstWeights = map[dstOpKind]int{
-	opDelegate: 6, opClaim: 8, opRenew: 2, opDeliver: 10, opReview: 5, opRelease: 1, opFail: 1,
-	opRework: 2, opLand: 10, opPush: 2, opHalt: 1, opResume: 4, opAdvanceClock: 2, opReset: 1,
+	opDelegate: 6, opClaim: 10, opRenew: 2, opDeliver: 12, opReview: 36, opRelease: 1, opFail: 1,
+	opRework: 2, opLand: 8, opPush: 2, opHalt: 1, opResume: 12, opAdvanceClock: 2, opReset: 1, opVendor: 12,
 }
 
 func dstMix() []dstOpKind {
 	var mix []dstOpKind
-	for kind := opDelegate; kind <= opReset; kind++ {
+	for kind := opDelegate; kind <= opVendor; kind++ {
 		mix = append(mix, slices.Repeat([]dstOpKind{kind}, dstWeights[kind])...)
 	}
 	return mix
@@ -94,14 +96,17 @@ func shrinkSteps(steps []dstStep, fails func([]dstStep) bool) []dstStep {
 	return cur
 }
 
-func runDSTSequence(t *testing.T, steps []dstStep, lands map[bool]int) error {
+// dstCounts tells whether the sequences got far enough to prove anything.
+type dstCounts struct{ passed, failed, complexLands int }
+
+func runDSTSequence(t *testing.T, steps []dstStep, counts *dstCounts) error {
 	dir := filepath.Join(t.TempDir(), ".kvasir")
 	clk := newFakeClock(1_000_000_000_000)
-	git := newFakeGit("c0")
+	git, cfg := newFakeGit("c0"), defaultTestConfig()
 	b, err := bus.Open(dir, bus.Options{
 		Clock:        clk,
 		Git:          git,
-		ConfigLoader: fakeConfigLoader{cfg: defaultTestConfig()},
+		ConfigLoader: fakeConfigLoader{cfg: cfg},
 		Runner:       &fakeRunner{},
 		LockWait:     200 * time.Millisecond,
 	})
@@ -119,7 +124,7 @@ func runDSTSequence(t *testing.T, steps []dstStep, lands map[bool]int) error {
 			return err
 		}
 	}
-	return replayAndCheckDST(ctx, b, clk, git, dir, steps, lands)
+	return replayAndCheckDST(ctx, b, clk, git, cfg, dir, steps, counts)
 }
 
 func replayAndCheckDST(
@@ -127,17 +132,32 @@ func replayAndCheckDST(
 	b *bus.Bus,
 	clk *fakeClock,
 	git *fakeGit,
+	cfg model.Config,
 	dir string,
 	steps []dstStep,
-	lands map[bool]int,
+	counts *dstCounts,
 ) error {
 	prevStatus := map[model.HandoffID]model.HandoffStatus{}
 	prevEpoch := map[model.HandoffID]model.ClaimEpoch{}
+	vendors := map[model.HandoffID]model.Vendor{}
 	for _, st := range steps {
+		if st.kind == opVendor {
+			changeDSTVendor(cfg, st)
+		}
 		applyDSTStep(ctx, b, clk, git, st)
 		snap, err := b.Status(ctx)
 		if err != nil {
 			return fmt.Errorf("status failed after %s: %w", st, err)
+		}
+		for _, h := range snap.Handoffs {
+			if h.ClaimEpoch != prevEpoch[h.ID] {
+				if h.ClaimedBy != nil {
+					vendors[h.ID] = cfg.Families[*h.ClaimedBy].Vendor
+				}
+			}
+		}
+		if err := checkDSTSecondReviews(snap, vendors); err != nil {
+			return fmt.Errorf("invariant failed after %s: %w", st, err)
 		}
 		if err := checkDSTInvariants(snap, prevStatus, prevEpoch); err != nil {
 			return fmt.Errorf("invariant failed after %s: %w", st, err)
@@ -150,8 +170,14 @@ func replayAndCheckDST(
 	if err != nil {
 		return err
 	}
-	for _, passed := range []bool{true, false} {
-		lands[passed] += bytes.Count(data, fmt.Appendf(nil, `"integration_passed":%t`, passed))
+	counts.passed += bytes.Count(data, []byte(`"integration_passed":true`))
+	counts.failed += bytes.Count(data, []byte(`"integration_passed":false`))
+	if snap, err := b.Status(ctx); err == nil {
+		for _, h := range snap.Handoffs {
+			if h.Kind == model.KindImplement && h.Status == model.HandoffSettled && h.Complex {
+				counts.complexLands++
+			}
+		}
 	}
 	return bus.ValidateTrace(bytes.NewReader(data))
 }
@@ -165,6 +191,7 @@ var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fak
 			Capability: "core",
 			WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(fmt.Sprintf("pkg/s%d.go", st.slice))},
 			Priority:   model.Priority{CostOfDelay: 1 + st.slice, DurationEst: 1},
+			Complex:    st.secs%2 == 0,
 		})
 	},
 	opClaim: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, st dstStep) {
@@ -273,8 +300,9 @@ func applyDSTDeliver(ctx context.Context, b *bus.Bus, git *fakeGit, hid model.Ha
 	})
 }
 
-// applyDSTReview approves a delivered slice, unless the claim gets other work.
-func applyDSTReview(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, st dstStep) {
+// applyDSTReview moves the reviews of a delivered slice one step on: ask for the next one,
+// claim it as whichever family the step names, or deliver it.
+func applyDSTReview(ctx context.Context, b *bus.Bus, _ *fakeClock, git *fakeGit, hid model.HandoffID, st dstStep) {
 	snap, err := b.Status(ctx)
 	if err != nil {
 		return
@@ -283,21 +311,69 @@ func applyDSTReview(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, h
 	if h == nil || h.Status != model.HandoffDelivered {
 		return
 	}
-	author, reviewer := *h.ClaimedBy, model.FamilyID("codex")
-	if author == reviewer {
-		reviewer = "gemini"
+	for _, r := range snap.Handoffs {
+		if r.ParentID == nil || *r.ParentID != hid || r.Round != h.Round {
+			continue
+		}
+		if r.Status == model.HandoffReady {
+			_, _ = b.Claim(ctx, st.actor)
+			return
+		}
+		if r.Status == model.HandoffClaimed {
+			verdict := model.VerdictApprove
+			if st.secs%6 == 0 {
+				verdict = model.VerdictReject
+			}
+			cmt := model.CommitHash(fmt.Sprintf("r-%d", st.commit))
+			git.addCommit(*h.DeliveredCommit, cmt, bus.DiffSummary{AddedOnly: true})
+			_, _ = b.Deliver(ctx, bus.DeliverRequest{
+				ID: r.ID, Actor: *r.ClaimedBy, Epoch: r.ClaimEpoch, DeliveredCommit: cmt,
+				Verdict: &verdict, Evidence: model.DefaultImplementEvidenceFloor,
+			})
+			return
+		}
 	}
-	id := model.HandoffID(fmt.Sprintf("V-%d", st.commit))
+	kind := model.KindVerify
+	if h.ChildBudget < 2 {
+		kind = model.KindTiebreak
+	}
+	id := model.HandoffID(fmt.Sprintf("R-%d", st.commit))
 	_, _ = b.Delegate(ctx, bus.DelegateRequest{
-		ID: id, Stm: h.Stm, Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: model.KindVerify, Capability: "core",
-		ParentID: &hid, ExcludeFamilies: []model.FamilyID{author}, Priority: model.Priority{CostOfDelay: 9, DurationEst: 1},
+		ID: id, Stm: h.Stm, Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: kind, Capability: "core",
+		ParentID: &hid, Priority: model.Priority{CostOfDelay: 9, DurationEst: 1},
 	})
-	if r, err := b.Claim(ctx, reviewer); err == nil && r.ID == id {
-		_, _ = b.Deliver(ctx, bus.DeliverRequest{
-			ID: id, Actor: reviewer, Epoch: r.ClaimEpoch, DeliveredCommit: *h.DeliveredCommit,
-			Verdict: new(model.VerdictApprove), Evidence: model.DefaultImplementEvidenceFloor,
-		})
+}
+
+// changeDSTVendor moves a family to another vendor, as a landed config change does. It keeps
+// the config valid, because the bus refuses to run on any other.
+func changeDSTVendor(cfg model.Config, st dstStep) {
+	fam := cfg.Families[st.actor]
+	old := fam
+	fam.Vendor = []model.Vendor{"anthropic", "openai", "google"}[st.secs%3]
+	cfg.Families[st.actor] = fam
+	if cfg.Validate("main") != nil {
+		cfg.Families[st.actor] = old
 	}
+}
+
+// checkDSTSecondReviews checks every landed complex change against vendors, which the test
+// itself noted at each claim.
+func checkDSTSecondReviews(snap bus.Snapshot, vendors map[model.HandoffID]model.Vendor) error {
+	for _, h := range snap.Handoffs {
+		if h.Kind != model.KindImplement || h.Status != model.HandoffSettled || !h.Complex {
+			continue
+		}
+		i := slices.IndexFunc(snap.Handoffs, func(r model.Handoff) bool {
+			return r.Kind == model.KindTiebreak && *r.ParentID == h.ID && r.Round == h.Round && r.Status == model.HandoffSettled && *r.Verdict == model.VerdictApprove
+		})
+		if i < 0 {
+			return fmt.Errorf("complex %s landed without an approving second review", h.ID)
+		}
+		if second := snap.Handoffs[i]; vendors[second.ID] == vendors[h.ID] {
+			return fmt.Errorf("complex %s landed with a second review %s from its own vendor %q", h.ID, second.ID, vendors[h.ID])
+		}
+	}
+	return nil
 }
 
 func checkDSTInvariants(
@@ -335,7 +411,7 @@ func checkDSTLandings(ctx context.Context, snap bus.Snapshot, git *fakeGit) erro
 	settled := map[model.StimulusID]bool{}
 	for i := range snap.Handoffs {
 		h := &snap.Handoffs[i]
-		if h.Status != model.HandoffSettled {
+		if h.Status != model.HandoffSettled || h.Kind != model.KindImplement {
 			continue
 		}
 		settled[h.Stm] = true
@@ -360,22 +436,34 @@ func findByID(all []model.Handoff, id model.HandoffID) *model.Handoff {
 	return nil
 }
 
-// TestStatefulModelDST exercises 25 seeded multi-actor sequences on three stimuli against the real *os.Root bus
-// with the built-in ~15-line greedy slice-deletion shrinker and KV-25 trace conformance check.
+// TestStatefulModelDST runs seeded random sequences of several families on three stimuli against
+// the real bus and its files. Families change vendor on the way. It checks every step and the
+// final trace, and shrinks a failing sequence.
 func TestStatefulModelDST(t *testing.T) {
 	t.Parallel()
-	lands := map[bool]int{}
-	for seed := uint64(1); seed <= 25; seed++ {
-		rng := rand.New(rand.NewPCG(seed, 42))
-		steps := generateDSTSteps(rng, 100)
-		if err := runDSTSequence(t, steps, lands); err != nil {
-			minSteps := shrinkSteps(steps, func(cand []dstStep) bool {
-				return runDSTSequence(t, cand, lands) != nil
-			})
-			t.Fatalf("DST seed=%d failed: %v\nminimized (%d/%d steps): %v", seed, err, len(minSteps), len(steps), minSteps)
+	const seeds, length = 48, 200
+	counts, failures := make([]dstCounts, seeds), make([]string, seeds)
+	var wg sync.WaitGroup
+	for i := range seeds {
+		wg.Go(func() {
+			steps := generateDSTSteps(rand.New(rand.NewPCG(uint64(i+1), 42)), length)
+			if err := runDSTSequence(t, steps, &counts[i]); err != nil {
+				var ignored dstCounts
+				minSteps := shrinkSteps(steps, func(cand []dstStep) bool { return runDSTSequence(t, cand, &ignored) != nil })
+				failures[i] = fmt.Sprintf("seed %d: %v\nminimized (%d/%d steps): %v", i+1, err, len(minSteps), len(steps), minSteps)
+			}
+		})
+	}
+	wg.Wait()
+	var total dstCounts
+	for i, c := range counts {
+		if failures[i] != "" {
+			t.Fatal(failures[i])
 		}
+		total.passed, total.failed, total.complexLands = total.passed+c.passed, total.failed+c.failed, total.complexLands+c.complexLands
 	}
-	if lands[true] < 5 || lands[false] < 5 {
-		t.Fatalf("sequences reached too few lands to prove anything: %v", lands)
+	if total.passed < 5 || total.failed < 5 || total.complexLands < 5 {
+		t.Fatalf("sequences reached too few lands to prove anything: %+v", total)
 	}
+	t.Logf("%+v", total)
 }

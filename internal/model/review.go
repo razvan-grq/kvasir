@@ -17,7 +17,7 @@ func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 //   - When impl.RequiresVerify: requires a settled governing review r (the settled tiebreak if one
 //     exists for (impl.ID, impl.Round, impl.DeliveredCommit), else the settled verify — falling back
 //     to settled verify if tiebreak terminated in dlq) with r.Verdict == "approve",
-//     and NOT (verify rejected with fidelity >= "reproduced" while tiebreak approved with fidelity == "read").
+//     and NOT (verify rejected with fidelity >= "reproduced" while tiebreak approved with a lower fidelity).
 //   - When impl.Complex: the settled verify alone is not enough. The tiebreak must have settled too.
 func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 	if !impl.RequiresVerify {
@@ -115,7 +115,7 @@ func isSettledCommitReview(impl Handoff, r *Handoff) bool {
 	return impl.DeliveredCommit != nil && r.BaseCommit == *impl.DeliveredCommit
 }
 
-func isReadTiebreakOverridden(verify, tiebreak *Handoff) bool {
+func isWeakTiebreakOverridden(verify, tiebreak *Handoff) bool {
 	if verify == nil || tiebreak == nil {
 		return false
 	}
@@ -123,7 +123,7 @@ func isReadTiebreakOverridden(verify, tiebreak *Handoff) bool {
 		return false
 	}
 	return verify.Evidence.Fidelity.Rank() >= FidelityReproduced.Rank() &&
-		tiebreak.Evidence.Fidelity == FidelityRead
+		tiebreak.Evidence.Fidelity.Rank() < FidelityReproduced.Rank()
 }
 
 func isApprovedWithCommit(r *Handoff) bool {
@@ -138,7 +138,7 @@ func isReviewApproved(verify, tiebreak *Handoff) bool {
 	if governing == nil || governing.Verdict == nil || *governing.Verdict != VerdictApprove {
 		return false
 	}
-	return !isReadTiebreakOverridden(verify, tiebreak)
+	return !isWeakTiebreakOverridden(verify, tiebreak)
 }
 
 func selectRejectingReview(verify, tiebreak *Handoff) *Handoff {

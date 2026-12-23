@@ -41,7 +41,7 @@ One list from weak to strong did not work. A manual check on a live server and a
 
 A delivery must meet the minimum on both scales. When two requirements apply, the stricter value on each scale counts.
 
-A reproduced failure also outweighs an opinion. If a reviewer rejects with a reproduced failure, a second review based only on reading cannot overrule it (`KV-18`).
+A reproduced failure also outweighs an opinion. If a reviewer rejects with a reproduced failure, a second review that reproduced nothing cannot overrule it (`KV-18`).
 
 ## Who must review a change
 
@@ -65,16 +65,16 @@ With `max_unverified_files = 0`, every delivery that changes a file is complex.
 A complex change is reviewed in this order (`KV-11`, `KV-18`):
 
 1. **First review** (`--kind verify`). Any family in `verify` gives it, in a fresh session. The author's family can, so Claude can review what Claude wrote.
-2. **Second review** (`--kind tiebreak`). A family of another vendor does its own review first. It then opens the first report, checks each finding and publishes one list of issues with proposed fixes. Its verdict decides, whatever the first one was.
+2. **Second review** (`--kind tiebreak`). A family of another vendor does its own review first. It then opens the first report, checks each finding and publishes one list of issues with proposed fixes. Its verdict decides, with one exception: it cannot approve over a reproduced failure unless it reproduced its own result.
 3. **Decision.** The owner lands the change, or sends it back with that list. A reworked change is complex, so it gets both reviews again.
 
-The bus works out who may not give the second review. Comparing family names is not enough, because one vendor can have several families. So each family states its `vendor` in `kvasir.toml`, and the bus excludes every family that shares the author's vendor.
+The bus works out who may not give the second review. Comparing family names is not enough, because one vendor can have several families. So each family states its `vendor` in `kvasir.toml`, and the bus notes the author's vendor when the work is claimed. It checks that vendor against the current `kvasir.toml` whenever a family claims the second review, so a configuration change in between cannot let the same vendor in.
 
 Three limits remain:
 
 - The vendor is what you declare, not something the bus can check.
-- The bus cannot tell whether a review ran in a fresh session, or whether the second reviewer finished before reading the first report. Reviews that `kvasir watch` launches do run in fresh sessions, and their prompt asks for that order.
-- If the other vendor already gave the first review, it can give the second one too. List the author's own family first in `verify` to avoid that.
+- The bus cannot tell whether a review ran in a fresh session, or whether the second reviewer finished before looking at the first report. Reviews that `kvasir watch` launches do run in fresh sessions. The second one is not told how the first ended until it runs `kvasir context first-review` with its own findings.
+- If the other vendor already gave the first review, it can give the second one too. The order comes from your role lists. For Claude first and Codex second, set `verify = ["claude"]` and `tiebreak = ["codex"]`. Codex cannot give the second review of its own changes, so if it also implements, list another vendor after it in `tiebreak`.
 
 An owner can mark a change as complex but not as simple, because the owner is often also its author.
 

@@ -339,12 +339,22 @@ func (c Config) Ranked(capability Capability, kind HandoffKind) []FamilyID {
 	return out
 }
 
-// FamiliesOfVendor returns every registered family whose model comes from vendor, sorted.
-func (c Config) FamiliesOfVendor(vendor Vendor) []FamilyID {
-	var out []FamilyID
-	for _, id := range slices.Sorted(maps.Keys(c.Families)) {
-		if c.Families[id].Vendor == vendor {
-			out = append(out, id)
+// BaseEligible returns the families that may claim h, in ranked order and whether or not they
+// tried it before (KV-15). It reads the vendors from the current config, so a family that was
+// added or changed after h was delegated cannot get around ExcludeVendor.
+func (c Config) BaseEligible(h Handoff) []FamilyID {
+	return slices.DeleteFunc(slices.Clone(c.Ranked(h.Capability, h.Kind)), func(f FamilyID) bool {
+		return slices.Contains(h.ExcludeFamilies, f) || (h.ExcludeVendor != "" && c.Families[f].Vendor == h.ExcludeVendor)
+	})
+}
+
+// Candidates returns the families that may claim h now, ignoring their load: the preferred
+// family first, then the others in ranked order (KV-12).
+func (c Config) Candidates(h Handoff) []FamilyID {
+	out := slices.DeleteFunc(c.BaseEligible(h), func(f FamilyID) bool { return slices.Contains(h.TriedFamilies, f) })
+	if h.PreferFamily != nil {
+		if i := slices.Index(out, *h.PreferFamily); i > 0 {
+			out = slices.Insert(slices.Delete(out, i, i+1), 0, *h.PreferFamily)
 		}
 	}
 	return out

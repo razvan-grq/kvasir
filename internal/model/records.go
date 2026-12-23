@@ -53,6 +53,7 @@ type Handoff struct {
 	Capability       Capability    `json:"capability"`
 	PreferFamily     *FamilyID     `json:"prefer_family"`
 	ExcludeFamilies  []FamilyID    `json:"exclude_families"`
+	ExcludeVendor    Vendor        `json:"exclude_vendor,omitzero"` // no family of this vendor may claim h (KV-11)
 	TriedFamilies    []FamilyID    `json:"tried_families"`
 	BaseCommit       CommitHash    `json:"base_commit"`
 	ReproducerCommit *CommitHash   `json:"reproducer_commit"`
@@ -68,13 +69,14 @@ type Handoff struct {
 	LeaseCapS        int64         `json:"lease_cap_s"`
 	ClaimTTLS        int64         `json:"claim_ttl_s"`
 	ClaimedBy        *FamilyID     `json:"claimed_by"`
+	ClaimedVendor    Vendor        `json:"claimed_vendor,omitzero"` // vendor of claimed_by when it claimed (KV-11)
 	ClaimedAtNs      *int64        `json:"claimed_at_ns"`
 	LeaseExpiresAtNs *int64        `json:"lease_expires_at_ns"`
 	ReadySinceNs     int64         `json:"ready_since_ns"`
 	ReadyAfterNs     int64         `json:"ready_after_ns"`
 	RenewCount       int           `json:"renew_count"`
 	Status           HandoffStatus `json:"status"`
-	Complex          bool          `json:"complex"` // reviews must come from another vendor (KV-11)
+	Complex          bool          `json:"complex"` // needs a second review, from another vendor (KV-11)
 	RequiresVerify   bool          `json:"requires_verify"`
 	Verdict          *Verdict      `json:"verdict"`
 	Findings         []Finding     `json:"findings"`

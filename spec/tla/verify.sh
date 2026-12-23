@@ -3,13 +3,13 @@ set -euo pipefail
 
 # Kvasir Protocol v0.2.0 — Formal Verification Suite (Step 2)
 # 1. Checks SHA-256 sync against spec/PROTOCOL-V2.md (0.2.0) + SANY syntax/semantics
-# 2. Runs 6 pairwise exhaustive Safety + Omega termination suites and 2 parallel-stimuli suites (must PASS)
+# 2. Runs 7 pairwise exhaustive Safety + Omega termination suites and 2 parallel-stimuli suites (must PASS)
 # 3. Runs 5 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 10/10 must PASS)
-# 4. Verifies 29 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
+# 4. Verifies 30 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (6 safety + 2 parallel + 10 liveness + 29 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 2 parallel + 29 mutations, skips liveness)
+#   bash spec/tla/verify.sh            # full suite (7 safety + 2 parallel + 10 liveness + 30 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (7 safety + 2 parallel + 30 mutations, skips liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
@@ -17,7 +17,7 @@ JAR="$TLA_DIR/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
 PARALLEL_SPEC="$TLA_DIR/KvasirParallel.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
-EXPECTED_PROTO_SHA256="9aa4e3d58e66ec66dcc332f38820c59fbceb3b7de20c6e3c2178b6b51239e071"
+EXPECTED_PROTO_SHA256="4910905ba9a76909e0c6f9f24a3972ecfad5add62deb7800f7696522e138f3f1"
 MODE="${1:-full}"
 TLC_TIMEOUT_SEC="${TLC_TIMEOUT_SEC:-900}"
 
@@ -224,13 +224,14 @@ PY
 }
 
 echo ""
-echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (6/6, then 2/2 parallel must PASS) ==="
+echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (7/7, then 2/2 parallel must PASS) ==="
 run_expect_pass "Rework after another landing and reset lease preservation" "$TLA_DIR/baselines/KvasirSafetyRebase.cfg"
 run_expect_pass "3-Family Reviews/Tiebreak x Halt/Strict x Drain x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafety.cfg"
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Override x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafetyRework.cfg"
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Tiebreak x Halt/Strict" "$TLA_DIR/baselines/KvasirSafetyReworkHalt.cfg"
 run_expect_pass "2-Family Verifier Wrap (SR-07) x Rework x Empty Deliver x Crash" "$TLA_DIR/baselines/KvasirSafetyTwoFamilyWrap.cfg"
 run_expect_pass "Two Families Share a Vendor x Simple Changes Reviewed by Any Family x Rework" "$TLA_DIR/baselines/KvasirSafetyVendor.cfg"
+run_expect_pass "One Family Moves to Another Vendor x Rework" "$TLA_DIR/baselines/KvasirSafetyVendorChange.cfg"
 run_expect_pass "4 Parallel Stimuli x Any Order x Failed Runs x Outside Push" "$TLA_DIR/baselines/ParallelSafety.cfg"
 run_expect_pass "3 Parallel Stimuli x One Worker: Every Stimulus Ends" "$TLA_DIR/baselines/ParallelProgress.cfg"
 
@@ -252,14 +253,14 @@ else
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (29/29 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (30/30 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (6 SAFETY + 2 PARALLEL + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (29/29 + 29/29 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (7 SAFETY + 2 PARALLEL + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (30/30 + 30/30 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (6/6 + 2/2 PARALLEL) AND MUTATION CONTROLS (29/29 + 29/29 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (7/7 + 2/2 PARALLEL) AND MUTATION CONTROLS (30/30 + 30/30 TOGGLE-OFF) VERIFIED."
 fi
