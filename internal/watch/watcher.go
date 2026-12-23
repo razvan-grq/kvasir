@@ -980,6 +980,8 @@ func derefStm(p *model.StimulusID) model.StimulusID {
 	return *p
 }
 
+// eligibleUnderWIP lists the families to wake for h in order. A family without a wake_cmd
+// gets no place, so it does not delay the families after it (KV-12).
 func eligibleUnderWIP(h model.Handoff, cfg model.Config, wip map[model.FamilyID]int) []model.FamilyID {
 	ranked := cfg.Ranked(h.Capability, h.Kind)
 	out := make([]model.FamilyID, 0, len(ranked))
@@ -987,7 +989,7 @@ func eligibleUnderWIP(h model.Handoff, cfg model.Config, wip map[model.FamilyID]
 		if slices.Contains(h.ExcludeFamilies, f) || slices.Contains(h.TriedFamilies, f) {
 			return
 		}
-		if wip[f] >= cfg.Families[f].MaxWIP || slices.Contains(out, f) {
+		if len(cfg.Families[f].WakeCmd) == 0 || wip[f] >= cfg.Families[f].MaxWIP || slices.Contains(out, f) {
 			return
 		}
 		out = append(out, f)

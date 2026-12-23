@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
@@ -193,11 +194,12 @@ func classifyReadyHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 		return markNoEligibleFamily(stm, h, hp)
 	}
 	eligNow := eligibleFamiliesUnderWIP(h, env.cfg, env.wipByFamily)
-	fam := allElig[0]
 	waitingOnWIP := len(eligNow) == 0
-	if !waitingOnWIP {
-		fam = eligNow[0]
+	if waitingOnWIP {
+		eligNow = allElig
 	}
+	// The watcher passes over a family that it cannot launch.
+	fam := eligNow[max(0, slices.IndexFunc(eligNow, func(f model.FamilyID) bool { return !env.launchers[f].manual }))]
 	hp.ResponsibleFamily = fam
 	hp.ResponsibleRole = string(h.Kind)
 
@@ -216,6 +218,10 @@ func classifyReadyHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 	}
 	hp.State = stateWaiting
 	hp.Reason = readyWaitReason(fam, h.Kind, waitingOnWIP, env.nowNs < h.ReadyAfterNs)
+	if lc.manual {
+		hp.NextAction = fmt.Sprintf("Kvasir does not launch %s. Run: kvasir claim --actor %s", fam, fam)
+		return nil
+	}
 	hp.NextAction = fmt.Sprintf("Run 'kvasir watch --once' or keep 'kvasir watch' running so %s (%s) claims %s", fam, h.Kind, h.ID)
 	return nil
 }

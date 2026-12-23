@@ -128,6 +128,9 @@ func (c setupChecks) launchers(repo string, cfg model.Config) {
 	for family, fam := range cfg.Families {
 		name := "families." + string(family) + ".wake_cmd"
 		check := inspectFamilyWakeCmd(repo, family, fam.WakeCmd)
+		if check.manual {
+			continue
+		}
 		remedy := ""
 		if check.missingBin != "" {
 			remedy = check.detail + ". Install the executable or correct " + name + " in committed kvasir.toml"

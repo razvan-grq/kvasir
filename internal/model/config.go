@@ -41,11 +41,13 @@ func (p Priority) CompareWSJF(other Priority) int {
 
 // FamilyConfig defines [families.<id>] in kvasir.toml (KV-06).
 //
+// A family without WakeCmd is never launched: a person or another tool runs its commands.
+//
 // WakeTier and Tiers are optional launcher hints outside the frozen KV-06 field list.
 // They never change family identity (KV-11, KV-18).
 type FamilyConfig struct {
 	MaxWIP   int                   `json:"max_wip" toml:"max_wip"`
-	WakeCmd  []string              `json:"wake_cmd" toml:"wake_cmd"`
+	WakeCmd  []string              `json:"wake_cmd,omitzero" toml:"wake_cmd"`
 	WakeTier Tier                  `json:"wake_tier,omitzero" toml:"wake_tier"`
 	Tiers    map[string]TierConfig `json:"tiers,omitzero" toml:"tiers"`
 }
@@ -409,8 +411,8 @@ func (c Config) validateFamilies() error {
 		if fam.MaxWIP < 1 {
 			return fmt.Errorf("families.%s.max_wip must be >= 1 (got %d)", id, fam.MaxWIP)
 		}
-		if len(fam.WakeCmd) == 0 || fam.WakeCmd[0] == "" {
-			return fmt.Errorf("families.%s.wake_cmd must be non-empty", id)
+		if len(fam.WakeCmd) > 0 && fam.WakeCmd[0] == "" {
+			return fmt.Errorf("families.%s.wake_cmd[0] must not be empty: omit wake_cmd if the family is never launched", id)
 		}
 		if err := fam.validateTiers(id); err != nil {
 			return err

@@ -461,6 +461,36 @@ func TestStatusDistinguishesRunningWaitingBlockedAndUnknown(t *testing.T) {
 	assertStatusState(t, repo, stateBlocked)
 }
 
+// A family without a wake_cmd is not a broken launcher. Status names the command to run.
+func TestStatusAsksForClaimWhenFamilyIsNotLaunched(t *testing.T) {
+	t.Parallel()
+	repo := initFixtureGitRepo(t)
+	base := []string{"--repo", repo}
+	mustRunOK(t, base, "init", "--branch", "main", "--write-config")
+	cfgPath := filepath.Join(repo, "kvasir.toml")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.Replace(string(raw), "wake_cmd = [\"gemini-wake\"]\n", "", 1)
+	cfg = strings.Replace(cfg, `wake_cmd = ["claude-wake"]`, `wake_cmd = ["true"]`, 1)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureFile(t, repo, "kvasir.toml", "gemini is not launched")
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "gemini")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--exclude", "claude", "--actor", "gemini")
+
+	hp := mustStatusViewJSON(t, repo).Progress.Handoffs[0]
+	if hp.State != stateWaiting || hp.Blocker != "" || !strings.Contains(hp.NextAction, "kvasir claim --actor gemini") {
+		t.Fatalf("state=%s blocker=%q next=%q", hp.State, hp.Blocker, hp.NextAction)
+	}
+	_, out, _ := runCLI(t, "--repo", repo, "--json", "doctor", "--setup")
+	if strings.Contains(out, "families.gemini.wake_cmd") {
+		t.Errorf("doctor --setup checks a launcher that does not exist: %s", out)
+	}
+}
+
 func assertStatusState(t *testing.T, repo string, want progressState) {
 	t.Helper()
 	code, humanOut, stderr := runCLI(t, "--repo", repo, "status")

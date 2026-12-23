@@ -155,6 +155,7 @@ type diagRecord struct {
 
 type launcherCheck struct {
 	missingBin     string
+	manual         bool // no wake_cmd: a person or another tool runs this family's commands
 	usesWakeWorker bool
 	hasBinOverride bool
 	detail         string

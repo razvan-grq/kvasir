@@ -141,6 +141,33 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 	}
 }
 
+// A family without a wake_cmd is never launched and does not delay the next one.
+func TestWatcherPassesOverFamilyWithoutWakeCmd(t *testing.T) {
+	clk := &fakeClock{}
+	clk.now.Store(100 * 1e9)
+	cfg := sampleConfig()
+	cfg.Families["session"] = model.FamilyConfig{MaxWIP: 1}
+	cfg.Roles.Implement = []model.FamilyID{"session", "gemini"}
+	fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
+		Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+		Stimuli: []model.Stimulus{
+			{ID: "STM-1", Owner: "session", Status: model.StimulusActive},
+			{ID: "STM-2", Owner: "session", Status: model.StimulusActive},
+		},
+		Handoffs: []model.Handoff{
+			{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffReady, ReadySinceNs: 100 * 1e9, ReadyAfterNs: 100 * 1e9},
+			{ID: "H-2", Stm: "STM-2", Kind: model.KindImplement, Capability: "core", Status: model.HandoffDelivered, Round: 1},
+		},
+	}}
+	fn := &fakeNotifier{}
+	if err := watch.New(fs, fn, time.Second, watch.WithClock(clk)).TickOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fn.wakes) != 1 || fn.wakes[0].family != "gemini" {
+		t.Fatalf("want one immediate wake for gemini, got %+v", fn.wakes)
+	}
+}
+
 type structuredFake struct {
 	mu      sync.Mutex
 	events  []watch.WakeEvent

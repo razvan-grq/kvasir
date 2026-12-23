@@ -14,11 +14,8 @@ import (
 )
 
 func inspectFamilyWakeCmd(repoDir string, fam model.FamilyID, wakeCmd []string) launcherCheck {
-	if len(wakeCmd) == 0 || wakeCmd[0] == "" {
-		return launcherCheck{
-			missingBin: "<empty>",
-			detail:     fmt.Sprintf("families.%s.wake_cmd is empty", fam),
-		}
+	if len(wakeCmd) == 0 {
+		return launcherCheck{manual: true}
 	}
 	if _, err := resolveExecutable(repoDir, wakeCmd[0]); err != nil {
 		return launcherCheck{
