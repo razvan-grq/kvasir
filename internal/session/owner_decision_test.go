@@ -109,7 +109,7 @@ func TestSettledReviewZeroExitRequiresDecision(t *testing.T) {
 				post.Handoffs = append(post.Handoffs, model.Handoff{ID: "H-OTHER", Stm: "STM-OTHER", Kind: model.KindImplement, Status: model.HandoffSettled})
 			}
 			sb := &seqBus{
-				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}},
 				snaps:   []bus.Snapshot{pre, pre, post},
 			}
 			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-owner-1","status":"SUCCESS"}`)}}}
@@ -158,7 +158,7 @@ func TestSettledReviewProgressAndIdleDeliveredWake(t *testing.T) {
 	t.Run("r1_idle_delivered_with_active_review", func(t *testing.T) {
 		snap := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 		snap.Handoffs[1].Status = model.HandoffClaimed
-		sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: snap}}
+		sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: snap}}
 		fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-idle","status":"SUCCESS"}`)}}}
 		ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
 		ad.bus = sb
@@ -194,7 +194,7 @@ func TestSettledReviewProgressAndIdleDeliveredWake(t *testing.T) {
 			post := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 			tc.mutate(&post)
 			sb := &seqBus{
-				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}},
 				snaps:   []bus.Snapshot{pre, pre, post},
 			}
 			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-ok","status":"SUCCESS"}`)}}}
@@ -248,7 +248,7 @@ func TestSettledReviewStaleConcurrentAndKV18Cases(t *testing.T) {
 			post := settledReviewSnap(model.ModeCruise, model.VerdictReject, tc.opt)
 			tc.mutate(&post)
 			sb := &seqBus{
-				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}},
 				snaps:   []bus.Snapshot{pre, pre, post},
 			}
 			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-kv18","status":"SUCCESS"}`)}}}
@@ -269,7 +269,7 @@ func TestSettledReviewStaleConcurrentAndKV18Cases(t *testing.T) {
 			Evidence: model.Evidence{Fidelity: model.FidelityRead},
 		})
 		sb := &seqBus{
-			fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre},
+			fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: pre},
 		}
 		fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-tb","status":"SUCCESS"}`)}}}
 		ad, _, _ := setupAdapter(t, &sb.fakeBus, fr, "gemini")
@@ -290,7 +290,7 @@ func TestSettledReviewPostCheckFailureRebuildAndMarkers(t *testing.T) {
 func assertOwnerStatusErrorPostCheck(t *testing.T) {
 	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 	sb := &seqBus{
-		fakeBus:  fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre},
+		fakeBus:  fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: pre},
 		errAfter: 3,
 		postErr:  errors.New("bus read I/O error"),
 	}
@@ -313,7 +313,7 @@ func assertOwnerStatusErrorPostCheck(t *testing.T) {
 
 func assertOwnerRebuildThenIncomplete(t *testing.T) {
 	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
-	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre}}
+	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: pre}}
 	fr := &fakeRunner{results: []ExecResult{
 		{Started: true, Stderr: []byte("error: conversation \"old-conv-1\" not found\n"), Err: errors.New("exit status 1")},
 		{Started: true, Stdout: []byte(`{"conversation_id":"new-conv-2","status":"SUCCESS"}`)},
@@ -332,7 +332,7 @@ func assertOwnerRebuildThenIncomplete(t *testing.T) {
 
 func assertOwnerOrdinaryErrorWithMarker(t *testing.T) {
 	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
-	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: pre}}
+	sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: pre}}
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stderr: []byte("INCOMPLETE_OWNER_DECISION quoted\n"), Err: errors.New("exit status 1")}}}
 	ad, _, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
 	ad.bus = sb
@@ -366,7 +366,7 @@ func ownerWakeFixture(typ watch.WakeType) (watch.WakeEvent, bus.Snapshot) {
 func checkOwnerExit(t *testing.T, ev watch.WakeEvent, pre, post bus.Snapshot, want error) {
 	t.Helper()
 	sb := &seqBus{
-		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
+		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}},
 		snaps:   []bus.Snapshot{pre, pre, post},
 	}
 	fr := &fakeRunner{results: []ExecResult{{Started: true}}}

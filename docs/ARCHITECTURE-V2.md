@@ -46,5 +46,5 @@
 ### 4. Autonomous Delivery by Default, Escalation Only on Stall
 - **Normal path:** `Stimulus -> Split & Delegate -> Autonomous Worktree Delivery -> Stimulus Owner Integrates -> Quiescent`.
 - **Exception path ("check my homework"):** Triggered only when a family fails to converge within its round budget, hits an ambiguity, or touches a high-risk path that always needs review.
-- **3-family tiebreaker:** If Family A stalls and Family B disagrees (or also stalls), Family C can act as a bounded tiebreaker before escalating to the owner.
+- **3-family tiebreaker:** If Family A stalls and Family B disagrees (or also stalls), Family C can give the second review, which decides, before escalating to the owner.
 - **Post-stall learning:** Every escalated/stalled resolution distills a durable check (lint rule, test, spec invariant, or playbook cue) so the failure doesn't recur.

@@ -31,7 +31,7 @@ func TestOwnerFailedLandWake(t *testing.T) {
 				ev.Round, ev.Epoch = h.Round, h.ClaimEpoch
 				h.Round, h.ClaimEpoch, h.FailedLandBase = h.Round+1, h.ClaimEpoch+1, nil
 			}
-			sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}, snap: snap}}
+			sb := &seqBus{fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}}, snap: snap}}
 			fr := &fakeRunner{results: []ExecResult{{Started: true}}}
 			ad, _, _ := setupAdapter(t, &sb.fakeBus, fr, "gemini")
 			ad.bus = sb

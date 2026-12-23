@@ -29,9 +29,10 @@ drain_trigger_reoffers = 6
 
 [gate]
 max_unverified_loc = 400
-max_unverified_files = 8 # 0 = review every change
+max_unverified_files = 8 # 0 = every change gets both reviews
 
 [families.codex]
+vendor = "openai"
 max_wip = 1
 wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
 wake_tier = 2
@@ -41,6 +42,7 @@ wake_tier = 2
 3 = { model = "gpt-6.3-astra", effort = "xhigh" }
 
 [families.gemini]
+vendor = "google"
 max_wip = 2
 wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
 wake_tier = 3
@@ -49,6 +51,7 @@ wake_tier = 3
 3 = { model = "gemini-helium-high", effort = "high" }
 
 [families.claude]
+vendor = "anthropic"
 max_wip = 1
 wake_cmd = ["kvasir", "wake-worker", "--bin", "launch-scoped"]
 wake_tier = 3
@@ -58,8 +61,7 @@ wake_tier = 3
 
 [roles]
 implement = ["gemini"]
-# Risk paths need two listed verifiers. The owner excludes codex from each review.
-verify = ["claude", "codex"]
+verify = ["claude"]
 # Optional, explicitly delegated after verify. Its settled verdict governs.
 tiebreak = ["codex"]
 

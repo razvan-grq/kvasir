@@ -58,10 +58,10 @@ func hungWorkerConfig() model.Config {
 			MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
 		},
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"claude": {MaxWIP: 1, WakeCmd: []string{"claude-wake"}},
-			"codex":  {MaxWIP: 1, WakeCmd: []string{"codex-wake"}},
+			"claude": {Vendor: "anthropic", MaxWIP: 1, WakeCmd: []string{"claude-wake"}},
+			"codex":  {Vendor: "openai", MaxWIP: 1, WakeCmd: []string{"codex-wake"}},
 		},
-		Roles: model.RolesConfig{Implement: only, Verify: only, Tiebreak: only},
+		Roles: model.RolesConfig{Implement: only, Verify: only, Tiebreak: []model.FamilyID{"codex"}},
 	}
 }
 

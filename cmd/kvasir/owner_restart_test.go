@@ -154,7 +154,8 @@ var (
 	ownerTrace = []string{
 		"open", "delegate", "claim", "deliver", "land=red",
 		"rework", "claim", "deliver",
-		"delegate", "claim", "deliver", // The gate asks for a review after a rework.
+		"delegate", "claim", "deliver", // The gate asks for two reviews after a rework.
+		"delegate", "claim", "deliver",
 		"land=green",
 	}
 )
@@ -524,7 +525,7 @@ func deliverOwnerSlice(t *testing.T, fx ownerFixture, source string) model.Hando
 		"--commit", sha, "--fidelity", "reproduced", "--permanence", "automated")
 }
 
-// approveOwnerSlice supplies the independent review that the gate requires.
+// approveOwnerSlice supplies both reviews that the gate requires.
 func approveOwnerSlice(t *testing.T, fx ownerFixture, h model.Handoff) {
 	t.Helper()
 	ownerHandoffCmd(t, fx, "delegate", "--stm", t1StmID, "--id", ownerReviewID, "--dedupe", "owner-review",
@@ -534,6 +535,7 @@ func approveOwnerSlice(t *testing.T, fx ownerFixture, h model.Handoff) {
 	}
 	ownerHandoffCmd(t, fx, "deliver", "--id", ownerReviewID, "--actor", "codex", "--epoch", "1", "--commit", string(*h.DeliveredCommit),
 		"--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
+	approveSecondReview(t, fx.repo, t1StmID, t1ImplID, "claude")
 }
 
 func ownerHandoffCmd(t *testing.T, fx ownerFixture, args ...string) model.Handoff {

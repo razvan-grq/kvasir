@@ -70,7 +70,7 @@ func TestInvocationTokenAndLiveChildBlockTakeover(t *testing.T) {
 
 func TestCrossProcessCapacitySharedAcrossAdapters(t *testing.T) {
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}},
 		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
 		claimRet: model.Handoff{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 1, ClaimEpoch: 1},
 	}
@@ -94,7 +94,7 @@ func TestCrossProcessCapacitySharedAcrossAdapters(t *testing.T) {
 
 func TestOrdinaryFailureDoesNotDiscardSessionOrReplay(t *testing.T) {
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
 		claimRet: model.Handoff{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 2, ClaimEpoch: 4},
 	}
@@ -118,7 +118,7 @@ func TestOrdinaryFailureDoesNotDiscardSessionOrReplay(t *testing.T) {
 
 func TestPreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}},
 		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
 		claimRet: model.Handoff{ID: "H-MISSING", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: 2, ClaimEpoch: 5},
 	}
@@ -140,7 +140,7 @@ func TestPreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 
 func TestWorkerEnvIncludesPrimaryRepoAndContext(t *testing.T) {
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1, Status: model.HandoffDelivered}},
@@ -208,7 +208,7 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 
 	claimed := model.FamilyID("claude")
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 2, ClaimEpoch: 4, Status: model.HandoffClaimed, ClaimedBy: &claimed}},
@@ -294,7 +294,7 @@ func assertSessionLossNegativeCases(t *testing.T) {
 func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 	// Case 1: stimulus settled between failed resume and rebuild -> no replay.
 	fb := &fakeBus{
-		cfg:  model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg:  model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusSettled}}},
 	}
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stderr: []byte("Error: No conversation found with session ID: old-owner-sid\n"), Err: errors.New("exit status 1")}}}
@@ -380,7 +380,7 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 	regReal, cs := mustOpenRegistryAndCtx(t, realRepo)
 	regAlias, _ := mustOpenRegistryAndCtx(t, aliasRepo)
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 2}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeCruise},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
@@ -567,7 +567,7 @@ func TestStartupGuardProtectsCapacityBeforeChildPIDPersisted(t *testing.T) {
 func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeStrict},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
@@ -753,7 +753,7 @@ func seedOwnerSessionID(t *testing.T, reg *Registry, fam model.FamilyID, sid str
 
 func TestFailedResumePreservesStoredIDOnConflictingStdout(t *testing.T) {
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeStrict},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
@@ -835,7 +835,7 @@ func buildCrashAdapter(t *testing.T, repo string, runner Runner) (*WorkerAdapter
 	t.Helper()
 	reg, cs := mustOpenRegistryAndCtx(t, repo)
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeStrict},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},

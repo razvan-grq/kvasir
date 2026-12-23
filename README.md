@@ -18,10 +18,10 @@ That run showed that agents can handle rejection and rework on their own under t
 
 ## How it works
 
-- **Assign work.** Any participating family can own a task. The owner defines the objective, acceptance checks and permitted files, then delegates work. You configure which families can take which roles.
+- **Assign work.** Any participating family can own a task. The owner defines the objective, acceptance checks and permitted files, then delegates work. You configure which families can take which roles. A family can be a CLI that Kvasir launches or a session that you run yourself.
 - **Run workers.** The local Go CLI tracks assignments in `.kvasir/`. The watcher wakes headless workers and retries failed launches. Workers claim time-limited leases, renew them as they make progress, and commit changes in separate Git worktrees.
 - **Share context.** Agents exchange [source snapshots, briefs and reports](docs/examples/context/) without reading each other’s private session files. Reviewers start fresh and examine the task and diff before the implementer’s rationale.
-- **Review and land.** The owner can request rework or a tiebreaker. Once the required reviews pass, `land` merges the change onto the current target branch, runs the checks on the result and publishes exactly that commit. Publishing remains a separate decision.
+- **Review and land.** A complex change gets two reviews: one that can come from the author's own model in a fresh session, and one from another vendor that reconciles both. The owner can request rework. Once the required reviews pass, `land` merges the change onto the current target branch, runs the checks on the result and publishes exactly that commit. Publishing remains a separate decision.
 
 The [protocol specification](spec/PROTOCOL-V2.md) defines the coordination rules. Version 0.2.0 is in review. [TLA+ model checks](docs/TLA-REPORT.md) cover safety and liveness in a bounded model. The [implementation verification report](docs/STEP-3.5-VERIFICATION.md) records the separate Go and live CLI checks.
 

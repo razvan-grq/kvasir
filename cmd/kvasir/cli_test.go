@@ -63,6 +63,18 @@ func assertJSONOK(t *testing.T, raw string) map[string]any {
 	return env
 }
 
+// approveSecondReview gives the second review of a complex change, which must come from
+// another vendor than the author's.
+func approveSecondReview(t *testing.T, repo, stm, parent, by string) {
+	t.Helper()
+	base, id := []string{"--repo", repo}, "T-"+parent
+	mustRunOK(t, base, "delegate", "--stm", stm, "--id", id, "--dedupe", id, "--kind", "tiebreak", "--parent", parent, "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", by)
+	head := gitOut(t, filepath.Join(repo, ".kvasir", "worktrees", "kvasir__"+stm+"__"+id+"__e1"), "rev-parse", "HEAD")
+	mustRunOK(t, base, "deliver", "--id", id, "--actor", by, "--epoch", "1", "--commit", head,
+		"--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
+}
+
 func mustRunOK(t *testing.T, base []string, args ...string) string {
 	t.Helper()
 	code, out, stderr := runCLI(t, append(append([]string{}, base...), args...)...)

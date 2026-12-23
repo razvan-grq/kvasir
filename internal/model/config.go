@@ -39,6 +39,10 @@ func (p Priority) CompareWSJF(other Priority) int {
 	return cmp.Compare(llo, rlo)
 }
 
+// Vendor names who makes a family's model, such as "anthropic". Families that share a
+// vendor cannot give the second review of each other's complex changes (KV-11).
+type Vendor string
+
 // FamilyConfig defines [families.<id>] in kvasir.toml (KV-06).
 //
 // A family without WakeCmd is never launched: a person or another tool runs its commands.
@@ -46,6 +50,7 @@ func (p Priority) CompareWSJF(other Priority) int {
 // WakeTier and Tiers are optional launcher hints outside the frozen KV-06 field list.
 // They never change family identity (KV-11, KV-18).
 type FamilyConfig struct {
+	Vendor   Vendor                `json:"vendor" toml:"vendor"`
 	MaxWIP   int                   `json:"max_wip" toml:"max_wip"`
 	WakeCmd  []string              `json:"wake_cmd,omitzero" toml:"wake_cmd"`
 	WakeTier Tier                  `json:"wake_tier,omitzero" toml:"wake_tier"`
@@ -334,6 +339,17 @@ func (c Config) Ranked(capability Capability, kind HandoffKind) []FamilyID {
 	return out
 }
 
+// FamiliesOfVendor returns every registered family whose model comes from vendor, sorted.
+func (c Config) FamiliesOfVendor(vendor Vendor) []FamilyID {
+	var out []FamilyID
+	for _, id := range slices.Sorted(maps.Keys(c.Families)) {
+		if c.Families[id].Vendor == vendor {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // MinEvidenceFor computes min_evidence(h) for (kind, capability, overlapsRisk) under KV-09.
 func (c Config) MinEvidenceFor(kind HandoffKind, capability Capability, overlapsRisk bool) Evidence {
 	var capFloor *Evidence
@@ -400,47 +416,50 @@ func (c Config) validateEvidenceDefaults() error {
 }
 
 func (c Config) validateFamilies() error {
-	if len(c.Families) < 2 {
-		return fmt.Errorf("kvasir.toml must define >= 2 families (got %d)", len(c.Families))
-	}
 	for _, id := range slices.Sorted(maps.Keys(c.Families)) {
 		fam := c.Families[id]
 		if id == "" || Actor(id) == ActorHuman || Actor(id) == ActorBus {
 			return fmt.Errorf("invalid family id %q", id)
 		}
-		if fam.MaxWIP < 1 {
-			return fmt.Errorf("families.%s.max_wip must be >= 1 (got %d)", id, fam.MaxWIP)
-		}
-		if len(fam.WakeCmd) > 0 && fam.WakeCmd[0] == "" {
-			return fmt.Errorf("families.%s.wake_cmd[0] must not be empty: omit wake_cmd if the family is never launched", id)
-		}
-		if err := fam.validateTiers(id); err != nil {
+		if err := fam.validate(id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (f FamilyConfig) validate(id FamilyID) error {
+	if f.Vendor == "" {
+		return fmt.Errorf("families.%s.vendor is missing: name who makes its model, such as \"anthropic\", \"openai\" or \"google\"", id)
+	}
+	// One spelling per vendor: "Anthropic" and "anthropic" must not count as two.
+	if strings.Trim(string(f.Vendor), "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		return fmt.Errorf("families.%s.vendor %q may only contain lowercase letters, digits and -", id, f.Vendor)
+	}
+	if f.MaxWIP < 1 {
+		return fmt.Errorf("families.%s.max_wip must be >= 1 (got %d)", id, f.MaxWIP)
+	}
+	if len(f.WakeCmd) > 0 && f.WakeCmd[0] == "" {
+		return fmt.Errorf("families.%s.wake_cmd[0] must not be empty: omit wake_cmd if the family is never launched", id)
+	}
+	return f.validateTiers(id)
+}
+
 func (c Config) validateRolesAndCapabilities() error {
-	minVerifyLen := 1
-	if len(c.RiskPaths) > 0 {
-		minVerifyLen = 2
-	}
-	if err := c.validateFamilyList("roles.implement", c.Roles.Implement, 1); err != nil {
-		return err
-	}
-	if err := c.validateFamilyList("roles.verify", c.Roles.Verify, minVerifyLen); err != nil {
-		return err
-	}
-	if err := c.validateFamilyList("roles.tiebreak", c.Roles.Tiebreak, 1); err != nil {
-		return err
+	for _, kind := range []HandoffKind{KindImplement, KindVerify, KindTiebreak} {
+		if err := c.validateFamilyList("roles."+string(kind), c.Roles.ForKind(kind)); err != nil {
+			return err
+		}
 	}
 	if err := c.Roles.Tiers.validate(); err != nil {
 		return err
 	}
+	if err := c.validateReviewers("roles", ""); err != nil {
+		return err
+	}
 	for _, tag := range slices.Sorted(maps.Keys(c.Capabilities)) {
 		capCfg := c.Capabilities[tag]
-		if err := c.validateCapabilityOverride(tag, capCfg, minVerifyLen); err != nil {
+		if err := c.validateCapabilityOverride(tag, capCfg); err != nil {
 			return err
 		}
 	}
@@ -457,34 +476,40 @@ func (c CapabilityConfig) validateHints(tag Capability) error {
 	return nil
 }
 
-func (c Config) validateCapabilityOverride(tag Capability, capCfg CapabilityConfig, minVerifyLen int) error {
+func (c Config) validateCapabilityOverride(tag Capability, capCfg CapabilityConfig) error {
 	if tag == "" {
 		return errors.New("capabilities key must not be empty")
 	}
 	if err := capCfg.validateHints(tag); err != nil {
 		return err
 	}
-	if len(capCfg.Implement) > 0 {
-		if err := c.validateFamilyList("capabilities."+string(tag)+".implement", capCfg.Implement, 1); err != nil {
-			return err
+	field := "capabilities." + string(tag)
+	for _, kind := range []HandoffKind{KindImplement, KindVerify, KindTiebreak} {
+		if list := capCfg.ForKind(kind); len(list) > 0 {
+			if err := c.validateFamilyList(field+"."+string(kind), list); err != nil {
+				return err
+			}
 		}
 	}
-	if len(capCfg.Verify) > 0 {
-		if err := c.validateFamilyList("capabilities."+string(tag)+".verify", capCfg.Verify, minVerifyLen); err != nil {
-			return err
-		}
-	}
-	if len(capCfg.Tiebreak) > 0 {
-		if err := c.validateFamilyList("capabilities."+string(tag)+".tiebreak", capCfg.Tiebreak, 1); err != nil {
-			return err
+	return c.validateReviewers(field, tag)
+}
+
+// validateReviewers checks that any implementer's change can get a second review from
+// another vendor, since any change can turn out to be complex (KV-06, KV-07).
+func (c Config) validateReviewers(field string, tag Capability) error {
+	reviewers := c.Ranked(tag, KindTiebreak)
+	for _, author := range c.Ranked(tag, KindImplement) {
+		vendor := c.Families[author].Vendor
+		if !slices.ContainsFunc(reviewers, func(r FamilyID) bool { return c.Families[r].Vendor != vendor }) {
+			return fmt.Errorf("%s: no tiebreak family can give the second review of a complex change by %q: all of them share its vendor %q", field, author, vendor)
 		}
 	}
 	return nil
 }
 
-func (c Config) validateFamilyList(field string, list []FamilyID, minLen int) error {
-	if len(list) < minLen {
-		return fmt.Errorf("%s must contain >= %d registered families (got %d)", field, minLen, len(list))
+func (c Config) validateFamilyList(field string, list []FamilyID) error {
+	if len(list) == 0 {
+		return fmt.Errorf("%s must name at least one registered family", field)
 	}
 	seen := make(map[FamilyID]struct{}, len(list))
 	for _, f := range list {

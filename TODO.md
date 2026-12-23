@@ -149,7 +149,7 @@ Existing baseline, fixture and pilot records are separate from the proposed cont
 
 ### 4C · Compare review strategies at equal total budget
 
-Run this comparison on selected fixes across projects. Use isolated experimental reviews and record results in the trial journal. Preserve [KV-11 and KV-18](spec/PROTOCOL-V2.md). Internal reviews cannot satisfy mandatory cross-family verification.
+Run this comparison on selected fixes across projects. Use isolated experimental reviews and record results in the trial journal. Preserve [KV-11 and KV-18](spec/PROTOCOL-V2.md). A review from the author's vendor cannot satisfy the gate for a complex change on its own.
 
 | Strategy | Reviewers for a candidate implemented by family A | Budget per reviewer |
 |---|---|---|

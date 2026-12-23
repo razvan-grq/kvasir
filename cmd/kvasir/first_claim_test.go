@@ -52,6 +52,8 @@ func TestFirstClaimExample(t *testing.T) {
 	mustRunOK(t, base, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", gitOut(t, review, "rev-parse", "HEAD"), "--verdict", "approve", "--fidelity", "read", "--permanence", "none")
 
+	approveSecondReview(t, repo, "STM-0001", "H-0001", "claude")
+
 	// A failed land also exits zero, leaving the handoff delivered.
 	gitOut(t, repo, "checkout", "-q", "--detach")
 	if out := mustRunOK(t, base, "land", "--stm", "STM-0001", "--actor", "claude"); !strings.Contains(out, "STM-0001 -> settled") {

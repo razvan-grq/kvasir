@@ -58,7 +58,7 @@ def check_assignment(repo, family):
             author, reviewer = ROUTES[stm]
             require(author in {"gemini", "claude"} and reviewer != author
                     and reviewer in {"gemini", "claude", "codex"}, "invalid worker pair")
-            roles = {"implement": author, "verify": reviewer}
+            roles = {"implement": author, "verify": reviewer, "tiebreak": "codex"}
         require(family == roles.get(kind), "wrong worker")
         handoff = field("HANDOFF_ID")
         epoch = field("EPOCH", "[1-9][0-9]*")

@@ -1,12 +1,12 @@
 ---
 name: verify-kvasir-protocol
 description: >-
-  Model-check Kvasir Protocol 0.2.0's lease, claim_epoch fencing, cross-family
-  review gate, one-step land (guards verified after merge.lock, then E_0, B_0
+  Model-check Kvasir Protocol 0.2.0's lease, claim_epoch fencing, the review
+  gate with its two reviews of a complex change, one-step land (guards verified after merge.lock, then E_0, B_0
   and target re-checks under bus.lock), pending_head crash recovery,
   Dershowitz-Manna termination (Omega), and L1/L2 liveness (under both strategy
-  OwnerFairStep and literal KV-24 fairness) with TLC across 9 baseline suites
-  (13 runs) and 25 single-guard failing-mutation controls. A second, small model
+  OwnerFairStep and literal KV-24 fairness) with TLC across 11 baseline suites
+  (16 runs) and 27 single-guard failing-mutation controls. A second, small model
   covers several stimuli in parallel (2 suites, 2 controls).
   Run whenever editing spec/PROTOCOL-V2.md, spec/tla/, or internal/bus/.
 license: MIT
@@ -14,7 +14,7 @@ license: MIT
 
 # Verify the Kvasir Protocol Kernel (`spec/tla/`)
 
-`spec/tla/KvasirProtocol.tla` formally models the single-stimulus coordination state machines, lock ordering (`merge.lock` → `bus.lock`), and fencing guards in [`spec/PROTOCOL-V2.md`](../../../spec/PROTOCOL-V2.md) (`0.2.0`, `KV-01`..`KV-25`) using TLC across nine bounded baseline `.cfg` suites in `spec/tla/baselines/` (`5` safety + `4` liveness checked under **both** strategy `Spec` and literal `KV-24` `SpecLiteral`, `13` passing runs total) and twenty-five single-guard mandatory failing-mutation controls in `spec/tla/mutations/`.
+`spec/tla/KvasirProtocol.tla` formally models the single-stimulus coordination state machines, lock ordering (`merge.lock` → `bus.lock`), and fencing guards in [`spec/PROTOCOL-V2.md`](../../../spec/PROTOCOL-V2.md) (`0.2.0`, `KV-01`..`KV-25`) using TLC across eleven bounded baseline `.cfg` suites in `spec/tla/baselines/` (`6` safety + `5` liveness checked under **both** strategy `Spec` and literal `KV-24` `SpecLiteral`, `16` passing runs total) and twenty-seven single-guard mandatory failing-mutation controls in `spec/tla/mutations/`.
 
 `spec/tla/KvasirParallel.tla` models what several stimuli share: the target branch, `merge.lock` and the worker cap. It has two suites and two controls, named `Parallel*`, and takes a few seconds. It leaves out leases, reviews, crashes, halts and priorities, which the first model covers for one stimulus.
 
@@ -22,7 +22,8 @@ license: MIT
 
 - **`KV21_ExclusiveHolderAndWIP` & `KV21_MonotonicEpochs` (`KV-12`, `KV-13`, `KV-21`, `L14`):** At most one worker holds a live lease per handoff, every `ready` record has `claimed_by == null` (including after `rework`), `claim_epoch` strictly increases on every `claim` (never resetting on `rework`), and per-family WIP caps are never exceeded.
 - **`KV22_EpochFence` & `KV22_ImmutableTerminals` (`KV-13`, `KV-22`):** A deposed ("zombie") worker from an expired, released, failed, or reworked claim can never mutate a handoff via `deliver`, `renew`, `release`, `fail`, or holder `escalate`—even if the same family re-claims the task (ABA). Terminal statuses (`{settled, escalated, dlq}` on handoffs, `{settled, escalated}` on stimuli) are strictly immutable.
-- **`KV18_ReviewGateSafety`, `SettledWorkIntegrated` & `ReviewWorkIntegrated` (`KV-18`, `KV-19`, `SM-2`, `TR-03`, `TR-04`, `TR-16`, `TR-18`, `TR-24`):** Every landed slice requiring cross-family verification was approved on its *final* `(round, delivered_commit)` (with `settled` `tiebreak` governing over `verify`, falling back to `verify` if `tiebreak` entered `dlq`, `reproduced` rejections overriding `read`-only tiebreak approvals, and settled optional reviews not gating `land` when `requires_verify == false`), and both its final `delivered_commit` and every approving settled review's `delivered_commit` for that round are on `target_branch`.
+- **`KV18_ReviewGateSafety`, `SettledWorkIntegrated` & `ReviewWorkIntegrated` (`KV-18`, `KV-19`, `SM-2`, `TR-03`, `TR-04`, `TR-16`, `TR-18`, `TR-24`):** Every landed slice that requires a review was approved on its *final* `(round, delivered_commit)`. A complex slice needs a `settled` approving `tiebreak`, the second review. For a simple slice, `verify` is enough (with `settled` `tiebreak` governing over `verify`, falling back to `verify` if `tiebreak` entered `dlq`, `reproduced` rejections overriding `read`-only tiebreak approvals, and settled optional reviews not gating `land` when `requires_verify == false`). Both its final `delivered_commit` and every approving settled review's `delivered_commit` for that round are on `target_branch`.
+- **`KV11_OtherVendorReviews` (`KV-11`):** The family that holds the second review of a complex slice never shares the author's vendor, even when two families do.
 - **`KV20_SettledSoundness` & `SM3_NoLiveHandoffsWhenEscalated` (`KV-03`, `KV-20`, `SM-3`, `TR-22`):** `land` acquires `merge.lock` *before* verifying guards and snapshotting `(E_0, B_0, T)` under `bus.lock`. A stimulus settles solely via `land`, together with its slice and with no active or escalated handoff left. Recovery completes a crashed `land` only if the target ref was written. Escalation atomically terminates all active handoffs.
 - **`KV19_LandOnTarget`, `KV19_TargetKeepsCommits` & `KV19_LandedIsTested` (`KV-19`):** `land` tests the delivery merged onto the current target, never loses a target commit (including one pushed while it runs), and publishes exactly the tested commit, only if its checks passed.
 - **`KV23_SingleSlice` & `KV23_OmegaDecreases` (`KV-11`, `KV-23`, `SM-1`, `SM-6`):** A stimulus never has a second `implement` handoff, and every post-`open` protocol step under `bus.lock` strictly decreases the well-founded lexicographic / Dershowitz–Manna potential `Ω(stm)`.
@@ -30,39 +31,41 @@ license: MIT
 - **`CombinationTested`, `LandedWorkOnTarget`, `TargetKeepsCommits` & `EveryStimulusEnds` (parallel model, `KV-12`, `KV-19`):** Whatever is on the target passed the checks as one combination, not only stimulus by stimulus. Landed work stays there. Every stimulus lands or escalates.
 - **`SR07_NoPrematureDLQ` (`KV-15`, `SR-07`):** `tried_families` wraps when all base-eligible families have been tried within `max_reoffers`, so a transient timeout in a 2-family `verify` never prematurely quarantines the handoff to `dlq`.
 - **`KV07_IncidentFreeze` (`KV-07`, `KV-08`, `SR-05`):** While `bus.mode == "incident"`, no new stimulus, delegation, claim, rework, or landing commit occurs—even for a `land` that began under `merge.lock` before `halt`.
-- **`KV24_L1_NoStrandedReady` & `KV24_L2_StimulusConverges` (`KV-24`, `TR-07`, `TR-08`, `TR-12`, `TR-26`):** Verified across all 4 liveness configs under **both** complementary fairness specifications:
+- **`KV24_L1_NoStrandedReady` & `KV24_L2_StimulusConverges` (`KV-24`, `TR-07`, `TR-08`, `TR-12`, `TR-26`):** Verified across all 5 liveness configs under **both** complementary fairness specifications:
   1. **`Spec` (`WF_vars(OwnerFairStep)` strategy fairness):** Forces owner escalation *only* in the two terminal stuck shapes (`EscalateHandoffStuck`, `EscalateStimulusStuck`), catching any non-owner stall where forced escalation could otherwise mask a wedged handoff.
   2. **`SpecLiteral` (`KV-24` literal fairness):** One `WF_vars` per non-`escalate` `stm.owner` verb (`delegate`, `rework`, `land`) plus `WF_vars(OwnerEscalateAny /\ ~ENABLED OwnerNonEscalateAny)` (with `Mut20` proving that dropping the stuck-only `escalate` fairness clause violates **L2**).
 
 ## Run It
 
 ```bash
-bash spec/tla/verify.sh            # SHA-256 sync, SANY, 5 safety, 2 parallel, 4 Spec, 4 SpecLiteral, 27 controls and 27 toggle-offs
+bash spec/tla/verify.sh            # SHA-256 sync, SANY, 6 safety, 2 parallel, 5 Spec, 5 SpecLiteral, 29 controls and 29 toggle-offs
 bash spec/tla/verify.sh --quick    # Skips liveness only
 TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check timeout guard
 ```
 
-- **Exit 0:** `spec/PROTOCOL-V2.md` (`0.2.0`) SHA-256 matches, SANY passed, all 15 baseline runs explored 100% of their state spaces (`0 states left on queue`), and all 27 mutation configs exited `12` or `13` on their exact violation lines (`-workers 1 -fp 1`, `TR-27`) while passing when toggled off.
+- **Exit 0:** `spec/PROTOCOL-V2.md` (`0.2.0`) SHA-256 matches, SANY passed, all 18 baseline runs explored 100% of their state spaces (`0 states left on queue`), and all 29 mutation configs exited `12` or `13` on their exact violation lines (`-workers 1 -fp 1`, `TR-27`) while passing when toggled off.
 - **Exit 1:** `PROTOCOL-V2.md` drifted, a baseline property broke, a check timed out, OR a mutation exited with a non-violation TLC code (e.g. `11` deadlock, `75` eval error, `150`/`151` SANY error, `255` runtime exception) or missed its exact violation line.
 - **Exit 2:** Java 11+, `python3`, or `spec/tla/lib/tla2tools.jar` is missing (run `bash spec/tla/setup.sh`).
 
 ## Per-Config Coverage & Stated Model Limits (`TR-05`, `TR-15`, `TR-18`..`TR-28`)
 
-### Baseline Suites (`spec/tla/baselines/`, `13/13` runs PASS against `PROTOCOL-V2.md` `0.2.0`)
+### Baseline Suites (`spec/tla/baselines/`, `16/16` runs PASS against `PROTOCOL-V2.md` `0.2.0`)
 
-*(Verified on 2026-12-23. Each `KvasirLiveness*.cfg` runs twice: under `Spec` and under `SpecLiteral`, exploring identical reachable state graphs. The full run took about 4 minutes on the owner's Mac.)*
+*(Verified on 2026-12-23. Each `KvasirLiveness*.cfg` runs twice: under `Spec` and under `SpecLiteral`, exploring identical reachable state graphs. The full run took about 7 minutes on the owner's Mac.)*
 
 | Config (`spec/tla/baselines/`) | Mode | Families / Rounds | Reoffers / Renewals | Reviews / EmptyDeliv / Halt / Drain / Push / Crash | Distinct States (Depth) |
 |---|---|---|---|---|---|
 | `KvasirSafetyRebase.cfg` | Safety + `Ω` | `2` / `2` | `0` / `0` | `OFF` / `OFF` / `OFF` / `ON` (unb.) / `ON` / `OFF` | `1,216` (`14`) |
-| `KvasirSafety.cfg` | Safety + `Ω` | `3` / `1` | `1` / `1` | `ON` / `OFF` / `ON` (unb.) / `ON` (unb.) / `ON` / `ON` (unb.) | `2,078,685` (`26`) |
-| `KvasirSafetyRework.cfg` | Safety + `Ω` | `3` / `2` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `ON` / `ON` (unb.) | `918,987` (`27`) |
-| `KvasirSafetyReworkHalt.cfg` | Safety + `Ω` | `3` / `2` | `0` / `0` | `ON` / `OFF` / `ON` (unb.) / `OFF` / `OFF` / `OFF` | `973,440` (`26`) |
-| `KvasirSafetyTwoFamilyWrap.cfg` | Safety + `Ω` | `2` / `2` | `1` / `1` | `ON` / `ON` / `OFF` / `ON` (unb.) / `ON` / `ON` (unb.) | `1,588,028` (`32`) |
-| `KvasirLiveness.cfg` | `Spec` + `SpecLiteral` | `2` / `1` | `1` / `1` | `ON` / `OFF` / `ON` (1 ep.) / `ON` (1 ep.) / `ON` / `ON` (1 ep.) | `254,913` (`25`) |
-| `KvasirLivenessRework.cfg` | `Spec` + `SpecLiteral` | `2` / `2` | `0` / `0` | `ON` / `OFF` / `ON` (1 ep.) / `OFF` / `ON` / `OFF` | `72,225` (`23`) |
-| `KvasirLivenessTiebreak.cfg` | `Spec` + `SpecLiteral` | `3` / `1` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `ON` (1 ep.) | `8,351` (`18`) |
+| `KvasirSafety.cfg` | Safety + `Ω` | `3` / `1` | `1` / `1` | `ON` / `OFF` / `ON` (unb.) / `ON` (unb.) / `ON` / `ON` (unb.) | `1,158,249` (`25`) |
+| `KvasirSafetyRework.cfg` | Safety + `Ω` | `3` / `2` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `ON` / `ON` (unb.) | `1,390,097` (`27`) |
+| `KvasirSafetyReworkHalt.cfg` | Safety + `Ω` | `3` / `2` | `0` / `0` | `ON` / `OFF` / `ON` (unb.) / `OFF` / `OFF` / `OFF` | `1,468,736` (`26`) |
+| `KvasirSafetyTwoFamilyWrap.cfg` | Safety + `Ω` | `2` / `2` | `1` / `0` | `ON` / `ON` / `OFF` / `OFF` / `ON` / `ON` (unb.) | `8,452,732` (`39`) |
+| `KvasirSafetyVendor.cfg` | Safety + `Ω` | `3` (two share a vendor) / `2` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `OFF` | `706,576` (`24`) |
+| `KvasirLiveness.cfg` | `Spec` + `SpecLiteral` | `2` / `1` | `1` / `1` | `ON` / `OFF` / `ON` (1 ep.) / `ON` (1 ep.) / `ON` / `ON` (1 ep.) | `557,933` (`29`) |
+| `KvasirLivenessRework.cfg` | `Spec` + `SpecLiteral` | `2` / `2` | `0` / `0` | `ON` / `OFF` / `ON` (1 ep.) / `OFF` / `OFF` / `OFF` | `117,443` (`26`) |
+| `KvasirLivenessTiebreak.cfg` | `Spec` + `SpecLiteral` | `3` / `1` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `ON` (1 ep.) | `4,681` (`18`) |
 | `KvasirLivenessLandCrash.cfg` | `Spec` + `SpecLiteral` | `2` / `2` | `0` / `0` | `OFF` / `ON` / `OFF` / `OFF` / `ON` / `ON` (1 ep.) | `2,821` (`17`) |
+| `KvasirLivenessVendor.cfg` | `Spec` + `SpecLiteral` | `3` (two share a vendor) / `1` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `OFF` | `8,385` (`15`) |
 
 | Parallel config (`spec/tla/baselines/`) | Stimuli / Workers / Rounds | Outside pushes | Checks | Distinct States |
 |---|---|---|---|---|
@@ -82,7 +85,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 | `Mut05_BanTriedFamilies.cfg` | `MutBanTriedFamilies` | `tried_families` bans instead of wrapping on 2-family `verify` | `SR07_NoPrematureDLQ` (`8` states) |
 | `Mut06_ReleaseNoReofferCount.cfg` | `MutReleaseNoReofferCount` | `claim -> release` loop leaves `reoffer_count` unchanged | `KV23_OmegaDecreases` (`5` states) |
 | `Mut07_ChildBudgetOnReview.cfg` | `MutChildBudgetOnReview` | Spawning `tiebreak` fails to decrement `implement` parent's `child_budget` | `KV23_OmegaDecreases` (`9` states) |
-| `Mut08_AllowStaleRoundReview.cfg` | `MutAllowStaleRoundReview` | Stale Round-1 review approves unreviewed Round-2 commit (`SM-2`) | `KV18_ReviewGateSafety` (`13` states) |
+| `Mut08_AllowStaleRoundReview.cfg` | `MutAllowStaleRoundReview` | Stale Round-1 review approves unreviewed Round-2 commit (`SM-2`) | `KV18_ReviewGateSafety` (`10` states) |
 | `Mut09_DropFailedLandGuard.cfg` | `MutDropFailedLandGuard` | Failed `land` retried endlessly without rework (`SM-1`) | `KV23_OmegaDecreases` (`9` states) |
 | `Mut10_DropEscalationCascade.cfg` | `MutDropEscalationCascade` | Escalated stimulus leaves active handoffs live (`SM-3`) | `SM3_NoLiveHandoffsWhenEscalated` (`4` states) |
 | `Mut11_RecoverUnwritten.cfg` | `MutRecoverUnwritten` | Recovery completes a `land` whose target ref was never written (`KV-03`) | `SettledWorkIntegrated` (`8` states) |
@@ -102,14 +105,16 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 | `Mut26_ParallelPublishUntested.cfg` | `MutPublishUntested` | The same with several stimuli | `CombinationTested` (`7` states) |
 | `Mut27_ParallelDropsTargetRecheck.cfg` | `MutDropTargetRecheck` | `land` overwrites an outside push made while it ran | `TargetKeepsCommits` (`7` states) |
 | `Mut29_PublishFailed.cfg` | `MutPublishFailed` | `land` publishes the merge although its checks failed | `KV19_LandedIsTested` (`7` states) |
+| `Mut30_VendorByName.cfg` | `MutVendorByName` | The second review excludes the author's family by name, not every family of its vendor | `KV11_OtherVendorReviews` (`10` states) |
+| `Mut31_OneReview.cfg` | `MutOneReview` | One approving `verify` lands a complex slice | `KV18_ReviewGateSafety` (`10` states) |
 
 ### Sync Record, Model Simplifications & Explicit Scope Boundaries (`TR-07`, `TR-11`, `TR-12`, `TR-15`, `TR-18`..`TR-28`)
 
 - **Synced against:**
-  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 160 lines, sha256 `447ca2656eeec3205b9c2d243675b106da7f09b44ab0c26b277af770f221ba5b`, enforced automatically by `spec/tla/verify.sh`).
-  - `spec/tla/KvasirProtocol.tla` (sha256 `06c6e4f36ebe007fce5c658a12adac5aea7c6e978fe7954288d558cbb2c4792e`).
+  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 163 lines, sha256 `9aa4e3d58e66ec66dcc332f38820c59fbceb3b7de20c6e3c2178b6b51239e071`, enforced automatically by `spec/tla/verify.sh`).
+  - `spec/tla/KvasirProtocol.tla` (sha256 `a46e339d7dfade419cc3decf12d586e6ed075ea1f241c6baebd73fe30d52ef9f`).
   - `spec/tla/KvasirParallel.tla` (sha256 `8dfababf3ec76ee469b5c9510488626e6d379d3d86a3841d3429001a86aff30e`).
-  - `spec/tla/verify.sh` (sha256 `f8024c128f3931128e5d698d8cc5531b684ad6ddd7573e6480201e2a627352aa`).
+  - `spec/tla/verify.sh` (sha256 `ba9220ce5b7aa150866423270b4b0c549130599dc513aa41b3f3eb29831497dc`).
   - `internal/bus/integrate.go` lands, `control.go` pins the rework base and shifts timestamps, `lifecycle.go` checks both ancestors, and `trace.go` replays events.
 - **State-space reductions in the model (`TR-19`):**
   1. **`ReviewOutcomes` equivalence reduction (`TR-19(a)`):** Restricts `verify` to 3 of 4 `(verdict, fidelity)` pairs (omitting `("approve", "read")`) and `tiebreak` to 3 of 4 (omitting `("reject", "read")`), since `KV-18` inspects `fidelity` only on a rejecting `verify` and an approving `tiebreak`.
@@ -117,10 +122,13 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
   3. **Empty deliveries (`TR-17`):** `AllowEmptyDeliver` enables `KV-17` reflexive deliveries (`delivered_commit == base_commit`) in `KvasirSafetyTwoFamilyWrap` and `KvasirLivenessLandCrash`.
   4. **Merge/test outcome selected at commit (`TR-19(d)`):** `LandCommit` picks the run's green/red/conflict outcome at commit time rather than at `LandBegin`; this is trace-equivalent because no interleaving action between `Begin` and `Commit` observes the subprocess outcome, and weak fairness on green commit only forces the finite run to finish.
   5. **Rework, land base and clock reset.** Every baseline checks the land and rework bases; those with `Push` on do so while the target moves. `KvasirSafetyRebase` also checks the clock reset: `KV16_ResetRemaining` checks the shift for old time 0..4, UTC 0..old and deadlines 0..8, and `KV16_ResetLease` checks relative freshness through the abstract drain transition. Real timestamps, ready delays and wake grace are exercised in Go. Normal renewals require a fresh lease. Mut04 retains the historical cycle of expiry and unlimited renewal.
+  6. **Who gives the first review.** `KV-11` lets any family give it and lets the owner exclude more. The author's family gives it only in the two `*Vendor` suites. In the others the owner excludes it.
+  7. **Second reviews that gate nothing.** The bus allows a `tiebreak` when `requires_verify == false`. The model leaves it out.
+  8. **Smaller suites.** Two reviews per complex slice multiply the states, so `KvasirSafetyTwoFamilyWrap` no longer covers renewals or drain, and `KvasirLivenessRework` no longer covers an outside push. `KvasirSafety` and `KvasirLiveness` still cover all three for one round, and `KvasirSafetyRework` covers the push with rework. No suite combines renewals or drain with reviewed rework, and liveness is not checked for a push during reviewed rework.
 - **Stated out-of-model limits (covered in Step 3 Go tests):**
   1. **Single stimulus & WSJF priority starvation (`TR-12`, `L3`):** Models one stimulus (`STM-0001`) with 1 external `target_branch` push. `KvasirParallel.tla` covers the shared target, `merge.lock` and worker cap. `limits.max_active_stimuli` and multi-stimulus shared-pool WSJF dispatch (under `KV-24`'s finite-arrivals assumption) are covered in Step 3 Go tests.
   2. **Review `write_scope = {}` (`TR-19(c)`, `L7`):** Reviews use `write_scope = {}` in TLA+, so `KV-10` containment of review test scopes in `verify.test_paths` is covered in Step 3 Go scope tests.
-  3. **Dual liveness fairness verification (`TR-07`, `L2`, `TR-26`):** `Next` permits `escalate` in every spec-legal state; `verify.sh` checks all 4 liveness configs under *both* `Spec` (`WF_vars(OwnerFairStep)`, fixed strategy without forced-escalation masking) and `SpecLiteral` (`KV-24` literal per-verb `WF_vars` + stuck-only `OwnerEscalateFairness`, guarded by `Mut20`).
+  3. **Dual liveness fairness verification (`TR-07`, `L2`, `TR-26`):** `Next` permits `escalate` in every spec-legal state; `verify.sh` checks all 5 liveness configs under *both* `Spec` (`WF_vars(OwnerFairStep)`, fixed strategy without forced-escalation masking) and `SpecLiteral` (`KV-24` literal per-verb `WF_vars` + stuck-only `OwnerEscalateFairness`, guarded by `Mut20`).
   4. **Fault episode bounds (`TR-13`, `TR-21`):** Safety configs allow unbounded `halt`/`resume`, `drain`, and `SIGKILL` episodes; liveness configs bound each to 1 episode (with `pending_head` crash recovery covered in safety by the suites with `Crash` on and in liveness by `KvasirLivenessLandCrash.cfg`).
   5. **Watcher & Go/OS layer (`TR-11`):** `watch` wake timers (`SM-5` / `MutNoOwnerWake`), review triggers (`KV-07`), $\Phi \times \Gamma$ lattice `join` laws (`KV-09`), case-folded path/glob matching (`KV-10`), `rework` git diff containment (`KV-17`, `L6`), `human` `reset` clock rebasing (`KV-16`, `L8`), OS `flock` + `fsync` durability (`KV-03`), and `events.jsonl` trace validation (`KV-25`) are covered in Step 3.
 
@@ -128,4 +136,4 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 
 1. Walk the TLC counterexample state-by-state (each step names its exact TLA+ action per `TR-28`) against `spec/PROTOCOL-V2.md` §4–§5 (and `internal/bus/` in Step 3).
 2. If every step is legal in the spec/code, it is a **real protocol or daemon bug**—report the trace in plain CLI verbs and never weaken an invariant or drop a mutation to force a green exit.
-3. If an intentional protocol change alters §4–§5 transitions, update `KvasirProtocol.tla`, re-run `bash spec/tla/verify.sh`, and update `EXPECTED_PROTO_SHA256` and the sync record above only after all 15 baseline runs pass and all 27 controls fail on their expected properties.
+3. If an intentional protocol change alters §4–§5 transitions, update `KvasirProtocol.tla`, re-run `bash spec/tla/verify.sh`, and update `EXPECTED_PROTO_SHA256` and the sync record above only after all 18 baseline runs pass and all 29 controls fail on their expected properties.

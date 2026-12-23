@@ -114,6 +114,7 @@ func TestT1SuccessfulControlWithIndependentReview(t *testing.T) {
 
 	matchReport := []string{"context", "match-report", "--stm", t1StmID, "--id", t1RevID, "--round", "1", "--epoch", "1", "--commit", string(revDraft.Commit)}
 	t1MustRunOK(t, fx, matchReport...)
+	approveSecondReview(t, fx.repo, t1StmID, t1ImplID, "claude")
 	t1Git(t, fx, fx.repo, "checkout", "--detach", "HEAD")
 	if out := t1MustRunOK(t, fx, "--json", "land", "--stm", t1StmID, "--actor", "claude"); !strings.Contains(out, `"status":"settled"`) {
 		t.Fatalf("expected settled handoff, got %s", out)
@@ -309,10 +310,10 @@ func assertT1ControlRefs(t *testing.T, fx t1Fixture, implSHA, revSHA string) {
 func assertT1ControlBusAndStatus(t *testing.T, fx t1Fixture, implSHA, revSHA string) {
 	t.Helper()
 	snap := inspectT1BusReadOnly(t, fx.repo)
-	if len(snap.Handoffs) != 2 {
-		t.Fatalf("expected exactly 2 handoffs, got %d (%+v)", len(snap.Handoffs), snap.Handoffs)
+	if len(snap.Handoffs) != 3 {
+		t.Fatalf("expected the change and its two reviews, got %d (%+v)", len(snap.Handoffs), snap.Handoffs)
 	}
-	byID := make(map[model.HandoffID]model.Handoff, 2)
+	byID := make(map[model.HandoffID]model.Handoff, 3)
 	for _, h := range snap.Handoffs {
 		byID[h.ID] = h
 	}
@@ -363,11 +364,12 @@ func assertT1ControlStatusView(t *testing.T, fx t1Fixture) {
 	if len(view.Progress.Stimuli) != 1 || view.Progress.Stimuli[0].Status != model.StimulusSettled {
 		t.Fatalf("expected 1 settled stimulus after landing, got %+v", view.Progress.Stimuli)
 	}
-	if len(view.Progress.Handoffs) != 2 {
-		t.Fatalf("expected 2 handoffs in status view, got %+v", view.Progress.Handoffs)
+	if len(view.Progress.Handoffs) != 3 {
+		t.Fatalf("expected 3 handoffs in status view, got %+v", view.Progress.Handoffs)
 	}
 	for _, hp := range view.Progress.Handoffs {
-		if hp.Status != model.HandoffSettled || !hp.ReportPublished {
+		// The scripted second review publishes no report.
+		if hp.Status != model.HandoffSettled || !hp.ReportPublished && hp.Kind != model.KindTiebreak {
 			t.Errorf("expected settled handoff with published report, got %+v", hp)
 		}
 	}
@@ -436,7 +438,7 @@ func writeT1Config(t *testing.T, fx t1Fixture) {
 	cfg = strings.Replace(cfg, `wake_cmd = ["gemini-wake"]`, t1WakeCmdLine(fx, "gemini"), 1)
 	cfg = strings.Replace(cfg, `core = ["gemini", "claude"]`, `core = ["gemini", "codex", "claude"]`, 1)
 	cfg = strings.Replace(cfg, `verify = ["claude", "gemini"]`, `verify = ["codex", "claude", "gemini"]`, 1)
-	cfg += "\n[families.codex]\nmax_wip = 1\n" + t1WakeCmdLine(fx, "codex") + "\n"
+	cfg += "\n[families.codex]\nvendor = \"openai\"\nmax_wip = 1\n" + t1WakeCmdLine(fx, "codex") + "\n"
 	writeT1File(t, filepath.Join(fx.repo, "kvasir.toml"), cfg)
 	t1Git(t, fx, fx.repo, "add", "kvasir.toml")
 	t1Git(t, fx, fx.repo, "commit", "-q", "-m", "configure t1 fixture")

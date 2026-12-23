@@ -21,7 +21,7 @@ Name things after what they do. If a comparison helps, explain the mechanism fir
 | Requires a review when a change is large | `KV-07` | Small batches in lean manufacturing |
 | Lets any family stop the bus | `KV-08` | The stop cord on a production line |
 | Checks changed files against the declared scope | `KV-10`, `KV-17` | Declaring intent before acting |
-| Asks a different family to review | `KV-11`, `KV-18` | Independent inspection |
+| Gives complex changes a second review from another vendor | `KV-07`, `KV-11`, `KV-18` | Independent inspection |
 | Runs checks that are kept outside the repository | `KV-06`, `KV-19` | Holdout data in statistics |
 | Refuses to land anything that failed its checks | `KV-19` | Machines that stop on a defect |
 | Records time, tokens, size and rework for each delivery | `KV-25` | Process measurement |

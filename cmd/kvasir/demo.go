@@ -207,8 +207,8 @@ type demoProvider struct {
 
 func (d *demoProvider) run(ctx context.Context) error {
 	w := watch.New(d.b, d, 0, watch.WithMaxConcurrent(1))
-	// Two implement, delegate, verify and decision cycles. The last decision lands.
-	for range 8 {
+	// Two rounds of six ticks: implement, delegate, review, delegate, review and decide. The last decision lands.
+	for range 12 {
 		if err := w.TickOnce(ctx); err != nil {
 			return err
 		}
@@ -235,16 +235,12 @@ func (d *demoProvider) turn(ctx context.Context, ev watch.WakeEvent) error {
 	case watch.WakeReady:
 		return d.work(ctx, ev)
 	case watch.WakeDelivered:
-		id := fmt.Sprintf("V-%d", ev.Round)
-		_, err := d.b.Delegate(ctx, bus.DelegateRequest{
-			ID: model.HandoffID(id), Stm: ev.Stm, Actor: ev.Family, ParentID: &ev.HandoffID,
-			DedupeKey: model.DedupeKey(id), Kind: model.KindVerify, Capability: "core",
-			ExcludeFamilies: []model.FamilyID{"gemini"},
-			WriteScope:      []model.ScopeEntry{model.MustParseScopeEntry("tests/**")},
-			Priority:        model.Priority{DurationEst: 1},
-		})
-		return err
+		return d.delegateReview(ctx, ev, model.KindVerify, "claude")
 	case watch.WakeReviewSettled:
+		if ev.Kind == model.KindVerify {
+			fmt.Println("hello.txt is a risk path, so another vendor reviews it as well")
+			return d.delegateReview(ctx, ev, model.KindTiebreak)
+		}
 		if d.verdict == model.VerdictReject {
 			fmt.Println("Requesting rework for the missing name")
 			_, err := d.b.Rework(ctx, "H-1", ev.Family)
@@ -257,6 +253,19 @@ func (d *demoProvider) turn(ctx context.Context, ev watch.WakeEvent) error {
 		return fmt.Errorf("demo stopped at %s", ev.Type)
 	}
 	return fmt.Errorf("unexpected wake %s", ev.Type)
+}
+
+// delegateReview asks for a review of H-1. The author's family gives the first one in a
+// fresh session, and the bus keeps its vendor out of the second.
+func (d *demoProvider) delegateReview(ctx context.Context, ev watch.WakeEvent, kind model.HandoffKind, exclude ...model.FamilyID) error {
+	id := fmt.Sprintf("%s-%d", kind, ev.Round)
+	_, err := d.b.Delegate(ctx, bus.DelegateRequest{
+		ID: model.HandoffID(id), Stm: ev.Stm, Actor: ev.Family, ParentID: new(model.HandoffID("H-1")),
+		DedupeKey: model.DedupeKey(id), Kind: kind, Capability: "core", ExcludeFamilies: exclude,
+		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("tests/**")},
+		Priority:   model.Priority{DurationEst: 1},
+	})
+	return err
 }
 
 func (d *demoProvider) work(ctx context.Context, ev watch.WakeEvent) error {

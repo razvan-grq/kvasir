@@ -74,6 +74,7 @@ type Handoff struct {
 	ReadyAfterNs     int64         `json:"ready_after_ns"`
 	RenewCount       int           `json:"renew_count"`
 	Status           HandoffStatus `json:"status"`
+	Complex          bool          `json:"complex"` // reviews must come from another vendor (KV-11)
 	RequiresVerify   bool          `json:"requires_verify"`
 	Verdict          *Verdict      `json:"verdict"`
 	Findings         []Finding     `json:"findings"`
@@ -86,6 +87,10 @@ type Handoff struct {
 	Evidence         Evidence      `json:"evidence"`
 	CreatedSeq       Seq           `json:"created_seq"`
 }
+
+// NeedsSecondReview reports whether h is a complex change whose second review has not
+// been delegated yet, although the first one has (KV-11, KV-18).
+func (h Handoff) NeedsSecondReview() bool { return h.Complex && h.ChildBudget == 1 }
 
 // HandoffPotentialTuple is the 6-component KV-23 Dershowitz-Manna element in Psi(stm)
 // for a non-terminal handoff:

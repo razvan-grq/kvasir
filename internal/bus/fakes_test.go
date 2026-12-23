@@ -250,9 +250,9 @@ func defaultTestConfig() model.Config {
 			MaxUnverifiedFiles: 8,
 		},
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"claude": {MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
-			"gemini": {MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
-			"codex":  {MaxWIP: 2, WakeCmd: []string{"codex-wake"}},
+			"claude": {Vendor: "anthropic", MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
+			"gemini": {Vendor: "google", MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
+			"codex":  {Vendor: "openai", MaxWIP: 2, WakeCmd: []string{"codex-wake"}},
 		},
 		Roles: model.RolesConfig{
 			Implement: []model.FamilyID{"gemini", "claude", "codex"},

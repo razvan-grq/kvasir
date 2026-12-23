@@ -7,7 +7,7 @@ This opt-in example uses a separate clone with a local `candidate` branch. The [
 | Owner | Codex, GPT-6.3 Astra | high | One owner turn at a time |
 | Implementer | Gemini Helium via agy (`gemini-helium-high`) | high | Up to two disjoint claims |
 | Verifier | Claude Opus 5.6 | high | One fresh review at a time |
-| Optional tiebreak | Codex, GPT-6.3 Astra | xhigh | Fresh session, shares Codex capacity |
+| Second review of complex changes (`tiebreak`) | Codex, GPT-6.3 Astra | xhigh | Fresh session, shares Codex capacity |
 
 Check the signed-in model catalog before a live run, especially the Gemini ID with `agy models`. The table records requests. The CLI or account can reject a model or return a different one.
 
@@ -19,7 +19,7 @@ From the repository root with Go 1.27.5 and dependencies available, run the foll
 GOWORK=off GOTOOLCHAIN=go1.27.5 python3 scripts/test-launch-scoped.py
 ```
 
-The test puts stand-ins for all three providers and the linter in disposable directories. It exercises the real launcher, lint wrapper, watcher, Git and Go tests. It checks four independent stimuli sharing a target, normal landing, a tiebreak and a simulated lint failure on the combined patch. The failed run must leave the target unchanged and wake the owner to escalate the out-of-scope defect. None of the runs calls a model.
+The test puts stand-ins for all three providers and the linter in disposable directories. It exercises the real launcher, lint wrapper, watcher, Git and Go tests. It checks four independent stimuli sharing a target, both reviews of each change, normal landing and a simulated lint failure on the combined patch. The failed run must leave the target unchanged and wake the owner to escalate the out-of-scope defect. None of the runs calls a model.
 
 ## Prepare a separate checkout
 
@@ -85,9 +85,9 @@ Set `KVASIR_ACTIVE_STM` in the watcher's environment to the exact stimulus ID. O
 
 Include the following review policy in the owner instructions.
 
-- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. When `kvasir --json status` shows `requires_verify` as true for a delivery, delegate a Claude verification and exclude Gemini and Codex from it. Otherwise land it. The gate requires a review for changes under `risk_paths`, over 400 lines or 8 files, binary files and rework rounds. KV-07 has the full list.
-- A rejection normally goes back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
-- Use a formal tiebreak only to resolve a specific dispute after Claude's review settles. Target the original implement handoff, exclude Gemini and Claude, and use a fresh Codex session. Its settled verdict governs under KV-18. It cannot provide two independent approvals. The owner and tiebreaker share a model family and recorded decisions.
+- Delegate implementation to Gemini. Give concurrent claims disjoint scopes. When `kvasir --json status` shows `requires_verify` as true for a delivery, delegate a verification, which goes to Claude in a fresh session. When it settles, publish a `tiebreak` brief and delegate the second review, which goes to a fresh Codex session. Otherwise land the change. The gate requires both reviews for changes under `risk_paths`, over 400 lines or 8 files, binary files and rework rounds. KV-07 has the full list.
+- After a rejection by the second reviewer, send its list back to Gemini for rework. A second opinion can be advisory outside the bus, with the same revision and acceptance cases. Give the reviewer the diff before any rationale or prior verdict. Record assistance in the trial notes.
+- Target the original implement handoff with both reviews. Codex does its own review first, then reconciles it with Claude's and proposes one list of issues and fixes. Its verdict decides under KV-18. The owner and the second reviewer share a model family and recorded decisions.
 - Require the reviewer to run lint with their tests present. Integration lints the combined patch before running tests. Inspect `kvasir status` after landing even on exit 0. A recorded `failed_land_base` means the merge or checks failed. Use the evidence for rework, and never retry unchanged or bypass the gate.
 - Land only on the local candidate branch. Record the landed commit, checks and interventions. Keep the fixture setup commit out of the product branch when importing accepted changes.
 
@@ -101,11 +101,11 @@ export KVASIR_ACTIVE_STM=STM-1,STM-2,STM-3,STM-4
 
 The launcher accepts one to four distinct IDs without spaces or wildcards. Open each stimulus as Codex, publish its own source and brief, and delegate its implementation before starting the watcher. Use globally unique handoff IDs and draft names. Give the owner a separate assignment and review scope for each stimulus. Keep the write scopes disjoint, including review files. If one task needs an API or fixture from another, land the prerequisite first.
 
-The watcher can run two Gemini implementations, one Claude review and one Codex owner turn concurrently. Other work waits for capacity. Landings run one at a time. Each merges its stimulus into the current target and tests the result once, on top of everything that landed before it. Inspect each stimulus separately and confirm every expected change survives in the final target.
+The watcher can run two Gemini implementations, one Claude review and one Codex turn (as owner or second reviewer) concurrently. Other work waits for capacity. Landings run one at a time. Each merges its stimulus into the current target and tests the result once, on top of everything that landed before it. Inspect each stimulus separately and confirm every expected change survives in the final target.
 
 ## Mixed implementation and review
 
-The default configuration above still assigns the same roles to every stimulus. To vary them, set `ROUTES` in the disposable launcher copy **before pinning it**, with an implementer and a different reviewer for each active stimulus. For example, `ROUTES = {"STM-1": ("claude", "gemini"), "STM-2": ("gemini", "claude")}` swaps the roles for two independent tasks. Configure both families for both roles in the target branch, set the implementation and review tiers, and exclude all other families on each delegation. Routes only validate the selected worker. They cannot change which task the bus claims. This two-role mode has no tiebreak.
+The default configuration above still assigns the same roles to every stimulus. To vary them, set `ROUTES` in the disposable launcher copy **before pinning it**, with an implementer and a different reviewer for each active stimulus. For example, `ROUTES = {"STM-1": ("claude", "gemini"), "STM-2": ("gemini", "claude")}` swaps the roles for two independent tasks. Configure both families for both roles in the target branch, set the implementation and review tiers, and exclude all other families on each delegation. Routes only validate the selected worker. They cannot change which task the bus claims. Codex still gives the second review.
 
 Each review starts fresh. A returning Claude implementer can resume only after the first round. When Claude reports that the exact conversation is missing in the new worktree, the adapter rebuilds the session once from the published context. Inspect both attempts with `kvasir usage --identity`. An interrupted turn with a retained claim is a separate recovery decision. The offline rehearsal checks a rejection, a lost session and one rebuilt delivery using stand-ins.
 

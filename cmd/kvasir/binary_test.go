@@ -28,6 +28,7 @@ func TestBinaryDelivery(t *testing.T) {
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "verify", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "claude")
 	mustRunOK(t, base, "deliver", "--id", "V-1", "--actor", "claude", "--epoch", "1", "--commit", gitOut(t, wt, "rev-parse", "HEAD"), "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
+	approveSecondReview(t, dir, "STM-1", "H-1", "claude")
 	gitOut(t, dir, "checkout", "-q", "--detach")
 	mustRunOK(t, base, "land", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "doctor")

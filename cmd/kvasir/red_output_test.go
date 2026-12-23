@@ -54,7 +54,7 @@ func mergeInto(t *testing.T, dir, commit string) string {
 	return gitOut(t, dir, "rev-parse", "HEAD")
 }
 
-// approveRework supplies the review that every reworked slice of STM-1 needs.
+// approveRework supplies both reviews that every reworked slice of STM-1 needs.
 func approveRework(t *testing.T, base []string) {
 	t.Helper()
 	repo := base[1]
@@ -62,4 +62,5 @@ func approveRework(t *testing.T, base []string) {
 	mustRunOK(t, base, "claim", "--actor", "claude")
 	mustRunOK(t, base, "deliver", "--id", "V-2", "--actor", "claude", "--epoch", "1",
 		"--commit", gitOut(t, repo, "rev-parse", "kvasir/STM-1/H-1/e2"), "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
+	approveSecondReview(t, repo, "STM-1", "H-1", "claude")
 }

@@ -67,7 +67,7 @@ func newContFixture(t *testing.T, set contSetup) *contFixture {
 		LeaseExpiresAtNs: int64Ptr(time.Now().Add(time.Hour).UnixNano()),
 	}
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 2}}},
 		snap:     contSnapshot(h),
 		claimRet: h,
 	}

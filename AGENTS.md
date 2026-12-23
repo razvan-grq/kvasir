@@ -4,7 +4,7 @@ These rules apply to every model family working in this repository.
 
 ## Boundaries
 
-- Never read or write another family's private directory, such as `.claude/`, `.gemini/` or `.codex/` (`KV-02`). Share state only through repository files and `.kvasir/`.
+- Never read or write another vendor's private directory, such as `.claude/`, `.gemini/` or `.codex/` (`KV-02`). Share state only through repository files and `.kvasir/`.
 - Change [the protocol](spec/PROTOCOL-V2.md) only when the owner asks for it.
 - Kvasir supports macOS and Linux. Build with `CGO_ENABLED=0`.
 - Runtime dependencies are the Go standard library and one TOML parser.

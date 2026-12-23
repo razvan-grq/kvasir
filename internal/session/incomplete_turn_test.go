@@ -77,7 +77,7 @@ func TestWorkerZeroExitRequiresClaimTransition(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fb := &fakeBus{
-				cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"codex": {MaxWIP: 1}}},
+				cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"codex": {Vendor: "openai", MaxWIP: 1}}},
 				snap: bus.Snapshot{
 					Bus:      model.Bus{Mode: model.ModeCruise},
 					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "gemini", Status: model.StimulusActive}},
@@ -193,7 +193,7 @@ func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	t.Helper()
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeCruise},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
@@ -267,7 +267,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 func TestRebuildThenIncompleteTurnAndOwnerWake(t *testing.T) {
 	fam := model.FamilyID("claude")
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
 		snap: bus.Snapshot{
 			Bus:      model.Bus{Mode: model.ModeCruise},
 			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},

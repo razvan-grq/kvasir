@@ -213,7 +213,7 @@ func TestStatusAndWakeIncompleteOwnerDecisionBlocker(t *testing.T) {
 		"diagnostics",
 		"verdict=reject",
 		"findings=[F-01]",
-		"kvasir rework --id H-0001 --actor gemini",
+		"delegate second review: kvasir delegate --stm STM-0776 --id <tiebreak-id>",
 	} {
 		if !strings.Contains(humanOut, want) {
 			t.Fatalf("human status missing %q:\n%s", want, humanOut)
@@ -278,8 +278,8 @@ func assertOwnerReviewBlockerCorrelation(t *testing.T, bl blockerDetail) {
 	if bl.Decision != "triggering rework" || bl.Diagnostic == "" {
 		t.Fatalf("expected decision and diagnostic path on blocker, got %+v", bl)
 	}
-	if !strings.Contains(bl.NextAction, "kvasir rework --id H-0001 --actor gemini") {
-		t.Fatalf("expected rework safe next action, got %q", bl.NextAction)
+	if !strings.Contains(bl.NextAction, "--kind tiebreak --cap core --parent H-0001") {
+		t.Fatalf("expected the second review as next action, got %q", bl.NextAction)
 	}
 }
 

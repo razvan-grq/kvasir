@@ -87,7 +87,7 @@ func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
 	t.Logf("H-0001: status=%s requires_verify=%v round=%d commit=%v", snap.Handoffs[0].Status, snap.Handoffs[0].RequiresVerify, snap.Handoffs[0].Round, snap.Handoffs[0].DeliveredCommit)
 	cfg := model.Config{
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"gemini": {MaxWIP: 1, WakeCmd: []string{bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", noop}},
+			"gemini": {Vendor: "google", MaxWIP: 1, WakeCmd: []string{bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", noop}},
 		},
 	}
 	// Tick 1 while H-0002 is still claimed: a legitimate idle delivered wake exits 0.

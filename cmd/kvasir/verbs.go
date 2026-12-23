@@ -50,11 +50,12 @@ func cmdDelegate(ctx context.Context, opts globalOpts, args []string) int {
 		fs.StringVar((*string)(&req.Kind), "kind", "implement", "implement | verify | tiebreak")
 		fs.StringVar((*string)(&req.Capability), "cap", "core", "capability tag")
 		fs.StringVar(&prefer, "prefer", "", "preferred family ID")
-		fs.StringVar(&excludes, "exclude", "", "comma-separated excluded family IDs")
+		fs.StringVar(&excludes, "exclude", "", "comma-separated family IDs to exclude; the second review of a complex change also excludes the author's vendor")
 		fs.StringVar(&writes, "write", "", "comma-separated write_scope entries")
 		fs.StringVar(&reads, "read", "", "comma-separated read_scope entries")
 		fs.IntVar(&req.Priority.CostOfDelay, "cod", 10, "WSJF cost_of_delay (>= 0)")
 		fs.IntVar(&req.Priority.DurationEst, "dur", 1, "WSJF duration_est (>= 1)")
+		fs.BoolVar(&req.Complex, "complex", false, "implement only: require two reviews, the second from another vendor, even if no trigger fires")
 		fs.IntVar(&req.MaxRounds, "max-rounds", 0, "max_rounds (0 = config default)")
 	}) {
 		return bus.ExitUsage
@@ -193,7 +194,7 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 	if err != nil {
 		return p.fail(err, "")
 	}
-	return p.ok(h, fmt.Sprintf("delivered %s (status=%s, requires_verify=%v)", h.ID, h.Status, h.RequiresVerify),
+	return p.ok(h, fmt.Sprintf("delivered %s (status=%s, requires_verify=%v, complex=%v)", h.ID, h.Status, h.RequiresVerify, h.Complex),
 		"kvasir status")
 }
 

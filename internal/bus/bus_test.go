@@ -79,7 +79,16 @@ func TestEndToEndReviewAndLand(t *testing.T) {
 		t.Fatalf("idempotent delegate got (%+v, %v), want %s", dup.ID, err, h.ID)
 	}
 	deliverAndVerifyRiskSlice(t, b, git)
-	requireLanded(t, b, git, "c1", "vc1")
+	if _, err := b.Land(ctx, "STM-1", "claude"); bus.ExitCodeOf(err) != bus.ExitConflict {
+		t.Fatalf("expected conflict landing a risk slice after one review, got %v", err)
+	}
+	second := reviewRequest(model.KindTiebreak)
+	second.Actor = "claude"
+	if _, err := b.Delegate(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	settleReview(t, b, git, "codex", model.VerdictApprove)
+	requireLanded(t, b, git, "c1", "vc1", "review-codex")
 	assertValidTrace(t, dir)
 }
 

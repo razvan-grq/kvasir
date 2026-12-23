@@ -107,8 +107,8 @@ func openProbeBus(t *testing.T) (*Bus, *probeClock, *probeGit) {
 			MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
 		},
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"claude": {MaxWIP: 2, WakeCmd: []string{"c"}},
-			"gemini": {MaxWIP: 2, WakeCmd: []string{"g"}},
+			"claude": {Vendor: "anthropic", MaxWIP: 2, WakeCmd: []string{"c"}},
+			"gemini": {Vendor: "google", MaxWIP: 2, WakeCmd: []string{"g"}},
 		},
 		Roles: model.RolesConfig{
 			Implement: []model.FamilyID{"gemini", "claude"},

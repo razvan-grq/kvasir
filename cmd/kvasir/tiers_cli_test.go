@@ -91,7 +91,7 @@ func setupTierFixture(t *testing.T) (bin, repo string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := strings.Replace(string(raw), "[families.gemini]\n", "[families.gemini]\nwake_tier = 3\n", 1) +
+	cfg := strings.Replace(string(raw), "[families.gemini]\nvendor = \"google\"\n", "[families.gemini]\nvendor = \"google\"\nwake_tier = 3\n", 1) +
 		"\n[families.gemini.tiers]\n1 = { model = \"g-small\" }\n3 = { model = \"g-large\", effort = \"high\" }\n" +
 		"\n[roles.tiers]\nimplement = 1\n"
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {

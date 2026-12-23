@@ -3,13 +3,13 @@ set -euo pipefail
 
 # Kvasir Protocol v0.2.0 — Formal Verification Suite (Step 2)
 # 1. Checks SHA-256 sync against spec/PROTOCOL-V2.md (0.2.0) + SANY syntax/semantics
-# 2. Runs 5 pairwise exhaustive Safety + Omega termination suites and 2 parallel-stimuli suites (must PASS)
-# 3. Runs 4 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 8/8 must PASS)
-# 4. Verifies 27 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
+# 2. Runs 6 pairwise exhaustive Safety + Omega termination suites and 2 parallel-stimuli suites (must PASS)
+# 3. Runs 5 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 10/10 must PASS)
+# 4. Verifies 29 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (5 safety + 2 parallel + 8 liveness + 27 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (5 safety + 2 parallel + 27 mutations, skips liveness)
+#   bash spec/tla/verify.sh            # full suite (6 safety + 2 parallel + 10 liveness + 29 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (6 safety + 2 parallel + 29 mutations, skips liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
@@ -17,7 +17,7 @@ JAR="$TLA_DIR/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
 PARALLEL_SPEC="$TLA_DIR/KvasirParallel.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
-EXPECTED_PROTO_SHA256="c2601b2e09c96c9fd370415091c9307ec97603144bfe7484a4344914cca8cde3"
+EXPECTED_PROTO_SHA256="9aa4e3d58e66ec66dcc332f38820c59fbceb3b7de20c6e3c2178b6b51239e071"
 MODE="${1:-full}"
 TLC_TIMEOUT_SEC="${TLC_TIMEOUT_SEC:-900}"
 
@@ -224,40 +224,42 @@ PY
 }
 
 echo ""
-echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (5/5, then 2/2 parallel must PASS) ==="
+echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (6/6, then 2/2 parallel must PASS) ==="
 run_expect_pass "Rework after another landing and reset lease preservation" "$TLA_DIR/baselines/KvasirSafetyRebase.cfg"
 run_expect_pass "3-Family Reviews/Tiebreak x Halt/Strict x Drain x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafety.cfg"
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Override x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafetyRework.cfg"
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Tiebreak x Halt/Strict" "$TLA_DIR/baselines/KvasirSafetyReworkHalt.cfg"
-run_expect_pass "2-Family Verifier Wrap (SR-07) x Rework x Empty Deliver x Drain x Crash" "$TLA_DIR/baselines/KvasirSafetyTwoFamilyWrap.cfg"
+run_expect_pass "2-Family Verifier Wrap (SR-07) x Rework x Empty Deliver x Crash" "$TLA_DIR/baselines/KvasirSafetyTwoFamilyWrap.cfg"
+run_expect_pass "Two Families Share a Vendor x Simple Changes Reviewed by Any Family x Rework" "$TLA_DIR/baselines/KvasirSafetyVendor.cfg"
 run_expect_pass "4 Parallel Stimuli x Any Order x Failed Runs x Outside Push" "$TLA_DIR/baselines/ParallelSafety.cfg"
 run_expect_pass "3 Parallel Stimuli x One Worker: Every Stimulus Ends" "$TLA_DIR/baselines/ParallelProgress.cfg"
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "=== [3/4] Baseline Temporal Liveness KV-24 L1 & L2: Strategy (Spec, 4/4) + Literal KV-24 (SpecLiteral, 4/4, TR-26) ==="
+  echo "=== [3/4] Baseline Temporal Liveness KV-24 L1 & L2: Strategy (Spec, 5/5) + Literal KV-24 (SpecLiteral, 5/5, TR-26) ==="
   while IFS='|' read -r cfg label; do
     run_expect_pass "L1 & L2 [Spec]: $label" "$TLA_DIR/baselines/$cfg.cfg"
     run_expect_pass_literal_liveness "L1 & L2: $label" "$TLA_DIR/baselines/$cfg.cfg"
   done <<'SUITES'
 KvasirLiveness|Lease, Renewal Cap, Wrap, Halt/Resume, Drain, Crash & Reviews
-KvasirLivenessRework|Multi-Round Rework, Reviews, Halt/Resume & Outside Push
+KvasirLivenessRework|Multi-Round Rework, Reviews & Halt/Resume
 KvasirLivenessTiebreak|3-Family Verify, Tiebreak, Override & Mid-Commit Crashes
 KvasirLivenessLandCrash|Failed Land, pending_head Crash Recovery & Empty Deliver (TR-21)
+KvasirLivenessVendor|Two Families Share a Vendor, Simple Changes Reviewed by Any Family
 SUITES
 else
   echo "=== [3/4] Skipping Liveness (--quick) ==="
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (27/27 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (29/29 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (5 SAFETY + 2 PARALLEL + 4 STRATEGY LIVENESS + 4 LITERAL LIVENESS) AND MUTATION CONTROLS (27/27 + 27/27 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (6 SAFETY + 2 PARALLEL + 5 STRATEGY LIVENESS + 5 LITERAL LIVENESS) AND MUTATION CONTROLS (29/29 + 29/29 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (5/5 + 2/2 PARALLEL) AND MUTATION CONTROLS (27/27 + 27/27 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (6/6 + 2/2 PARALLEL) AND MUTATION CONTROLS (29/29 + 29/29 TOGGLE-OFF) VERIFIED."
 fi

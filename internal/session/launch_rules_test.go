@@ -62,7 +62,7 @@ func TestValidateFamilyLaunchAppliesOverride(t *testing.T) {
 func TestReadyWakeRejectsInvalidLaunchBeforeClaim(t *testing.T) {
 	fb := &fakeBus{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
-			"claude": {MaxWIP: 1, Tiers: map[string]model.TierConfig{"3": {Model: "opus", Effort: "hgih"}}},
+			"claude": {Vendor: "anthropic", MaxWIP: 1, Tiers: map[string]model.TierConfig{"3": {Model: "opus", Effort: "hgih"}}},
 		}},
 		claimRet: model.Handoff{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 1},
 	}

@@ -63,6 +63,21 @@ func TestReviewGateKV18TruthTable(t *testing.T) {
 	if !model.ReviewGateSatisfied(impl, []model.Handoff{appVerify, dlqTB}) {
 		t.Fatal("dlq tiebreak must fall back to settled approving verify")
 	}
+
+	// 6. A complex change needs its settled tiebreak, whatever the verify says.
+	impl.Complex = true
+	for name, tc := range map[string]struct {
+		reviews []model.Handoff
+		want    bool
+	}{
+		"approving verify alone": {[]model.Handoff{appVerify}, false},
+		"tiebreak in dlq":        {[]model.Handoff{appVerify, dlqTB}, false},
+		"approving tiebreak":     {[]model.Handoff{rejVerify, reproApproveTB}, true},
+	} {
+		if got := model.ReviewGateSatisfied(impl, tc.reviews); got != tc.want {
+			t.Errorf("complex change with %s: gate satisfied = %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 func makeReview(
@@ -91,11 +106,11 @@ func makeReview(
 	}
 }
 
-func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
-	t.Parallel()
+// specConfig returns the example configuration in PROTOCOL-V2.md §2.
+func specConfig() model.Config {
 	tp1, _ := model.ParseTestPathPattern("**/*_test.go")
 	tp2, _ := model.ParseTestPathPattern("tests/**")
-	cfg := model.Config{
+	return model.Config{
 		TargetBranch:   "main",
 		IntegrationCmd: []string{"go", "test", "./..."},
 		RiskPaths:      []model.ScopeEntry{model.MustParseScopeEntry("internal/bus/**")},
@@ -115,8 +130,8 @@ func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
 		},
 		Gate: sampleGateConfig(),
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"claude": {MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
-			"gemini": {MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
+			"claude": {Vendor: "anthropic", MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
+			"gemini": {Vendor: "google", MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
 		},
 		Roles: model.RolesConfig{
 			Implement: []model.FamilyID{"gemini", "claude"},
@@ -124,15 +139,13 @@ func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
 			Tiebreak:  []model.FamilyID{"claude", "gemini"},
 		},
 	}
+}
+
+func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
+	t.Parallel()
+	cfg := specConfig()
 	if err := cfg.Validate("main"); err != nil {
 		t.Fatalf("valid spec §2 config failed: %v", err)
-	}
-
-	// KV-06: non-empty risk_paths requires >= 2 families in every verify list.
-	bad := cfg
-	bad.Roles.Verify = []model.FamilyID{"claude"}
-	if err := bad.Validate("main"); err == nil {
-		t.Fatal("expected single-family verify list with non-empty risk_paths to fail KV-06")
 	}
 
 	// KV-12 exact integer WSJF comparison (3/2 > 4/3; 6/4 == 3/2).
@@ -155,6 +168,44 @@ func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
 		hRenewed.PotentialTuple(3, 3, 16).Compare(hClaimed.PotentialTuple(3, 3, 16)) >= 0 ||
 		hDelivered.PotentialTuple(3, 3, 16).Compare(hRenewed.PotentialTuple(3, 3, 16)) >= 0 {
 		t.Fatal("KV-23 potential tuple failed to strictly decrease across ready -> claimed -> renewed -> delivered")
+	}
+}
+
+func TestConfigFamiliesAndReviewers(t *testing.T) {
+	t.Parallel()
+	type families = map[model.FamilyID]model.FamilyConfig
+	set := func(id model.FamilyID, mutate func(*model.FamilyConfig)) func(*model.Config) {
+		return func(c *model.Config) {
+			fam := c.Families[id]
+			mutate(&fam)
+			c.Families[id] = fam
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate  func(*model.Config)
+		wantErr string // empty means valid
+	}{
+		"no launch command":              {set("claude", func(f *model.FamilyConfig) { f.WakeCmd = nil }), ""},
+		"empty launch program":           {set("claude", func(f *model.FamilyConfig) { f.WakeCmd = []string{""} }), "families.claude.wake_cmd"},
+		"vendor missing":                 {set("claude", func(f *model.FamilyConfig) { f.Vendor = "" }), "families.claude.vendor is missing"},
+		"vendor not lowercase":           {set("claude", func(f *model.FamilyConfig) { f.Vendor = "Anthropic" }), "lowercase"},
+		"no families":                    {func(c *model.Config) { c.Families = families{} }, "unregistered family"},
+		"two names for one vendor":       {set("gemini", func(f *model.FamilyConfig) { f.Vendor = "anthropic" }), "share its vendor"},
+		"only the author reviews second": {func(c *model.Config) { c.Roles.Tiebreak = []model.FamilyID{"claude"} }, `by "claude"`},
+		"only the author reviews first":  {func(c *model.Config) { c.Roles.Verify = []model.FamilyID{"claude"} }, ""},
+		"one second reviewer from another vendor": {func(c *model.Config) {
+			c.Roles.Implement, c.Roles.Tiebreak = []model.FamilyID{"gemini"}, []model.FamilyID{"claude"}
+		}, ""},
+		"capability without another vendor": {func(c *model.Config) {
+			c.Capabilities = map[model.Capability]model.CapabilityConfig{"ui": {Tiebreak: []model.FamilyID{"gemini"}}}
+		}, "capabilities.ui"},
+	} {
+		cfg := specConfig()
+		tc.mutate(&cfg)
+		err := cfg.Validate("main")
+		if (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: got %v, want an error with %q", name, err, tc.wantErr)
+		}
 	}
 }
 

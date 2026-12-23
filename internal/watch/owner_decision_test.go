@@ -23,7 +23,7 @@ func rejectedReviewFixture() (*fakeStore, *structuredFake, *fakeClock) {
 	fs := &fakeStore{
 		cfg: model.Config{
 			Families: map[model.FamilyID]model.FamilyConfig{
-				"gemini": {MaxWIP: 1, WakeCmd: []string{"wake-gemini"}},
+				"gemini": {Vendor: "google", MaxWIP: 1, WakeCmd: []string{"wake-gemini"}},
 			},
 		},
 		snap: bus.Snapshot{

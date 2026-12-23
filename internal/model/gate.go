@@ -43,11 +43,13 @@ func CountOpenHighFindings(findings []Finding) int {
 	return n
 }
 
-// GateConfig holds the [gate] size limits from kvasir.toml (KV-06, KV-07).
-// Zero files means that every change needs a review.
+// GateConfig holds [gate] from kvasir.toml (KV-06, KV-07).
+// Zero files means that every change is complex. ReviewSmall also requires a review of
+// simple changes, which any family can give.
 type GateConfig struct {
-	MaxUnverifiedLOC   int `json:"max_unverified_loc" toml:"max_unverified_loc"`
-	MaxUnverifiedFiles int `json:"max_unverified_files" toml:"max_unverified_files"`
+	MaxUnverifiedLOC   int  `json:"max_unverified_loc" toml:"max_unverified_loc"`
+	MaxUnverifiedFiles int  `json:"max_unverified_files" toml:"max_unverified_files"`
+	ReviewSmall        bool `json:"review_small,omitzero" toml:"review_small"`
 }
 
 // Validate enforces KV-06 gate configuration bounds.
@@ -69,8 +71,8 @@ type GateInput struct {
 	OverlapsRiskPaths bool
 }
 
-// RequiresReview reports whether an implementation needs a review from another family (KV-07).
-func (g GateConfig) RequiresReview(in GateInput) bool {
+// IsComplex reports whether an implementation needs a review from another vendor (KV-07).
+func (g GateConfig) IsComplex(in GateInput) bool {
 	if in.HasBinary || in.TouchesKvasirTOML || in.OverlapsRiskPaths {
 		return true
 	}

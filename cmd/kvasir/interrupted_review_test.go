@@ -201,7 +201,7 @@ func writeT1RecoveryConfig(t *testing.T, fx t1Fixture) {
 	cfg = strings.Replace(cfg, `wake_cmd = ["gemini-wake"]`, t1WakeCmdLine(fx, "gemini"), 1)
 	cfg = strings.Replace(cfg, `core = ["gemini", "claude"]`, `core = ["gemini", "codex", "claude"]`, 1)
 	cfg = strings.Replace(cfg, `verify = ["claude", "gemini"]`, `verify = ["codex", "claude", "gemini"]`, 1)
-	cfg += "\n[families.codex]\nmax_wip = 1\n" + t1WakeCmdLine(fx, "codex") + "\n"
+	cfg += "\n[families.codex]\nvendor = \"openai\"\nmax_wip = 1\n" + t1WakeCmdLine(fx, "codex") + "\n"
 	writeT1File(t, filepath.Join(fx.repo, "kvasir.toml"), cfg)
 	t1Git(t, fx, fx.repo, "add", "kvasir.toml")
 	t1Git(t, fx, fx.repo, "commit", "-q", "-m", "configure t1 recovery fixture")

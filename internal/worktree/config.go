@@ -168,19 +168,22 @@ drain_trigger_reoffers = 6
 
 [gate]
 max_unverified_loc = 400
-max_unverified_files = 8 # 0 = review every change
+max_unverified_files = 8 # 0 = every change gets both reviews
+review_small = false # true = review smaller changes too, by any family
 
 [families.claude]
+vendor = "anthropic" # who makes the model
 max_wip = 2
 wake_cmd = ["claude-wake"]
 
 [families.gemini]
+vendor = "google"
 max_wip = 2
 wake_cmd = ["gemini-wake"]
 
 [roles]
 implement = ["gemini", "claude"]
-verify = ["claude", "gemini"]
-tiebreak = ["claude", "gemini"]
+verify = ["claude", "gemini"] # first review
+tiebreak = ["claude", "gemini"] # second review of a complex change, by another vendor
 `, targetBranch)
 }

@@ -190,7 +190,7 @@ func newInternalWatchFixture(t *testing.T, script string, maxRetries int) (*inte
 	rej := model.VerdictReject
 	fs := &internalFakeStore{
 		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
-			"gemini": {MaxWIP: 1, WakeCmd: []string{"/bin/sh", "-c", script}},
+			"gemini": {Vendor: "google", MaxWIP: 1, WakeCmd: []string{"/bin/sh", "-c", script}},
 		}},
 		snap: bus.Snapshot{
 			Bus:     model.Bus{Seq: 14, Mode: model.ModeCruise},

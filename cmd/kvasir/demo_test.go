@@ -111,7 +111,7 @@ func requireDemoCancelled(t *testing.T, code int, out []byte) {
 // The trace records verdicts. The handoffs identify the commits backing them.
 func requireDemoEvidence(t *testing.T, dir string) {
 	t.Helper()
-	for _, id := range []string{"H-1", "V-1", "V-2"} {
+	for _, id := range []string{"H-1", "verify-1", "tiebreak-1", "verify-2", "tiebreak-2"} {
 		data, err := os.ReadFile(filepath.Join(dir, "handoffs", id+".json"))
 		if err != nil {
 			t.Fatal(err)

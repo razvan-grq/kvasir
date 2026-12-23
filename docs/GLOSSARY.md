@@ -4,16 +4,17 @@ Plain meanings for the terms used in the [protocol](../spec/PROTOCOL-V2.md) and 
 
 ## In short
 
-You give a request to one AI family. That request is a **stimulus**, and the family becomes its **owner**. The owner writes the work as a **handoff**. A family **claims** it, works in its own copy of the repository and **delivers** a commit. Risky or large changes get a review from another family. Then the owner **lands** the commit: Kvasir merges it, runs the checks and moves the target branch only if they pass.
+You give a request to one AI family. That request is a **stimulus**, and the family becomes its **owner**. The owner writes the work as a **handoff**. A family **claims** it, works in its own copy of the repository and **delivers** a commit. Risky or large changes get a review from another vendor's model. Then the owner **lands** the commit: Kvasir merges it, runs the checks and moves the target branch only if they pass.
 
 ## Work and people
 
-- **Family:** one AI vendor and its tools, such as `claude`, `gemini` or `codex`. Families do not read each other's private folders (`KV-02`).
+- **Family:** a named participant that owns, implements or reviews work, such as `claude`, `gemini` or `codex`. Two families can use the same vendor, for example one that Kvasir launches and one that you run yourself.
+- **Vendor:** who makes a family's model, such as `anthropic` or `openai`. You declare it in `kvasir.toml`, and Kvasir does not check it. A complex change needs its second review from another vendor (`KV-11`). Vendors do not read each other's private folders (`KV-02`).
 - **Tiers 1 / 2 / 3:** cost and effort levels inside a family. Tier 1 is fast and cheap, tier 2 does everyday building, and tier 3 handles hard problems. `kvasir.toml` names the model and effort for each (see [the playbook](WORKER-PLAYBOOK.md#model-and-effort-per-tier)).
 - **Stimulus:** a request that starts work, such as a prompt, a failed build or a bug report. Its ID looks like `STM-0001`.
 - **Stimulus owner:** the family that opened the stimulus. Only the owner can assign its work, ask for rework or land it (`KV-01`).
 - **Slice:** one bounded change with a declared list of files. Each stimulus has exactly one (`KV-11`).
-- **Handoff:** the record of one task. Its `kind` is `implement`, `verify` (a review) or `tiebreak` (a third opinion).
+- **Handoff:** the record of one task. Its `kind` is `implement`, `verify` (the first review) or `tiebreak` (the second, which decides).
 - **Capability:** a label for a type of work. `kvasir.toml` lists which families may take it and in what order (`KV-12`).
 - **Bus:** the shared state in `.kvasir/`, which every family reads and changes through the `kvasir` command.
 - **Watcher:** `kvasir watch`. It wakes a family when there is work for it and does not use a model itself.
@@ -51,7 +52,8 @@ You give a request to one AI family. That request is a **stimulus**, and the fam
 - **Write scope and read scope:** the files a task may change, and the files it relies on. The bus refuses a delivery that changed anything outside the write scope (`KV-10`, `KV-17`).
 - **Evidence:** how a worker knows that something is true. `fidelity` says how real the check was, and `permanence` says what keeps it true (`KV-09`).
 - **Finding:** a problem reported with a delivery or review, marked `low`, `medium` or `high`.
-- **Gate:** the rule that decides whether a delivery needs a review. See [when a second family must review](FORMAL-MODEL.md#when-a-second-family-must-review).
+- **Complex and simple changes:** a change is complex when it hits any review trigger, such as a risk path or a size limit, or when its owner says so (`KV-07`). Everything else is simple.
+- **Gate:** the rule that decides whether a delivery needs a review and who can give it. See [who must review a change](FORMAL-MODEL.md#who-must-review-a-change).
 - **Rework:** the owner sends a delivery back for another round.
 - **Land:** merge the change onto the current target, run the checks and publish exactly the commit that passed (`KV-19`).
 - **Settled, escalated:** the two ways a stimulus ends. It landed, or it needs a person.

@@ -80,8 +80,8 @@ func sampleConfig() model.Config {
 		NotifyCmd:    []string{"notify"},
 		Limits:       model.LimitsConfig{WakeGraceS: 15},
 		Families: map[model.FamilyID]model.FamilyConfig{
-			"gemini": {MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
-			"claude": {MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
+			"gemini": {Vendor: "google", MaxWIP: 2, WakeCmd: []string{"gemini-wake"}},
+			"claude": {Vendor: "anthropic", MaxWIP: 2, WakeCmd: []string{"claude-wake"}},
 		},
 		Roles: model.RolesConfig{
 			Implement: []model.FamilyID{"gemini", "claude"},
@@ -146,7 +146,7 @@ func TestWatcherPassesOverFamilyWithoutWakeCmd(t *testing.T) {
 	clk := &fakeClock{}
 	clk.now.Store(100 * 1e9)
 	cfg := sampleConfig()
-	cfg.Families["session"] = model.FamilyConfig{MaxWIP: 1}
+	cfg.Families["session"] = model.FamilyConfig{Vendor: "anthropic", MaxWIP: 1}
 	cfg.Roles.Implement = []model.FamilyID{"session", "gemini"}
 	fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
 		Bus: model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},

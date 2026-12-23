@@ -45,6 +45,7 @@ func TestReviewerReofferAfterUnpublishedReview(t *testing.T) {
 				assertT1RejectionBlocksLand(t, ir)
 				return
 			}
+			approveSecondReview(t, ir.fx.repo, t1StmID, t1ImplID, "claude")
 			t1Git(t, ir.fx, ir.fx.repo, "checkout", "-q", "--detach")
 			t1MustRunOK(t, ir.fx, "land", "--stm", t1StmID, "--actor", "claude")
 		})

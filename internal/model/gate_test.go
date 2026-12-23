@@ -27,7 +27,7 @@ func TestReviewGateTriggers(t *testing.T) {
 		{"binary file", func(_ *model.GateConfig, in *model.GateInput) { in.HasBinary = true }, true},
 		{"too many lines", func(_ *model.GateConfig, in *model.GateInput) { in.SliceLOC = 401 }, true},
 		{"too many files", func(_ *model.GateConfig, in *model.GateInput) { in.SliceFiles = 9 }, true},
-		{"zero files reviews every change", func(g *model.GateConfig, in *model.GateInput) {
+		{"zero files makes every change complex", func(g *model.GateConfig, in *model.GateInput) {
 			g.MaxUnverifiedFiles, in.SliceLOC, in.SliceFiles = 0, 0, 1
 		}, true},
 	}
@@ -38,8 +38,8 @@ func TestReviewGateTriggers(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("%s: Validate() = %v", tc.name, err)
 		}
-		if got := cfg.RequiresReview(in); got != tc.want {
-			t.Errorf("%s: RequiresReview = %v, want %v", tc.name, got, tc.want)
+		if got := cfg.IsComplex(in); got != tc.want {
+			t.Errorf("%s: IsComplex = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

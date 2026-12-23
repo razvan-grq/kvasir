@@ -24,7 +24,7 @@ The [TLA+ model](../spec/tla/) checks these for small configurations.
 
 ### Why a stimulus always ends
 
-A stimulus has one implementation task. That task has a fixed number of rounds. Each round allows at most one review and one tiebreak. Each task can be offered again only a few times, and each claim can be renewed only a few times.
+A stimulus has one implementation task. That task has a fixed number of rounds. Each round allows at most two reviews. Each task can be offered again only a few times, and each claim can be renewed only a few times.
 
 Compare these counters like the digits of an odometer that only runs down. A new round resets the smaller counters, but the number of rounds left has dropped. Every step moves the odometer down, so it must reach the end.
 
@@ -41,18 +41,42 @@ One list from weak to strong did not work. A manual check on a live server and a
 
 A delivery must meet the minimum on both scales. When two requirements apply, the stricter value on each scale counts.
 
-A reproduced failure also outweighs an opinion. If a reviewer rejects with a reproduced failure, a tiebreak based only on reading cannot overrule it (`KV-18`).
+A reproduced failure also outweighs an opinion. If a reviewer rejects with a reproduced failure, a second review based only on reading cannot overrule it (`KV-18`).
 
-## When a second family must review
+## Who must review a change
 
-In `cruise` mode, any one of these triggers a review (`KV-07`):
+Kvasir calls a change **complex** if any one of these is true (`KV-07`):
 
-- the change touches `kvasir.toml` or a path in `risk_paths`
+- it touches `kvasir.toml` or a path in `risk_paths`
 - it contains a binary file
 - it is a rework round
 - it exceeds the line or file limit
+- the bus is not in `cruise` mode
+- the owner marked it with `kvasir delegate --complex`
 
-`strict` mode reviews every implementation. So does `max_unverified_files = 0` in `kvasir.toml`, for any delivery that changes a file.
+| Change | Reviews needed to land |
+|---|---|
+| Complex | Two. The second comes from another vendor and decides |
+| Simple, with `review_small = true` | One, from any family, including the author's |
+| Simple | None. You can still ask for one |
+
+With `max_unverified_files = 0`, every delivery that changes a file is complex.
+
+A complex change is reviewed in this order (`KV-11`, `KV-18`):
+
+1. **First review** (`--kind verify`). Any family in `verify` gives it, in a fresh session. The author's family can, so Claude can review what Claude wrote.
+2. **Second review** (`--kind tiebreak`). A family of another vendor does its own review first. It then opens the first report, checks each finding and publishes one list of issues with proposed fixes. Its verdict decides, whatever the first one was.
+3. **Decision.** The owner lands the change, or sends it back with that list. A reworked change is complex, so it gets both reviews again.
+
+The bus works out who may not give the second review. Comparing family names is not enough, because one vendor can have several families. So each family states its `vendor` in `kvasir.toml`, and the bus excludes every family that shares the author's vendor.
+
+Three limits remain:
+
+- The vendor is what you declare, not something the bus can check.
+- The bus cannot tell whether a review ran in a fresh session, or whether the second reviewer finished before reading the first report. Reviews that `kvasir watch` launches do run in fresh sessions, and their prompt asks for that order.
+- If the other vendor already gave the first review, it can give the second one too. List the author's own family first in `verify` to avoid that.
+
+An owner can mark a change as complex but not as simple, because the owner is often also its author.
 
 Reported findings do not affect this. An earlier version added them up into a running score. In recorded rounds no implementer reported a finding, so the score never added up to anything, and yes-or-no checks are easier to explain.
 

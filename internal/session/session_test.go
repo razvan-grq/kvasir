@@ -196,7 +196,7 @@ func setupAdapter(t *testing.T, fb *fakeBus, fr *fakeRunner, fam string) (*Worke
 
 func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 2}, "codex": {MaxWIP: 2}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {Vendor: "google", MaxWIP: 2}, "codex": {Vendor: "openai", MaxWIP: 2}}},
 		snap: bus.Snapshot{
 			Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{
@@ -249,7 +249,7 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 func TestReworkTierStartsNewSessionThenResumesIt(t *testing.T) {
 	fb := &fakeBus{
 		cfg: model.Config{
-			Families: map[model.FamilyID]model.FamilyConfig{"codex": {MaxWIP: 1, Tiers: map[string]model.TierConfig{
+			Families: map[model.FamilyID]model.FamilyConfig{"codex": {Vendor: "openai", MaxWIP: 1, Tiers: map[string]model.TierConfig{
 				"2": {Model: "mid"}, "3": {Model: "big"},
 			}}},
 			Roles: model.RolesConfig{Tiers: model.KindTiers{Implement: model.Tier2, Rework: model.Tier3}},
@@ -289,7 +289,7 @@ func famPtr(f model.FamilyID) *model.FamilyID { return &f }
 
 func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 	fb := &fakeBus{
-		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {MaxWIP: 2}}},
+		cfg:      model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 2}}},
 		snap:     bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "codex", Status: model.StimulusActive}}},
 		claimRet: model.Handoff{ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Capability: "core", Round: 1, ClaimEpoch: 1, BaseCommit: "c1"},
 	}

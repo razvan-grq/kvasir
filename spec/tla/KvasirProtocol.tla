@@ -14,7 +14,7 @@
 (*    (deliver, renew, release, fail, holder escalate), renewals bounded   *)
 (*    by MaxRenewals / L_max, rework lease-field clearing (L14), and       *)
 (*    explicit expire under WF(Expire)                                     *)
-(*  - Cross-family review gate: verify & tiebreak (claimed -> settled on   *)
+(*  - Review gate, by another vendor when complex (claimed -> settled on   *)
 (*    deliver; settled tiebreak decides per KV-18), reproduced-over-read   *)
 (*    override, optional reviews when ~requires_verify, and stale-round    *)
 (*    guard (KV-18)                                                        *)
@@ -35,7 +35,9 @@ CONSTANTS
     AllowDrain,                 \* BOOLEAN: enable metastable drain window
     AllowTargetDrift,           \* BOOLEAN: enable external commit on target_branch
     AllowCrashes,               \* BOOLEAN: enable mid-commit pending_head crash
-    AllowReviews,               \* BOOLEAN: enable cross-family verify / tiebreak gate
+    AllowReviews,               \* BOOLEAN: enable verify / tiebreak gate
+    SharedVendor,               \* Subset of Families with one common vendor; every other family has its own
+    ReviewSmall,                \* gate.review_small: simple deliveries need a review too, by any family
     AllowEmptyDeliver,          \* BOOLEAN: enable KV-17 empty delivery (delivered_commit == base_commit)
     CapFaultsForLiveness,       \* BOOLEAN: FALSE in safety (unbounded faults); TRUE in liveness
     \* --- Mandatory failing-mutation toggles (all FALSE in baseline) ---
@@ -60,6 +62,8 @@ CONSTANTS
     MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
     MutPublishUntested,         \* Mut25: when the target moved, publish the tested merge plus the new commits
     MutPublishFailed,           \* Mut29: publish the merge although its checks failed
+    MutVendorByName,            \* Mut30 (KV-11): exclude the author by name only, not its vendor
+    MutOneReview,               \* Mut31 (KV-18): land a complex change after its first review
     NULL                        \* TLC model value
 
 \* Fixed handoff identifier universe (one implement slot, a second only under MutSecondSlice)
@@ -73,7 +77,7 @@ AllIds == ImplIds \cup VerifyIds \cup TiebreakIds
 ReachableIds ==
     ImplIds
     \cup (IF AllowReviews THEN VerifyIds ELSE {})
-    \cup (IF AllowReviews /\ Cardinality(Families) >= 3 THEN TiebreakIds ELSE {})
+    \cup (IF AllowReviews THEN TiebreakIds ELSE {})
 
 HandoffKindOf(id) ==
     IF id[1] = "I" THEN "implement"
@@ -99,10 +103,13 @@ CommitAtom(id, r, e) ==
 \* Two capabilities on 3-family suites
 CapSet == IF Cardinality(Families) >= 3 THEN {"cap2", "cap3"} ELSE {"cap2"}
 
+VendorOf(f) == IF f \in SharedVendor THEN "shared" ELSE f
+
+\* KV-06: every ranked list holds two vendors, so a complex delivery always has a possible reviewer
 RankedSet(cap) ==
     IF cap = "cap2" THEN
         IF Cardinality(Families) <= 2 THEN Families
-        ELSE CHOOSE S \in SUBSET Families : Cardinality(S) = 2
+        ELSE CHOOSE S \in SUBSET Families : Cardinality(S) = 2 /\ Cardinality({VendorOf(f) : f \in S}) = 2
     ELSE Families
 
 VARIABLES
@@ -144,6 +151,7 @@ BlankHandoff(id) == [
     lease_fresh        |-> FALSE,
     holder_fault       |-> "none",
     renew_count        |-> 0,
+    complex            |-> FALSE,
     requires_verify    |-> FALSE,
     verdict            |-> NULL,
     fidelity           |-> "none",
@@ -163,6 +171,17 @@ UsedImplCount ==
 
 BaseEligible(id) ==
     RankedSet(h[id].cap) \ h[id].exclude_families
+
+\* KV-11 lets any family give the first review, and lets the owner exclude more. Only the suites
+\* with ReviewSmall let the author's family give it. Elsewhere the owner excludes it, to save states.
+FirstReviewExclusions(pid) == IF ReviewSmall THEN {} ELSE {h[pid].claimed_by}
+
+\* KV-11: the second review of a complex delivery excludes every family that shares the author's
+\* vendor. No other review excludes anybody. An owner can exclude more, which only removes behaviors.
+SecondReviewExclusions(pid) ==
+    IF ~h[pid].complex THEN {}
+    ELSE IF MutVendorByName THEN {h[pid].claimed_by}
+    ELSE {f \in Families : VendorOf(f) = VendorOf(h[pid].claimed_by)}
 
 \* KV-12 single definition of eligibility
 EligibleFamilies(id) ==
@@ -187,12 +206,16 @@ StrictReviewGateSatisfied(impl_id) ==
            /\ t.verdict = "approve"
            /\ ~(v_matches /\ v.verdict = "reject" /\ v.fidelity = "reproduced" /\ t.fidelity = "read")
        ELSE
+           /\ ~h[impl_id].complex
            /\ v_matches
            /\ v.verdict = "approve"
 
 \* Gate check used inside Land (weakened to ignore round/base binding only under MutAllowStaleRoundReview)
 ReviewGateSatisfied(impl_id) ==
-    IF ~MutAllowStaleRoundReview THEN
+    IF MutOneReview THEN
+        \/ StrictReviewGateSatisfied(impl_id)
+        \/ LET v == h[<<"V", impl_id[2], h[impl_id].round>>] IN v.status = "settled" /\ v.verdict = "approve"
+    ELSE IF ~MutAllowStaleRoundReview THEN
         StrictReviewGateSatisfied(impl_id)
     ELSE
         \E r_any \in 1..MaxRounds :
@@ -305,7 +328,7 @@ DelegateVerify(slot) ==
     LET pid  == <<"I", slot>>
         r    == h[pid].round
         vid  == <<"V", slot, r>>
-        excl == {h[pid].claimed_by}
+        excl == FirstReviewExclusions(pid)
     IN
     /\ AllowReviews
     /\ pending_head = NULL
@@ -336,7 +359,7 @@ DelegateTiebreak(slot) ==
         r    == h[pid].round
         vid  == <<"V", slot, r>>
         tid  == <<"T", slot, r>>
-        excl == {h[pid].claimed_by, h[vid].claimed_by}
+        excl == SecondReviewExclusions(pid)
     IN
     /\ AllowReviews
     /\ pending_head = NULL
@@ -346,6 +369,7 @@ DelegateTiebreak(slot) ==
     /\ h[pid].status = "delivered"
     /\ h[pid].failed_land_base = NULL
     /\ h[pid].child_budget = 1
+    /\ h[pid].requires_verify  \* reduction: the bus also allows a second review that gates nothing
     /\ h[vid].status = "settled"
     /\ h[vid].round = r
     /\ h[vid].base_commit = h[pid].delivered_commit
@@ -407,7 +431,7 @@ Renew(id) ==
 DeliverImplement(id, gate_fires, is_noop) ==
     LET w_base == IF h[id].delivered_commit # NULL THEN h[id].delivered_commit \cup h[id].base_commit ELSE h[id].base_commit
         cmt    == IF is_noop THEN w_base ELSE w_base \cup {CommitAtom(id, h[id].round, h[id].claim_epoch)}
-        req    == AllowReviews /\ (gate_fires \/ (bus_mode # "cruise") \/ (h[id].round > 1))
+        cplx   == AllowReviews /\ (h[id].complex \/ gate_fires \/ (bus_mode # "cruise") \/ (h[id].round > 1))
     IN
     /\ pending_head = NULL
     /\ HandoffKindOf(id) = "implement"
@@ -417,7 +441,8 @@ DeliverImplement(id, gate_fires, is_noop) ==
     /\ h' = [h EXCEPT
                 ![id].status           = "delivered",
                 ![id].delivered_commit = cmt,
-                ![id].requires_verify  = req,
+                ![id].complex          = cplx,
+                ![id].requires_verify  = cplx \/ (AllowReviews /\ ReviewSmall),
                 ![id].lease_fresh      = FALSE,
                 ![id].renew_count      = 0]
     /\ last_op' = "bus_step"
@@ -913,7 +938,7 @@ ReviewStuck(id) ==
     /\ h[<<"V", id[2], h[id].round>>].status \in {"settled", "dlq"}
     /\ (   h[id].child_budget = 0
         \/ h[<<"V", id[2], h[id].round>>].status = "dlq"
-        \/ (RankedSet(h[id].cap) \ {h[id].claimed_by, h[<<"V", id[2], h[id].round>>].claimed_by}) = {})
+        \/ (RankedSet(h[id].cap) \ SecondReviewExclusions(id)) = {})
 
 \* TR-07: In Fairness, escalate applies only when no non-escalate owner progress verb is enabled
 EscalateHandoffStuck(id) ==
@@ -1036,6 +1061,13 @@ KV18_ReviewGateSafety ==
     \A id \in ImplIds :
         (h[id].status = "settled" /\ h[id].requires_verify) => StrictReviewGateSatisfied(id)
 
+\* KV-11: the second review of a complex delivery never comes from the author's vendor
+KV11_OtherVendorReviews ==
+    \A id \in ImplIds :
+        LET t == h[<<"T", id[2], h[id].round>>]
+        IN (h[id].status \in {"delivered", "settled"} /\ h[id].complex /\ t.claimed_by # NULL) =>
+               VendorOf(t.claimed_by) # VendorOf(h[id].claimed_by)
+
 \* KV-19 (TR-03): Every settled implement handoff's final delivered_commit is on the target
 SettledWorkIntegrated ==
     \A id \in ImplIds :
@@ -1067,6 +1099,7 @@ SafetyInvariants ==
     /\ KV21_ExclusiveHolderAndWIP
     /\ KV22_EpochFence
     /\ KV18_ReviewGateSafety
+    /\ KV11_OtherVendorReviews
     /\ SettledWorkIntegrated
     /\ ReviewWorkIntegrated
     /\ KV20_SettledSoundness

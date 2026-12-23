@@ -104,6 +104,7 @@ type DelegateRequest struct {
 	ReadScope       []model.ScopeEntry
 	Priority        model.Priority
 	MaxRounds       int
+	Complex         bool // the owner knows that this implementation is complex (KV-07)
 	ClaimTTLS       int64
 	LeaseCapS       int64
 }
@@ -183,12 +184,12 @@ func (b *Bus) executeDelegate(
 	if err := validateDelegateScopes(cfg, req); err != nil {
 		return model.Handoff{}, err
 	}
-	if len(baseEligible(cfg, req.Capability, req.Kind, req.ExcludeFamilies)) == 0 {
-		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s)", req.Capability, req.Kind)
-	}
 	h, parent, err := b.buildDelegatedHandoff(ctx, state.TargetBranch, cfg, all, req)
 	if err != nil {
 		return model.Handoff{}, err
+	}
+	if len(baseEligible(cfg, h.Capability, h.Kind, h.ExcludeFamilies)) == 0 {
+		return model.Handoff{}, errConflict("KV-11", "no eligible families for (%s, %s) after excluding %v", h.Capability, h.Kind, h.ExcludeFamilies)
 	}
 	txn := newTxn()
 	if parent != nil {
@@ -246,7 +247,7 @@ func (b *Bus) buildDelegatedHandoff(
 	if req.Kind == model.KindImplement {
 		return b.initImplementHandoff(ctx, targetBranch, cfg, all, req, h)
 	}
-	return b.initReviewHandoff(req.Stm, all, req, h)
+	return b.initReviewHandoff(cfg, all, req, h)
 }
 
 func (b *Bus) initImplementHandoff(
@@ -277,12 +278,13 @@ func (b *Bus) initImplementHandoff(
 	h.BaseCommit = base
 	h.Round = 1
 	h.MaxRounds = maxR
+	h.Complex = req.Complex
 	h.ChildBudget = 2
 	return h, nil, nil
 }
 
 func (b *Bus) initReviewHandoff(
-	stmID model.StimulusID,
+	cfg model.Config,
 	all []model.Handoff,
 	req DelegateRequest,
 	h model.Handoff,
@@ -290,9 +292,12 @@ func (b *Bus) initReviewHandoff(
 	if req.ParentID == nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "%s handoff requires parent_id", req.Kind)
 	}
+	if req.Complex {
+		return model.Handoff{}, nil, errConflict("KV-11", "only an implement handoff can be marked complex")
+	}
 	parent := findHandoff(all, *req.ParentID)
-	if parent == nil || parent.Stm != stmID || parent.Kind != model.KindImplement || parent.Status != model.HandoffDelivered {
-		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q must be a delivered implement handoff in %s", *req.ParentID, stmID)
+	if parent == nil || parent.Stm != req.Stm || parent.Kind != model.KindImplement || parent.Status != model.HandoffDelivered {
+		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q must be a delivered implement handoff in %s", *req.ParentID, req.Stm)
 	}
 	if parent.FailedLandBase != nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "%s round %d failed to land, so a review cannot help; rework or escalate it", parent.ID, parent.Round)
@@ -300,10 +305,11 @@ func (b *Bus) initReviewHandoff(
 	if parent.DeliveredCommit == nil || parent.ClaimedBy == nil {
 		return model.Handoff{}, nil, errConflict("KV-11", "review parent %q missing delivered_commit or claimed_by", parent.ID)
 	}
-	if !slices.Contains(req.ExcludeFamilies, *parent.ClaimedBy) {
-		return model.Handoff{}, nil, errConflict("KV-11", "review exclude_families must include parent author %q", *parent.ClaimedBy)
+	if err := consumeChildBudget(parent, all, req.Kind); err != nil {
+		return model.Handoff{}, nil, err
 	}
-	if err := checkAndConsumeChildBudget(parent, all, req); err != nil {
+	var err error
+	if h.ExcludeFamilies, err = reviewExclusions(cfg, parent, h); err != nil {
 		return model.Handoff{}, nil, err
 	}
 	h.BaseCommit = *parent.DeliveredCommit
@@ -313,8 +319,9 @@ func (b *Bus) initReviewHandoff(
 	return h, parent, nil
 }
 
-func checkAndConsumeChildBudget(parent *model.Handoff, all []model.Handoff, req DelegateRequest) error {
-	if req.Kind == model.KindVerify {
+// consumeChildBudget spends one of the parent's two reviews.
+func consumeChildBudget(parent *model.Handoff, all []model.Handoff, kind model.HandoffKind) error {
+	if kind == model.KindVerify {
 		if parent.ChildBudget != 2 {
 			return errConflict("KV-11", "verify requires parent child_budget == 2 (got %d)", parent.ChildBudget)
 		}
@@ -324,15 +331,31 @@ func checkAndConsumeChildBudget(parent *model.Handoff, all []model.Handoff, req 
 	if parent.ChildBudget != 1 {
 		return errConflict("KV-11", "tiebreak requires parent child_budget == 1 (got %d)", parent.ChildBudget)
 	}
-	v := findSettledVerifyForParent(all, parent)
-	if v == nil || v.ClaimedBy == nil {
+	if findSettledVerifyForParent(all, parent) == nil {
 		return errConflict("KV-11", "tiebreak requires a settled verify for (%s, round %d)", parent.ID, parent.Round)
-	}
-	if !slices.Contains(req.ExcludeFamilies, *v.ClaimedBy) {
-		return errConflict("KV-11", "tiebreak exclude_families must include verify author %q", *v.ClaimedBy)
 	}
 	parent.ChildBudget = 0
 	return nil
+}
+
+// reviewExclusions returns the families that cannot give review r of parent. For the second
+// review of a complex change, that adds every family that shares the author's vendor. Names
+// alone are not enough, because one vendor can have several families.
+func reviewExclusions(cfg model.Config, parent *model.Handoff, r model.Handoff) ([]model.FamilyID, error) {
+	excluded, author := r.ExcludeFamilies, *parent.ClaimedBy
+	if !parent.Complex || r.Kind != model.KindTiebreak {
+		return excluded, nil
+	}
+	fam, ok := cfg.Families[author]
+	if !ok {
+		return nil, errConflict("KV-11", "family %q is no longer in kvasir.toml, so its vendor is unknown and nobody can give the second review", author)
+	}
+	for _, id := range cfg.FamiliesOfVendor(fam.Vendor) {
+		if !slices.Contains(excluded, id) {
+			excluded = append(excluded, id)
+		}
+	}
+	return excluded, nil
 }
 
 func validateDelegateScopes(cfg model.Config, req DelegateRequest) error {
@@ -730,7 +753,7 @@ func (b *Bus) commitDeliver(
 	}
 	h.Status = toStatus
 	if h.Kind == model.KindImplement {
-		h.RequiresVerify = cfg.Gate.RequiresReview(model.GateInput{
+		h.Complex = h.Complex || cfg.Gate.IsComplex(model.GateInput{
 			Mode:              state.Mode,
 			Round:             h.Round,
 			SliceLOC:          h.SliceLOC,
@@ -739,6 +762,7 @@ func (b *Bus) commitDeliver(
 			TouchesKvasirTOML: model.TouchesKvasirConfig(h.WriteScope, h.TouchedWrite),
 			OverlapsRiskPaths: overlapsRisk,
 		})
+		h.RequiresVerify = h.Complex || cfg.Gate.ReviewSmall
 	}
 	all, err := b.store.listHandoffs(false)
 	if err != nil {

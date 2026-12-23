@@ -227,7 +227,7 @@ func TestExecutionOwnerRebuildAndOutcomeCodes(t *testing.T) {
 	pre := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
 	sb := &seqBus{
 		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
-			"gemini": {MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-m", Effort: "medium"}}},
+			"gemini": {Vendor: "google", MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-m", Effort: "medium"}}},
 		}}, snap: pre},
 	}
 	ad, _, reg := setupAdapter(t, &sb.fakeBus, &fakeRunner{}, "gemini")
@@ -295,7 +295,7 @@ func runOwnerFailedLandLedgerCase(t *testing.T, mutate func(*bus.Snapshot), want
 	mutate(&post)
 	sb := &seqBus{
 		fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{
-			"gemini": {MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-fs-model", Effort: "high"}}},
+			"gemini": {Vendor: "google", MaxWIP: 1, Tiers: map[string]model.TierConfig{"2": {Model: "owner-fs-model", Effort: "high"}}},
 		}}},
 		snaps: []bus.Snapshot{pre, pre, post},
 	}

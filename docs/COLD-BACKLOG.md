@@ -93,7 +93,7 @@ Use manual assignments and matched tasks first. A quota failure tells us a model
 
 ### CS-13 · Graduated coordination
 
-Test internal review for routine work, independent cross-family verification for complex changes and cross-family planning plus review for high-impact work. Preserve mandatory KV-11 and KV-18 requirements.
+The first part is built: any change can be reviewed in the same family, and complex ones need a second review from another vendor (`KV-07`, `KV-11`). Still open is planning by another vendor for high-impact work, and whether today's triggers are the right line between simple and complex.
 
 - **Why wait** — Module count alone may misstate risk. A small change on a sensitive path can have broad consequences. Extra reviewers and different planning assignments need separate evidence.
 - **Trigger** — Revisit each boundary only when [Step 4C](../TODO.md#c-compare-review-strategies-at-equal-total-budget) traces and adjudicated journal results repeat across projects and hold up on new tasks. Require enough observations per risk group to bound consequential misses against the predeclared tolerance. Quantify added catches, cost and delay. Require separate matched planning trials before recommending a different planning family.
@@ -257,7 +257,7 @@ Start with two machines under one operator. A worker advertises capabilities, ac
 
 Can a team restricted to one vendor catch more defects or unblock work sooner by inviting a teammate's agents to review a change? Start with an opt-in, read-only review using [CS-17](#cs-17) for remote work and [CS-18](#cs-18) for approvals. Each principal controls their own skills, subagents, credentials and spend under applicable seat and project rules. Share only the approved brief, pinned snapshot and resulting evidence. Keep sessions private and quota separate.
 
-Run this comparison offline. Protocol 0.1.3 requires at least two registered families (KV-06) and excludes the implementing family from `verify` (KV-11). Same-family results are advisory only. Never register seats as distinct families or count these results toward required verification.
+Run this comparison offline. Every implementer needs a possible reviewer from another vendor (KV-06), and a complex change needs its second review from one (KV-11). Two people who use the same vendor can be separate families, but they must declare the same `vendor`. Neither can give the second review of the other's complex changes.
 
 For each candidate, use fresh sessions, the same neutral brief, model version, effort and total budget including subagents. Keep reviewers blind to each other's findings. Rotate participants across tasks.
 

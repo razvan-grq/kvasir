@@ -278,12 +278,12 @@ func (c linkedContinuation) setWake(t *testing.T, bin, repo string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, _, ok := strings.Cut(string(raw), "\n[families.codex]\n")
+	head, _, ok := strings.Cut(string(raw), "\n[families.codex]\nvendor = \"openai\"\n")
 	if !ok {
 		t.Fatal("missing codex family")
 	}
 	wake := t1WakeCmdLine(t1Fixture{bin: bin, repo: repo, stub: c.launcher}, "codex")
-	writeT1File(t, path, head+"\n[families.codex]\nmax_wip = 1\n"+wake+"\n")
+	writeT1File(t, path, head+"\n[families.codex]\nvendor = \"openai\"\nmax_wip = 1\n"+wake+"\n")
 	t1Git(t, fx, fx.repo, "commit", "-q", "-m", "change codex launcher", "--", "kvasir.toml")
 }
 

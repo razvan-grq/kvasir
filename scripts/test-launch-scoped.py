@@ -81,13 +81,14 @@ def fake_provider(name):
             publish("brief", stm, handoff_id=review, round=1, objective_revision=1,
                     kind="verify", assignment="Add a test for T1Ready.")
             kv("delegate", "--stm", stm, "--id", review, "--dedupe", review,
-               "--kind", "verify", "--parent", parent, "--exclude", "gemini,codex",
+               "--kind", "verify", "--parent", parent,
                "--write", f"{stm}/foo_test.go", "--actor", "codex")
-        elif wake == "review_settled" and env["KVASIR_HANDOFF_ID"] == review and env.get("TEST_TIE"):
-            publish("brief", stm, handoff_id="T-1", round=1, objective_revision=1,
-                    kind="tiebreak", assignment="Independently test T1Ready.")
-            kv("delegate", "--stm", stm, "--id", "T-1", "--dedupe", "tiebreak",
-               "--kind", "tiebreak", "--parent", parent, "--exclude", "gemini,claude",
+        elif wake == "review_settled" and env["KVASIR_HANDOFF_ID"] == review:
+            second = "T-" + stm[4:]
+            publish("brief", stm, handoff_id=second, round=1, objective_revision=1,
+                    kind="tiebreak", assignment="Independently test T1Ready, then reconcile.")
+            kv("delegate", "--stm", stm, "--id", second, "--dedupe", second,
+               "--kind", "tiebreak", "--parent", parent,
                "--write", f"{stm}/foo_test.go", "--actor", "codex")
         elif wake == "review_settled":
             # Simulate a login shell putting incompatible tools before RUN/bin.
@@ -226,7 +227,7 @@ func TestSandboxTemp(t *testing.T) {
     cfg = cfg.replace("max_unverified_files = 8", "max_unverified_files = 0")
     if rework:
         cfg = cfg.replace('implement = ["gemini"]', 'implement = ["claude"]')
-        cfg = cfg.replace('verify = ["claude", "codex"]', 'verify = ["gemini", "codex"]')
+        cfg = cfg.replace('verify = ["claude"]', 'verify = ["gemini"]')
         cfg = cfg.replace('claude-opus-5-6', 'claude-sonnet-5-6')
     Path("kvasir.toml").write_text(cfg.replace("./cmd/... ./internal/...", "./..."))
     call("git", "add", *stimuli, "temp_test.go", "go.mod", "kvasir.toml")
@@ -284,15 +285,15 @@ def check_refusals(repo):
 
 
 def check_batch(state):
-    assert len(state["Stimuli"]) == 4 and len(state["Handoffs"]) == 8
+    assert len(state["Stimuli"]) == 4 and len(state["Handoffs"]) == 12
     for stim in state["Stimuli"]:
         assert stim["owner"] == "codex" and stim["status"] == "settled"
         call("git", "merge-base", "--is-ancestor", stim["landed_commit"], "candidate")
     for h in state["Handoffs"]:
         if h["kind"] == "implement":
-            assert h["claimed_by"] == "gemini" and h["requires_verify"]
+            assert h["claimed_by"] == "gemini" and h["requires_verify"] and h["complex"]
         else:
-            assert h["kind"] == "verify" and h["claimed_by"] == "claude" and h["verdict"] == "approve"
+            assert h["claimed_by"] == {"verify": "claude", "tiebreak": "codex"}[h["kind"]] and h["verdict"] == "approve"
     for stm in BATCH:
         assert "return true" in call("git", "show", f"candidate:{stm}/foo.go")
         assert "TestT1Control" in call("git", "show", f"candidate:{stm}/foo_test.go")
@@ -308,7 +309,7 @@ def check_batch(state):
                 peak = max(active, peak)
         assert peak == limit and active == 0, (family, peak, active)
     print(kv("doctor"))
-    print("PASS: four stimuli, two concurrent implementations, four reviews, one check run each")
+    print("PASS: four stimuli, two concurrent implementations, two reviews and one check run each")
 
 
 def rehearse_interruption(run):
@@ -381,12 +382,12 @@ def rehearse(run, stimuli):
     # Keep one watcher alive to preserve its wake deduplication between sweeps.
     log = run / "watcher.log"
     final_wake = "failed_land" if os.environ.get("TEST_RED") else "review_settled"
-    final_count = 2 if os.environ.get("TEST_TIE") else len(stimuli)
+    final_count = 1 if os.environ.get("TEST_RED") else 2 * len(stimuli)
     with log.open("wb") as stream:
         watcher = subprocess.Popen(["kvasir", "watch", "--interval", "250ms", "--max-retries", "1",
                                     "--wake-timeout", "45s"], stderr=stream)
     try:
-        deadline = time.monotonic() + 55 + 15 * len(stimuli)
+        deadline = time.monotonic() + 55 + 25 * len(stimuli)
         while time.monotonic() < deadline:
             time.sleep(0.25)
             assert watcher.poll() is None
@@ -398,9 +399,8 @@ def rehearse(run, stimuli):
             if output.count(f"handled wake {final_wake} for codex") < final_count:
                 continue
             records = list((run / "repo/.kvasir/sessions/diagnostics").glob("*.json"))
-            extra = {"TEST_TIE": 2, "TEST_RED": 1}
-            expected = 4 * len(stimuli) + sum(n for name, n in extra.items() if os.environ.get(name))
-            assert len(records) == expected
+            # Three workers and three owner turns, plus one more owner turn after a failed land.
+            assert len(records) == 6 * len(stimuli) + bool(os.environ.get("TEST_RED"))
             assert all(json.loads(p.read_text())["exit_code"] == 0 for p in records)
             break
         else:
@@ -431,10 +431,7 @@ def rehearse(run, stimuli):
     by_kind = {h["kind"]: h for h in state["Handoffs"]}
     assert by_kind["implement"]["claimed_by"] == "gemini" and by_kind["implement"]["requires_verify"]
     assert by_kind["verify"]["claimed_by"] == "claude" and by_kind["verify"]["verdict"] == "approve"
-    if os.environ.get("TEST_TIE"):
-        assert by_kind["tiebreak"]["claimed_by"] == "codex" and by_kind["tiebreak"]["verdict"] == "approve"
-    else:
-        assert "tiebreak" not in by_kind
+    assert by_kind["tiebreak"]["claimed_by"] == "codex" and by_kind["tiebreak"]["verdict"] == "approve"
     print(kv("doctor"))
     print("PASS: launcher refusals, reviews and local landing", sorted(by_kind))
 
@@ -449,9 +446,9 @@ if __name__ == "__main__":
         start = Path.cwd()
         original_env = os.environ.copy()
         original_env.pop("TEST_INTERRUPT", None)
-        for stimuli, tie, red in ((BATCH, "", ""), ((STM,), "", ""), ((STM,), "yes", ""), ((STM,), "", "yes")):
+        for stimuli, red in ((BATCH, ""), ((STM,), ""), ((STM,), "yes")):
             os.environ.clear()
-            os.environ.update(original_env, TEST_TIE=tie, TEST_RED=red)
+            os.environ.update(original_env, TEST_RED=red)
             with tempfile.TemporaryDirectory(prefix="kvasir scoped ") as tmp:
                 try:
                     rehearse(Path(tmp).resolve(), stimuli)

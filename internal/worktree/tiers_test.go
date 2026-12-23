@@ -11,7 +11,7 @@ import (
 func withClaudeTiers(t *testing.T, familyLines, tiersTable string) string {
 	t.Helper()
 	base := worktree.DefaultStarterConfigTOML("main")
-	const header = "[families.claude]\n"
+	const header = "[families.claude]\nvendor = \"anthropic\" # who makes the model\n"
 	if !strings.Contains(base, header) {
 		t.Fatal("starter config lost [families.claude]")
 	}

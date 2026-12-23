@@ -153,10 +153,10 @@ func classifyDLQHandoff(stm model.Stimulus, h model.Handoff, hp *handoffProgress
 		return nil
 	}
 	if h.Kind == model.KindTiebreak && h.ParentID != nil {
-		// A DLQ tiebreak falls back to the settled verify on the delivered parent.
+		// Only a simple parent falls back to its settled verify.
 		hp.State = stateBlocked
 		hp.Blocker = "tiebreak_dlq"
-		hp.Reason = "tiebreak exhausted reoffers into dlq; parent falls back to settled verify"
+		hp.Reason = "tiebreak exhausted reoffers into dlq; a simple change falls back to its settled verify, a complex one needs rework or escalation"
 		return nil
 	}
 	hp.State = stateBlocked
@@ -658,13 +658,13 @@ func deliveredOwnerNextAction(env *inspectEnv, stm model.Stimulus, parent model.
 	if !parent.RequiresVerify || model.ReviewGateSatisfied(parent, env.snap.Handoffs) {
 		return fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
 	}
-	if gov == nil {
-		holder := deref(parent.ClaimedBy)
-		if holder != "" {
-			return fmt.Sprintf("Publish verify brief and delegate review: kvasir delegate --stm %s --id <verify-id> --dedupe <key> --kind verify --cap %s --parent %s --exclude %s --actor %s",
-				stm.ID, parent.Capability, parent.ID, holder, stm.Owner)
+	if gov == nil || parent.NeedsSecondReview() {
+		which, kind := "", model.KindVerify
+		if gov != nil {
+			which, kind = "second ", model.KindTiebreak
 		}
-		return fmt.Sprintf("Publish verify brief and delegate review for %s as owner %s", parent.ID, stm.Owner)
+		return fmt.Sprintf("Publish %s brief and delegate %sreview: kvasir delegate --stm %s --id <%s-id> --dedupe <key> --kind %s --cap %s --parent %s --actor %s",
+			kind, which, stm.ID, kind, kind, parent.Capability, parent.ID, stm.Owner)
 	}
 	if parent.Round >= parent.MaxRounds {
 		return fmt.Sprintf("Run: kvasir escalate --stm %s --id %s --actor %s", stm.ID, parent.ID, stm.Owner)

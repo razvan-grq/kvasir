@@ -12,12 +12,13 @@ func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 	return false
 }
 
-// ReviewGateSatisfied evaluates KV-18 (0.1.2) on delivered implement handoff impl:
+// ReviewGateSatisfied evaluates KV-18 on delivered implement handoff impl:
 //   - When !impl.RequiresVerify: settled reviews do not gate landing impl regardless of verdict (L5).
 //   - When impl.RequiresVerify: requires a settled governing review r (the settled tiebreak if one
 //     exists for (impl.ID, impl.Round, impl.DeliveredCommit), else the settled verify — falling back
 //     to settled verify if tiebreak terminated in dlq) with r.Verdict == "approve",
 //     and NOT (verify rejected with fidelity >= "reproduced" while tiebreak approved with fidelity == "read").
+//   - When impl.Complex: the settled verify alone is not enough. The tiebreak must have settled too.
 func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 	if !impl.RequiresVerify {
 		return true
@@ -26,6 +27,9 @@ func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 		return false
 	}
 	verify, tiebreak := findSettledReviews(impl, candidates)
+	if impl.Complex && tiebreak == nil {
+		return false
+	}
 	return isReviewApproved(verify, tiebreak)
 }
 
