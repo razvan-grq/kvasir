@@ -14,6 +14,7 @@ func TestFirstReviewIsShownForOwnFindings(t *testing.T) {
 	first := model.Handoff{
 		ID: "V-1", Stm: "STM-1", ParentID: &parent, Kind: model.KindVerify, Round: 1, ClaimEpoch: 1, Status: model.HandoffSettled,
 		BaseCommit: "c1", ClaimedBy: &claude, ClaimedAtNs: new(int64(1)), Verdict: new(model.VerdictReject), DeliveredCommit: new(model.CommitHash("r1")),
+		Questions: []model.Question{{Family: claude, Question: "is empty ok?"}},
 	}
 	second := model.Handoff{
 		ID: "T-1", Stm: "STM-1", ParentID: &parent, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1, Status: model.HandoffClaimed, BaseCommit: "c1", ClaimedBy: &codex,
@@ -32,7 +33,7 @@ func TestFirstReviewIsShownForOwnFindings(t *testing.T) {
 	}
 	own := Report{Rationale: "mine", Findings: []FindingNote{{ID: "F-1", Fix: "check for nil"}}}
 	view, err := s.ShowFirstReview(snap, second, own)
-	if err != nil || view.Verdict != model.VerdictReject || view.Family != claude || view.Report != nil || len(view.Decisions) != 1 {
+	if err != nil || view.Verdict != model.VerdictReject || view.Family != claude || view.Report != nil || len(view.Decisions) != 1 || len(view.Questions) != 1 {
 		t.Fatalf("without a report: %+v, %v", view, err)
 	}
 	r := ReportKey(first, "r1")
