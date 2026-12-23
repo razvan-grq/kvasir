@@ -131,6 +131,7 @@ type handoffProgress struct {
 	WorktreeExists      bool                `json:"worktree_exists"`
 	InspectDiff         string              `json:"inspect_diff,omitzero"`
 	RequiresVerify      bool                `json:"requires_verify"`
+	Complex             bool                `json:"complex"`
 	Verdict             string              `json:"verdict,omitzero"`
 	ReviewHandoffID     model.HandoffID     `json:"review_handoff_id,omitzero"`
 	ReviewGateSatisfied bool                `json:"review_gate_satisfied"`
@@ -702,36 +703,19 @@ func summarizeSettledProgress(env *inspectEnv, stimuli []stimulusProgress) (*act
 	return nil, next, summary
 }
 
-func allEligibleFamilies(h model.Handoff, cfg model.Config) []model.FamilyID {
-	ranked := cfg.Ranked(h.Capability, h.Kind)
-	out := make([]model.FamilyID, 0, len(ranked))
-	add := func(f model.FamilyID) {
-		if slices.Contains(h.ExcludeFamilies, f) || slices.Contains(h.TriedFamilies, f) || slices.Contains(out, f) {
-			return
-		}
-		if _, ok := cfg.Families[f]; !ok {
-			return
-		}
-		out = append(out, f)
+// nextFamily returns the family that should claim h next, as the watcher picks it: one with a
+// free slot before a busy one, and a launchable one before one that a person runs.
+func (env *inspectEnv) nextFamily(h model.Handoff) (fam model.FamilyID, busy, ok bool) {
+	all := env.cfg.Candidates(h)
+	if len(all) == 0 {
+		return "", false, false
 	}
-	if h.PreferFamily != nil && slices.Contains(ranked, *h.PreferFamily) {
-		add(*h.PreferFamily)
+	free := slices.DeleteFunc(slices.Clone(all), func(f model.FamilyID) bool { return env.wipByFamily[f] >= env.cfg.Families[f].MaxWIP })
+	if busy = len(free) == 0; busy {
+		free = all
 	}
-	for _, f := range ranked {
-		add(f)
-	}
-	return out
-}
-
-func eligibleFamiliesUnderWIP(h model.Handoff, cfg model.Config, wip map[model.FamilyID]int) []model.FamilyID {
-	all := allEligibleFamilies(h, cfg)
-	out := make([]model.FamilyID, 0, len(all))
-	for _, f := range all {
-		if wip[f] < cfg.Families[f].MaxWIP {
-			out = append(out, f)
-		}
-	}
-	return out
+	i := slices.IndexFunc(free, func(f model.FamilyID) bool { return !env.launchers[f].manual })
+	return free[max(0, i)], busy, true
 }
 
 func deref[T any](p *T) (v T) {

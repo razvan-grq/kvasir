@@ -38,6 +38,7 @@ func deriveHandoffProgress(env *inspectEnv, h model.Handoff) (handoffProgress, *
 		WorktreeExists:      wtExists,
 		InspectDiff:         diffCmd,
 		RequiresVerify:      h.RequiresVerify,
+		Complex:             h.Complex,
 		Verdict:             verdict,
 		ReviewHandoffID:     revID,
 		ReviewGateSatisfied: gateOK,
@@ -134,7 +135,7 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 		hp.Reason = "handoff terminated via escalation"
 		return nil
 	case model.HandoffDLQ:
-		return classifyDLQHandoff(stm, h, hp)
+		return classifyDLQHandoff(env, stm, h, hp)
 	case model.HandoffReady:
 		return classifyReadyHandoff(env, stm, h, hp)
 	case model.HandoffClaimed:
@@ -146,18 +147,23 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 	return nil
 }
 
-func classifyDLQHandoff(stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
+func classifyDLQHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
 	if stm.Status != model.StimulusActive {
 		hp.State = stateBlocked
 		hp.Blocker = "handoff_dlq"
 		return nil
 	}
-	if h.Kind == model.KindTiebreak && h.ParentID != nil {
-		// Only a simple parent falls back to its settled verify.
-		hp.State = stateBlocked
-		hp.Blocker = "tiebreak_dlq"
-		hp.Reason = "tiebreak exhausted reoffers into dlq; a simple change falls back to its settled verify, a complex one needs rework or escalation"
-		return nil
+	if h.Kind.IsReview() && h.ParentID != nil {
+		i := slices.IndexFunc(env.snap.Handoffs, func(p model.Handoff) bool {
+			return p.ID == *h.ParentID && p.Status == model.HandoffDelivered && p.Round == h.Round && !model.ReviewGateSatisfied(p, env.snap.Handoffs)
+		})
+		if i < 0 {
+			hp.State = stateIdle
+			hp.Reason = fmt.Sprintf("%s ran out of attempts and no longer holds anything up", h.Kind)
+			return nil
+		}
+		parent := env.snap.Handoffs[i]
+		hp.NextAction = deliveredOwnerNextAction(env, stm, parent, model.GoverningReview(parent, env.snap.Handoffs))
 	}
 	hp.State = stateBlocked
 	hp.ResponsibleFamily = stm.Owner
@@ -166,8 +172,6 @@ func classifyDLQHandoff(stm model.Stimulus, h model.Handoff, hp *handoffProgress
 	hp.Reason = fmt.Sprintf("handoff %s exhausted reoffer budget into dlq", h.ID)
 	if h.Kind == model.KindImplement {
 		hp.NextAction = fmt.Sprintf("Run: kvasir escalate --stm %s --actor %s, then open a new stimulus for the work", stm.ID, stm.Owner)
-	} else {
-		hp.NextAction = fmt.Sprintf("Decide on the reviewed slice, or run: kvasir escalate --stm %s --actor %s", stm.ID, stm.Owner)
 	}
 	return &blockerDetail{
 		Kind:       "handoff_dlq",
@@ -189,17 +193,10 @@ func classifyReadyHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 		hp.Blocker = cmp.Or(incidentBlockerName(env.snap.Bus.Mode), "invalid_config")
 		return nil
 	}
-	allElig := allEligibleFamilies(h, env.cfg)
-	if len(allElig) == 0 {
+	fam, waitingOnWIP, ok := env.nextFamily(h)
+	if !ok {
 		return markNoEligibleFamily(stm, h, hp)
 	}
-	eligNow := eligibleFamiliesUnderWIP(h, env.cfg, env.wipByFamily)
-	waitingOnWIP := len(eligNow) == 0
-	if waitingOnWIP {
-		eligNow = allElig
-	}
-	// The watcher passes over a family that it cannot launch.
-	fam := eligNow[max(0, slices.IndexFunc(eligNow, func(f model.FamilyID) bool { return !env.launchers[f].manual }))]
 	hp.ResponsibleFamily = fam
 	hp.ResponsibleRole = string(h.Kind)
 
@@ -544,9 +541,7 @@ func classifyDeliveredWithActiveReview(env *inspectEnv, activeRev model.Handoff,
 	if activeRev.ClaimedBy != nil {
 		hp.ResponsibleFamily = *activeRev.ClaimedBy
 	} else if env.cfgErr == nil {
-		if elig := allEligibleFamilies(activeRev, env.cfg); len(elig) > 0 {
-			hp.ResponsibleFamily = elig[0]
-		}
+		hp.ResponsibleFamily, _, _ = env.nextFamily(activeRev)
 	}
 	hp.ResponsibleRole = string(activeRev.Kind)
 	hp.Reason = fmt.Sprintf("waiting on active %s handoff %s (status=%s, r%d/e%d)",
@@ -658,7 +653,8 @@ func deliveredOwnerNextAction(env *inspectEnv, stm model.Stimulus, parent model.
 	if !parent.RequiresVerify || model.ReviewGateSatisfied(parent, env.snap.Handoffs) {
 		return fmt.Sprintf("Run: kvasir land --stm %s --actor %s", stm.ID, stm.Owner)
 	}
-	if gov == nil || parent.NeedsSecondReview() {
+	// A review that ran out of attempts still used its place, so it cannot be asked for again.
+	if parent.ChildBudget == 2 || (parent.NeedsSecondReview() && gov != nil) {
 		which, kind := "", model.KindVerify
 		if gov != nil {
 			which, kind = "second ", model.KindTiebreak

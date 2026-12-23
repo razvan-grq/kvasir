@@ -110,6 +110,9 @@ func writeHandoffLines(b *strings.Builder, hp *handoffProgress) {
 	if hp.ResponsibleFamily != "" {
 		fmt.Fprintf(b, " responsible=%s(%s)", hp.ResponsibleFamily, hp.ResponsibleRole)
 	}
+	if hp.Complex {
+		b.WriteString(" complex=true")
+	}
 	writeHandoffEvidenceLines(b, hp)
 }
 

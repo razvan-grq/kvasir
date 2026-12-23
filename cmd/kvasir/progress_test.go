@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -488,6 +489,58 @@ func TestStatusAsksForClaimWhenFamilyIsNotLaunched(t *testing.T) {
 	_, out, _ := runCLI(t, "--repo", repo, "--json", "doctor", "--setup")
 	if strings.Contains(out, "families.gemini.wake_cmd") {
 		t.Errorf("doctor --setup checks a launcher that does not exist: %s", out)
+	}
+}
+
+// The owner has to get a step that the bus accepts after a review ran out of attempts, and an
+// old round must not hide the current one.
+func TestStatusAfterReviewOfComplexChangeRunsOutOfAttempts(t *testing.T) {
+	t.Parallel()
+	repo := initFixtureGitRepo(t)
+	base := []string{"--repo", repo}
+	mustRunOK(t, base, "init", "--branch", "main", "--write-config")
+	cfgPath := filepath.Join(repo, "kvasir.toml")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.NewReplacer("max_reoffers = 3", "max_reoffers = 1", "base_backoff_s = 5", "base_backoff_s = 1",
+		`"claude-wake"`, `"true"`, `"gemini-wake"`, `"true"`).Replace(string(raw))
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureFile(t, repo, "kvasir.toml", "few attempts")
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--complex", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--commit", head, "--fidelity", "reproduced", "--permanence", "automated")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "V-1", "--dedupe", "v", "--kind", "verify", "--parent", "H-1", "--exclude", "gemini", "--actor", "claude")
+	for epoch := range 2 {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if code, _, _ := runCLI(t, "--repo", repo, "claim", "--actor", "claude"); code == bus.ExitOK {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the review never became ready again")
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		mustRunOK(t, base, "fail", "--id", "V-1", "--actor", "claude", "--epoch", strconv.Itoa(epoch+1))
+	}
+	if out := mustRunOK(t, base, "status"); !strings.Contains(out, "complex=true") {
+		t.Errorf("status does not show that H-1 is complex:\n%s", out)
+	}
+	for _, hp := range mustStatusViewJSON(t, repo).Progress.Handoffs {
+		if !strings.Contains(hp.NextAction, "kvasir rework --id H-1") {
+			t.Errorf("%s suggests %q", hp.ID, hp.NextAction)
+		}
+	}
+	mustRunOK(t, base, "rework", "--id", "H-1", "--actor", "claude")
+	view := mustStatusViewJSON(t, repo).Progress
+	if got := view.Stimuli[0].Responsible; got == nil || got.HandoffID != "H-1" || len(view.Blockers) != 0 {
+		t.Errorf("the old review hides round 2: %+v, blockers %+v", got, view.Blockers)
 	}
 }
 
