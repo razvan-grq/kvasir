@@ -626,6 +626,23 @@ func (w *Watcher) isStillOpen(ctx context.Context, ev WakeEvent) (bool, error) {
 	return h.Status == model.HandoffAsked && h.ClaimEpoch == ev.Epoch && stm.Status == model.StimulusActive, err
 }
 
+// Lock makes the caller the only watcher of the repository whose state is in dir, until release
+// is called or the process ends. Two watchers would each start the same turns and alerts.
+func Lock(dir string) (release func() error, err error) {
+	f, err := os.OpenFile(filepath.Join(dir, "watch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := platform.TryLock(f)
+	if err == nil && !ok {
+		err = ErrBusy
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f.Close, nil
+}
+
 // loadQuestions restores the finished wakes and alerts that saveQuestions wrote. The first tick
 // drops those of questions that are no longer open.
 func (w *Watcher) loadQuestions() {

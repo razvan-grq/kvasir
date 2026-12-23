@@ -125,6 +125,15 @@ func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
+	state := filepath.Join(opts.repo, ".kvasir")
+	release, err := watch.Lock(state)
+	if errors.Is(err, watch.ErrBusy) {
+		return p.fail(&bus.Error{Kind: bus.KindLockBusy, Rule: "WATCHER_RUNNING", Msg: "another kvasir watch is running for this repository"}, "Leave it running, or stop it first.")
+	}
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = release() }()
 	w := watch.New(b, watch.ExecNotifier{Dir: opts.repo}, interval,
 		watch.WithMaxConcurrent(maxConcurrent),
 		watch.WithWakeTimeout(wakeTimeout),
@@ -132,7 +141,7 @@ func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
 		watch.WithMaxRetries(maxRetries),
 		watch.WithRetryBackoff(retryBackoff),
 		watch.WithLogger(opts.stderr),
-		watch.WithQuestionLog(filepath.Join(opts.repo, ".kvasir")),
+		watch.WithQuestionLog(state),
 	)
 	if once {
 		if err := w.TickOnce(ctx); err != nil {

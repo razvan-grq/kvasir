@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
+	"github.com/razvan-grq/kvasir/internal/watch"
 	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
@@ -150,6 +151,17 @@ func TestCLIExitCodesAndHaltResume(t *testing.T) {
 	}
 	if code, out, _ := runCLI(t, append(base, "resume", "--actor", "human", "--mode", "cruise", "--confirm", "--reason", "fixed")...); code != bus.ExitOK {
 		t.Fatalf("resume exit=%d out=%s", code, out)
+	}
+	// A second watcher would start the same turns and alerts again.
+	release, err := watch.Lock(filepath.Join(dir, ".kvasir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runCLI(t, append(base, "watch", "--once")...); code != bus.ExitLockBusy || !strings.Contains(out, "WATCHER_RUNNING") {
+		t.Fatalf("second watcher exit=%d out=%s, want %d", code, out, bus.ExitLockBusy)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
 	}
 	if code, out, _ := runCLI(t, append(base, "watch", "--once")...); code != bus.ExitOK {
 		t.Fatalf("watch --once exit=%d out=%s", code, out)

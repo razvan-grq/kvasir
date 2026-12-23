@@ -143,7 +143,7 @@ None of the three reports the effort in its JSON output, and only `claude` names
 
 ### Recover an interrupted reviewer
 
-Restarting `kvasir watch` does not wake the reviewer again while its claim is held, and never runs `kvasir continue`. First confirm with `kvasir session list` that the worker has stopped. Then check `kvasir --json status` for the holder, round, epoch and lease, and look in `.kvasir/context/<stm>/reports/` for `<handoff>-r<round>-e<epoch>-<commit>.json`.
+Only one `kvasir watch` can run per repository. A second one stops with `WATCHER_RUNNING`. Restarting `kvasir watch` does not wake the reviewer again while its claim is held, and never runs `kvasir continue`. First confirm with `kvasir session list` that the worker has stopped. Then check `kvasir --json status` for the holder, round, epoch and lease, and look in `.kvasir/context/<stm>/reports/` for `<handoff>-r<round>-e<epoch>-<commit>.json`.
 
 | What you find | What to do |
 |---|---|
