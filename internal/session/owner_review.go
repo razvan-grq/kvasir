@@ -24,7 +24,7 @@ type ownerDecision struct {
 // A nil target means this wake can legitimately end without an owner action.
 func captureOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent) *ownerDecision {
 	stm, ok := findStimulus(snap.Stimuli, ev.Stm)
-	if !ok || ev.Type == "" {
+	if !ok || ev.Type == "" || ev.Type == watch.WakeQuestion {
 		return nil
 	}
 	d := &ownerDecision{wake: ev}

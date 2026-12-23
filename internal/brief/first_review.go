@@ -17,6 +17,7 @@ type FirstReviewView struct {
 	Commit    model.CommitHash `json:"commit"`
 	Report    *Report          `json:"report"`    // nil when the first reviewer published none
 	Decisions []Decision       `json:"decisions"` // made since the first review began
+	Questions []model.Question `json:"questions"` // asked by the first reviewer
 }
 
 // FirstReview returns the settled first review of the delivery that second reviews.
@@ -65,7 +66,7 @@ func (s *Store) ShowFirstReview(snap bus.Snapshot, second model.Handoff, own Rep
 	}); err != nil {
 		return FirstReviewView{}, err
 	}
-	view := FirstReviewView{HandoffID: first.ID, Family: *first.ClaimedBy, Verdict: *first.Verdict, Commit: *first.DeliveredCommit}
+	view := FirstReviewView{HandoffID: first.ID, Family: *first.ClaimedBy, Verdict: *first.Verdict, Commit: *first.DeliveredCommit, Questions: first.Questions}
 	if r, err := s.MatchAcceptedReport(ReportKey(first, *first.DeliveredCommit)); err == nil {
 		view.Report = &r
 	}

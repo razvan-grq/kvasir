@@ -1,7 +1,7 @@
 // Package watch implements Kvasir's zero-LLM polling daemon that sweeps expired
 // leases (KV-12, KV-24), dispatches wake_grace_s family wake hooks asynchronously
 // with bounded concurrency, independent execution deadlines, busy retention, and
-// retry backoff, and fires notify_cmd alerts on halt and stimulus escalation (KV-08).
+// retry backoff, and fires notify_cmd alerts on halt, stimulus escalation (KV-08) and open questions (KV-26).
 package watch
 
 import (
@@ -52,6 +52,7 @@ const (
 	WakeDLQ           WakeType = "dlq"
 	WakeReviewSettled WakeType = "review_settled"
 	WakeFailedLand    WakeType = "failed_land"
+	WakeQuestion      WakeType = "question"
 	WakeHalt          WakeType = "halt"
 	WakeEscalated     WakeType = "escalated"
 )
@@ -511,7 +512,47 @@ func (w *Watcher) collectAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJ
 			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.NotifyCmd, isAlert: true})
 		}
 	}
+	return append(jobs, w.collectQuestionAlerts(snap, cfg)...)
+}
+
+// collectQuestionAlerts asks a person once the owner's turn has ended without an answer, or at
+// once when the owner is not launched.
+func (w *Watcher) collectQuestionAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJob {
+	stmByID := indexStimuli(snap.Stimuli)
+	var jobs []dispatchJob
+	for i := range snap.Handoffs {
+		h := snap.Handoffs[i]
+		stm := stmByID[h.Stm]
+		if h.Status != model.HandoffAsked || stm.Status != model.StimulusActive {
+			continue
+		}
+		if len(cfg.Families[stm.Owner].WakeCmd) > 0 && !w.isFinished(questionEvent(stm, h).Key) {
+			continue
+		}
+		ev := questionEvent(stm, h)
+		ev.Key = "alert:" + ev.Key
+		jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.NotifyCmd, isAlert: true})
+	}
 	return jobs
+}
+
+func (w *Watcher) isFinished(key string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st, ok := w.states[key]
+	return ok && !st.inFlight && (st.succeeded || st.exhausted)
+}
+
+func questionEvent(stm model.Stimulus, h model.Handoff) WakeEvent {
+	reason := "question on " + string(h.ID)
+	if n := len(h.Questions); n > 0 {
+		reason = fmt.Sprintf("%s asks about %s: %s", h.Questions[n-1].Family, h.ID, h.Questions[n-1].Question)
+	}
+	return WakeEvent{
+		Type: WakeQuestion, Reoffers: h.ReofferCount, Family: stm.Owner, Stm: stm.ID, HandoffID: h.ID, Kind: h.Kind,
+		Capability: h.Capability, Round: h.Round, Epoch: h.ClaimEpoch,
+		Reason: reason, Key: fmt.Sprintf("question:%s:e%d", h.ID, h.ClaimEpoch),
+	}
 }
 
 func (w *Watcher) collectReadyWakes(
@@ -595,6 +636,8 @@ func buildOwnerHandoffJob(
 			},
 			cmd: cmd,
 		}, true
+	case model.HandoffAsked:
+		return dispatchJob{ev: questionEvent(stm, h), cmd: cmd}, true
 	case model.HandoffSettled:
 		return buildSettledReviewOwnerJob(stm, h, hByID, cmd)
 	case model.HandoffReady, model.HandoffClaimed, model.HandoffEscalated:

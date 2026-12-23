@@ -238,6 +238,9 @@ func BuildOwnerPrompt(stm model.Stimulus, wakeType, contextDir, reason string) s
 	fmt.Fprintf(&b, "Wake: %s — %s\n", wakeType, reason)
 	fmt.Fprintf(&b, "Context dir (KVASIR_CONTEXT_DIR): %s\n", contextDir)
 	actions := "delegate, rework, land, or escalate"
+	if wakeType == string(watch.WakeQuestion) {
+		actions = "answer the question or leave it open"
+	}
 	if wakeType == string(watch.WakeFailedLand) {
 		b.WriteString("Action required: the merge onto the target branch conflicted or failed its checks. Do not retry land. Rework the slice, which then builds on the current target, or escalate.\n")
 		actions = "rework or escalate"
@@ -282,6 +285,7 @@ func BuildImplementPrompt(h model.Handoff, family model.FamilyID, src brief.Sour
 	fmt.Fprintf(&b, "5. Deliver with exact identity and honest evidence: kvasir deliver --id %s --actor %s --epoch %d --commit <full-sha> --fidelity <none|read|reproduced|live> --permanence <none|manual|automated|runtime>\n", h.ID, family, h.ClaimEpoch)
 	b.WriteString("6. Confirm the bus outcome via kvasir status. Do NOT exit expecting completion while still claimed.\n")
 	fmt.Fprintf(&b, "Renew on progress only (stop if it fails): kvasir renew --id %s --actor %s --epoch %d\n", h.ID, family, h.ClaimEpoch)
+	b.WriteString(askNote(h, family))
 	fmt.Fprintf(&b, "If blocked while ownership is valid: kvasir fail --id %s --actor %s --epoch %d or kvasir escalate --stm %s --id %s --actor %s --epoch %d\n", h.ID, family, h.ClaimEpoch, h.Stm, h.ID, family, h.ClaimEpoch)
 	b.WriteString("Do NOT call kvasir claim or perform owner actions (delegate, rework, land).\n")
 	return b.String()
@@ -325,9 +329,18 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 	fmt.Fprintf(&b, "4. Deliver with your evidence-based verdict: kvasir deliver --id %s --actor %s --epoch %d --commit <full-sha> --verdict <approve|reject> --fidelity <none|read|reproduced|live> --permanence <none|manual|automated|runtime> --findings '<JSON array>'\n", h.ID, family, h.ClaimEpoch)
 	b.WriteString("5. Confirm the bus outcome via kvasir status. Do NOT exit expecting completion while still claimed.\n")
 	fmt.Fprintf(&b, "Renew on progress only (stop if it fails): kvasir renew --id %s --actor %s --epoch %d\n", h.ID, family, h.ClaimEpoch)
+	b.WriteString(askNote(h, family))
 	fmt.Fprintf(&b, "If blocked while ownership is valid: kvasir fail --id %s --actor %s --epoch %d or kvasir escalate --stm %s --id %s --actor %s --epoch %d\n", h.ID, family, h.ClaimEpoch, h.Stm, h.ID, family, h.ClaimEpoch)
 	b.WriteString("Do NOT call kvasir claim or perform owner actions (delegate, rework, land).\n")
 	return b.String()
+}
+
+// askNote keeps a worker from guessing what the owner meant (KV-26).
+func askNote(h model.Handoff, family model.FamilyID) string {
+	return "If the source, brief and decisions allow readings that lead to different results, and the repository does not settle it, do not guess. " +
+		"Commit unfinished work, then ask everything at once: " +
+		fmt.Sprintf("kvasir ask --id %s --actor %s --epoch %d --text \"<question, the readings you see and the one you would pick>\". ", h.ID, family, h.ClaimEpoch) +
+		"Then exit. The work continues in a new claim once there is an answer. Report smaller doubts under uncertainties instead.\n"
 }
 
 func writeDecisions(b *strings.Builder, decisions []brief.Decision) {

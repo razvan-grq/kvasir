@@ -244,7 +244,7 @@ func TestSessionLossNotReplayedWithoutLiveClaim(t *testing.T) {
 		{"another holder", func(b *seqBus) { b.snap.Handoffs[0].ClaimedBy = famPtr("gemini") }, 1},
 		{"reoffered", func(b *seqBus) { b.snap.Handoffs[0].Status = model.HandoffReady }, 1},
 		{"handoff gone", func(b *seqBus) { b.snap.Handoffs = nil }, 1},
-		{"bus unreadable", func(b *seqBus) { b.errAfter, b.postErr = 1, errors.New("bus unreadable") }, 1},
+		{"bus unreadable", func(b *seqBus) { b.errAfter, b.postErr = 2, errors.New("bus unreadable") }, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ad, sb, reg := newClaimedFixture(t, "claude")

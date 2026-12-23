@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -360,4 +361,56 @@ func TestWatcherRunReturnsFirstTickSetupError(t *testing.T) {
 			t.Fatalf("sweeps = %d, want 1 (no retry after a setup error)", fs.sweeps)
 		}
 	})
+}
+
+// The owner gets the first chance to answer. A person is asked once, when the owner's turn has
+// ended and the question is still open, or right away when the owner is not launched.
+func TestWatcherAsksOwnerThenPerson(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		ownerLaunched bool
+		afterFirst    int // alerts after the first tick
+	}{{"owner is launched", true, 0}, {"owner is not launched", false, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := &fakeClock{}
+			clk.now.Store(100 * 1e9)
+			cfg := sampleConfig()
+			if !tc.ownerLaunched {
+				cfg.Families["claude"] = model.FamilyConfig{Vendor: "anthropic", MaxWIP: 1}
+			}
+			fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
+				Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+				Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+				Handoffs: []model.Handoff{{
+					ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1,
+					Questions: []model.Question{{ClaimEpoch: 1, Family: "gemini", Question: "json or toml?"}},
+				}},
+			}}
+			fn := &fakeNotifier{}
+			w := watch.New(fs, fn, time.Second, watch.WithClock(clk))
+			tick := func(wantWakes, wantAlerts int) {
+				t.Helper()
+				if err := w.TickOnce(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if len(fn.wakes) != wantWakes || len(fn.notifs) != wantAlerts {
+					t.Fatalf("want %d wakes and %d alerts, got %+v and %+v", wantWakes, wantAlerts, fn.wakes, fn.notifs)
+				}
+			}
+			owner := 0
+			if tc.ownerLaunched {
+				owner = 1
+			}
+			tick(owner, tc.afterFirst)
+			tick(owner, 1)
+			tick(owner, 1)
+			if !strings.Contains(fn.notifs[0], "json or toml?") {
+				t.Errorf("the alert does not show the question: %q", fn.notifs[0])
+			}
+			fs.mu.Lock()
+			fs.snap.Handoffs[0].ClaimEpoch, fs.snap.Handoffs[0].Status = 1, model.HandoffDelivered
+			fs.mu.Unlock()
+			tick(owner*2, 1) // the delivery wakes a launched owner; no more alerts
+		})
+	}
 }

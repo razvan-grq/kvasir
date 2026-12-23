@@ -358,15 +358,21 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	if err != nil {
 		return "", "", err
 	}
+	snap, err := a.bus.Status(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	answers := answeredQuestions(snap, h)
 	if h.Kind.IsReview() {
-		rc, err := a.reviewContext(ctx, h)
+		rc, err := a.reviewContext(snap, h)
 		if err != nil {
 			return "", "", err
 		}
 		if rc.Brief.Kind != h.Kind {
 			return "", "", fmt.Errorf("brief kind %q != assigned kind %q", rc.Brief.Kind, h.Kind)
 		}
-		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, a.testChangesNote(ctx, cfg, h.BaseCommit), ctxDir, wtDir), nil
+		rc.Decisions = append(rc.Decisions, answers...)
+		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, a.testChangesNote(ctx, cfg, h.BaseCommit), ctxDir, wtDir) + a.pausedNote(h), nil
 	}
 	// Verify embedded stm, handoff, round, kind, and objective_revision.
 	src, br, err := a.ctxStore.CheckBriefForAssignment(h.Stm, h.ID, h.Round, h.Kind)
@@ -377,18 +383,49 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	if err != nil {
 		return "", "", err
 	}
-	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, cfg.QuickCmd, ctxDir, wtDir), nil
+	return ctxDir, BuildImplementPrompt(h, family, src, br, append(decisions, answers...), cfg.QuickCmd, ctxDir, wtDir) + a.pausedNote(h), nil
+}
+
+// answeredQuestions returns the answers that h's worker has to follow, in the form of decisions.
+// A reviewer does not get those of the other review, which could give away its findings.
+func answeredQuestions(snap bus.Snapshot, h model.Handoff) []brief.Decision {
+	var out []brief.Decision
+	for _, x := range snap.Handoffs {
+		if x.Stm != h.Stm || (x.ID != h.ID && x.Kind.IsReview() && h.Kind.IsReview()) {
+			continue
+		}
+		for _, q := range x.Questions {
+			if q.Answer != "" {
+				out = append(out, brief.Decision{Actor: q.AnsweredBy, Ref: "question on " + string(x.ID), Summary: q.Question + " Answer: " + q.Answer})
+			}
+		}
+	}
+	return out
+}
+
+// pausedNote points to the work of an attempt that stopped to ask a question.
+func (a *WorkerAdapter) pausedNote(h model.Handoff) string {
+	n := len(h.Questions)
+	if n == 0 || h.Questions[n-1].ClaimEpoch+1 != h.ClaimEpoch {
+		return ""
+	}
+	return fmt.Sprintf("The previous attempt stopped to ask a question, which is answered above. Its unfinished work, if any, is in %s. Take over what helps.\n",
+		worktreeDir(a.primaryRepo, h.Stm, h.ID, h.ClaimEpoch-1))
+}
+
+// questionPrompt tells the owner to answer from what is written down, or to leave it to a person.
+func questionPrompt(h model.Handoff, owner model.FamilyID) string {
+	q := h.Questions[len(h.Questions)-1]
+	return fmt.Sprintf("%s stopped work on %s (%s) with this question: %q\n", q.Family, h.ID, h.Kind, q.Question) +
+		fmt.Sprintf("If the source, the recorded decisions or the repository settle it, answer and say where the answer comes from: kvasir answer --id %s --actor %s --text \"<answer>\"\n", h.ID, owner) +
+		"If they do not, do not guess. Exit without answering, and a person is asked instead. Do not do the work yourself.\n"
 }
 
 // reviewContext loads what reviewer h may see at the start. For a second review it leaves out
 // the decisions made since the first review began, because they can give away its verdict.
-func (a *WorkerAdapter) reviewContext(ctx context.Context, h model.Handoff) (brief.ReviewPromptContext, error) {
+func (a *WorkerAdapter) reviewContext(snap bus.Snapshot, h model.Handoff) (brief.ReviewPromptContext, error) {
 	rc, err := a.ctxStore.BuildReviewPromptContext(h.Stm, h.ID, h.Round, h.BaseCommit)
 	if err != nil || h.Kind != model.KindTiebreak {
-		return rc, err
-	}
-	snap, err := a.bus.Status(ctx)
-	if err != nil {
 		return rc, err
 	}
 	first, err := brief.FirstReview(snap, h)
@@ -624,6 +661,10 @@ func isActionableOwnerMode(mode model.Mode) bool {
 // ownerPrompt adds what the reports leave unchecked to the prompt for a live decision.
 func (a *WorkerAdapter) ownerPrompt(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
 	prompt, ok := resolveOwnerDecision(snap, ev, ctxDir)
+	if ok && ev.Type == watch.WakeQuestion {
+		h, _ := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
+		return prompt + questionPrompt(h, ev.Family), true
+	}
 	if !ok || (ev.Type != watch.WakeDelivered && ev.Type != watch.WakeReviewSettled) {
 		return prompt, ok
 	}
@@ -665,7 +706,7 @@ func ownerWakeReason(stm model.Stimulus, handoffs []model.Handoff, ev watch.Wake
 	switch ev.Type {
 	case "":
 		return ev.Reason, true
-	case watch.WakeDelivered, watch.WakeFailedLand, watch.WakeDLQ, watch.WakeReviewSettled:
+	case watch.WakeDelivered, watch.WakeFailedLand, watch.WakeDLQ, watch.WakeReviewSettled, watch.WakeQuestion:
 		return resolveOwnerHandoffDecision(stm, handoffs, ev)
 	case watch.WakeReady, watch.WakeHalt, watch.WakeEscalated:
 		return "", false
@@ -691,6 +732,8 @@ func resolveOwnerHandoffDecision(stm model.Stimulus, handoffs []model.Handoff, e
 		return fmt.Sprintf("dlq %s", h.ID), true
 	case watch.WakeReviewSettled:
 		return resolveOwnerReviewDecision(stm, handoffs, h)
+	case watch.WakeQuestion:
+		return fmt.Sprintf("question on %s", h.ID), h.Status == model.HandoffAsked && len(h.Questions) > 0
 	case watch.WakeReady, watch.WakeHalt, watch.WakeEscalated:
 		return "", false
 	default:

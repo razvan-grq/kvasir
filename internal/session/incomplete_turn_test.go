@@ -83,11 +83,15 @@ func TestWorkerZeroExitRequiresClaimTransition(t *testing.T) {
 					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "gemini", Status: model.StimulusActive}},
 					Handoffs: []model.Handoff{tc.handoff},
 				},
-				statusErr: tc.statusErr,
-				claimRet:  model.Handoff{ID: "H-1", Stm: "STM-1", Kind: tc.handoff.Kind, Capability: "core", Round: 1, ClaimEpoch: 1},
+				claimRet: model.Handoff{ID: "H-1", Stm: "STM-1", Kind: tc.handoff.Kind, Capability: "core", Round: 1, ClaimEpoch: 1},
 			}
-			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}`)}}}
-			ad, cs, reg := setupAdapter(t, fb, fr, "codex")
+			ad, cs, reg := setupAdapter(t, fb, &fakeRunner{}, "codex")
+			ad.runner = &hookRunner{onRun: func(int, []string, string, []string) ExecResult {
+				fb.mu.Lock()
+				fb.statusErr = tc.statusErr
+				fb.mu.Unlock()
+				return ExecResult{Started: true, Stdout: []byte(`{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}`)}
+			}}
 			_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-1", HandoffID: "H-1", Round: 1, ObjectiveRevision: 1, Kind: tc.handoff.Kind, Assignment: "do"})
 			err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "codex", Stm: "STM-1"})
 			if tc.wantErr == nil && err != nil {
