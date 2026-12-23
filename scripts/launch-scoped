@@ -56,8 +56,8 @@ def check_assignment(repo, family):
         roles = {"implement": "gemini", "verify": "claude", "tiebreak": "codex"}
         if ROUTES:
             author, reviewer = ROUTES[stm]
-            require(author in {"gemini", "claude"} and reviewer != author
-                    and reviewer in {"gemini", "claude", "codex"}, "invalid worker pair")
+            # Codex gives the second review, so it cannot give the first one too.
+            require({author, reviewer} <= {"gemini", "claude"}, "invalid worker pair")
             roles = {"implement": author, "verify": reviewer, "tiebreak": "codex"}
         require(family == roles.get(kind), "wrong worker")
         handoff = field("HANDOFF_ID")

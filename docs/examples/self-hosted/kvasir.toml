@@ -62,7 +62,7 @@ wake_tier = 3
 [roles]
 implement = ["gemini"]
 verify = ["claude"]
-# Optional, explicitly delegated after verify. Its settled verdict governs.
+# Second review of a complex change, delegated after verify. Its verdict governs.
 tiebreak = ["codex"]
 
 [roles.tiers]
