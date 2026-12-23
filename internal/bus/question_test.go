@@ -117,14 +117,20 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 	assertQuestionReplayRules(t, string(log))
 }
 
-// assertQuestionReplayRules changes one detail of the ask and answer events at a time.
+// assertQuestionReplayRules puts one fault at a time into the log, in every copy of the detail.
 func assertQuestionReplayRules(t *testing.T, log string) {
 	t.Helper()
 	const asker = `"question":{"claim_epoch":1,"family":"gemini"`
 	const ask, answered = asker + `,"tier":1,"question":"json or toml?"}`, `"answer":"json","answered_by":"human"`
-	for name, change := range map[string][2]string{
+	const askActor, renewActor = `"actor":"gemini","from_status":"claimed","to_status":"asked"`, `"actor":"gemini","from_status":"claimed","to_status":"claimed"`
+	for name, change := range map[string][]string{
 		"question of another claim":   {asker, strings.Replace(asker, "1", "99", 1)},
 		"question of another family":  {asker, strings.Replace(asker, "gemini", "codex", 1)},
+		"question without the claim":  {`"family":"gemini"`, `"family":"codex"`, askActor, strings.Replace(askActor, "gemini", "codex", 1)},
+		"renewal without the claim":   {renewActor, strings.Replace(renewActor, "gemini", "codex", 1)},
+		"blank question":              {`"question":"json or toml?"`, `"question":" \n"`},
+		"unknown tier":                {`"tier":1`, `"tier":4`},
+		"blank answer":                {`"answer":"json"`, `"answer":" "`},
 		"empty question":              {ask, strings.Replace(ask, "json or toml?", "", 1)},
 		"missing question":            {ask, `"question":null`},
 		"question that has an answer": {ask, strings.TrimSuffix(ask, "}") + "," + answered + "}"},
@@ -132,9 +138,9 @@ func assertQuestionReplayRules(t *testing.T, log string) {
 		"empty answer":                {answered, strings.Replace(answered, `"json"`, `""`, 1)},
 		"answer to another question":  {`"question":"json or toml?",` + answered, `"question":"tabs?",` + answered},
 	} {
-		changed := strings.ReplaceAll(log, change[0], change[1])
+		changed := strings.NewReplacer(change...).Replace(log)
 		if changed == log {
-			t.Errorf("%s: %q is not in the log", name, change[0])
+			t.Errorf("%s: %q is not in the log", name, change)
 		} else if err := bus.ValidateTrace(strings.NewReader(changed)); err == nil {
 			t.Errorf("replay accepts a log with this fault: %s", name)
 		}

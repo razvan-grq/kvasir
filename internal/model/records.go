@@ -3,6 +3,9 @@ package model
 import (
 	"cmp"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"strings"
 )
 
 // PendingHead records an in-flight single git-ref update under bus.lock crash recovery (KV-03, KV-19).
@@ -101,6 +104,23 @@ type Question struct {
 	Answer     string     `json:"answer,omitzero"`
 	AnsweredBy Actor      `json:"answered_by,omitzero"`
 }
+
+// Validate checks a stored question, and its answer once it has one (KV-26).
+func (q Question) Validate() error {
+	switch {
+	case isBlankOrPadded(q.Question):
+		return errors.New("the question is empty")
+	case q.Tier != 0 && !q.Tier.Valid():
+		return fmt.Errorf("unknown tier %d", q.Tier)
+	case q.AnsweredBy != "" && isBlankOrPadded(q.Answer):
+		return errors.New("the answer is empty")
+	case q.AnsweredBy == "" && q.Answer != "":
+		return errors.New("the answer has no author")
+	}
+	return nil
+}
+
+func isBlankOrPadded(s string) bool { return s == "" || s != strings.TrimSpace(s) }
 
 // ClearClaim removes the holder and the lease, so that nobody holds h (KV-13).
 func (h *Handoff) ClearClaim() {

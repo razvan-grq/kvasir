@@ -30,11 +30,11 @@ func (b *Bus) Ask(ctx context.Context, req AskRequest) (model.Handoff, error) {
 		if limit := cfg.Limits.QuestionLimit(); len(h.Questions) >= limit {
 			return model.Event{}, errConflict("KV-26", "%s has used its %d questions; decide yourself and report it as uncertain, or escalate", h.ID, limit)
 		}
-		text := strings.TrimSpace(req.Text)
-		if text == "" {
-			return model.Event{}, errConflict("KV-26", "the question is empty")
+		q := model.Question{ClaimEpoch: h.ClaimEpoch, Family: req.Actor, Tier: req.Tier, Question: strings.TrimSpace(req.Text)}
+		if err := q.Validate(); err != nil {
+			return model.Event{}, errConflict("KV-26", "%s", err)
 		}
-		h.Questions = append(h.Questions, model.Question{ClaimEpoch: h.ClaimEpoch, Family: req.Actor, Tier: req.Tier, Question: text})
+		h.Questions = append(h.Questions, q)
 		h.Status = model.HandoffAsked
 		h.ClearClaim()
 		h.RenewCount = 0
@@ -68,11 +68,10 @@ func (b *Bus) Answer(ctx context.Context, req AnswerRequest) (model.Handoff, err
 		if req.Epoch != q.ClaimEpoch {
 			return model.Event{}, errConflict("KV-26", "the open question on %s is from epoch %d, not %d; read it before you answer", h.ID, q.ClaimEpoch, req.Epoch)
 		}
-		text := strings.TrimSpace(req.Text)
-		if text == "" {
-			return model.Event{}, errConflict("KV-26", "the answer is empty")
+		q.Answer, q.AnsweredBy = strings.TrimSpace(req.Text), req.Actor
+		if err := q.Validate(); err != nil {
+			return model.Event{}, errConflict("KV-26", "%s", err)
 		}
-		q.Answer, q.AnsweredBy = text, req.Actor
 		h.PreferFamily = new(q.Family)
 		h.Status = model.HandoffReady
 		h.ReadySinceNs = state.LastNowNs

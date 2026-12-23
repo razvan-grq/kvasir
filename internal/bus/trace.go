@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/model"
@@ -23,6 +24,7 @@ type traceState struct {
 	stimuli     map[model.StimulusID]model.EventStatus
 	slices      map[model.StimulusID]model.HandoffID
 	owners      map[model.StimulusID]model.Actor
+	holders     map[model.HandoffID]model.Actor    // of the latest claim
 	questions   map[model.HandoffID]model.Question // the open one
 }
 
@@ -54,6 +56,7 @@ func replayTrace(r io.Reader) (*traceState, error) {
 		stimuli:   make(map[model.StimulusID]model.EventStatus),
 		slices:    make(map[model.StimulusID]model.HandoffID),
 		owners:    make(map[model.StimulusID]model.Actor),
+		holders:   make(map[model.HandoffID]model.Actor),
 		questions: make(map[model.HandoffID]model.Question),
 	}
 	for line := range strings.Lines(string(data)) {
@@ -392,6 +395,12 @@ func (ts *traceState) checkProtocolFields(ev model.Event) error {
 	if ev.Verb == model.VerbLand {
 		return ts.checkLand(ev)
 	}
+	if ev.Verb == model.VerbClaim {
+		ts.holders[*ev.HandoffID] = ev.Actor
+	}
+	if slices.Contains(holderVerbs, ev.Verb) && ev.Actor != ts.holders[*ev.HandoffID] {
+		return fmt.Errorf("seq %d: %s of %s by %s, which does not hold it", ev.Seq, ev.Verb, *ev.HandoffID, ev.Actor)
+	}
 	if ev.Verb == model.VerbAsk || ev.Verb == model.VerbAnswer {
 		if err := ts.checkQuestion(ev); err != nil {
 			return err
@@ -400,6 +409,9 @@ func (ts *traceState) checkProtocolFields(ev model.Event) error {
 	return ts.checkReworkBase(ev)
 }
 
+// holderVerbs are open only to the family that made the claim (KV-13).
+var holderVerbs = []model.Verb{model.VerbRenew, model.VerbDeliver, model.VerbRelease, model.VerbFail, model.VerbAsk}
+
 // checkQuestion accepts a question only from the claim that ends with it, and an answer only
 // to the question that is open (KV-26).
 func (ts *traceState) checkQuestion(ev model.Event) error {
@@ -407,16 +419,19 @@ func (ts *traceState) checkQuestion(ev model.Event) error {
 		return fmt.Errorf("seq %d: %s without a question", ev.Seq, ev.Verb)
 	}
 	id, q := *ev.HandoffID, *ev.Question
+	if err := q.Validate(); err != nil {
+		return fmt.Errorf("seq %d: %s on %s: %w", ev.Seq, ev.Verb, id, err)
+	}
 	asked := q
 	asked.Answer, asked.AnsweredBy = "", ""
 	if ev.Verb == model.VerbAsk {
-		if q != asked || q.Question == "" || q.ClaimEpoch != *ev.ClaimEpoch || model.FamilyActor(q.Family) != ev.Actor {
+		if q != asked || q.ClaimEpoch != *ev.ClaimEpoch || model.FamilyActor(q.Family) != ev.Actor {
 			return fmt.Errorf("seq %d: question on %s contradicts its ask event", ev.Seq, id)
 		}
 		ts.questions[id] = q
 		return nil
 	}
-	if q.Answer == "" || q.AnsweredBy != ev.Actor || (ev.Actor != model.ActorHuman && ev.Actor != ts.owners[*ev.Stm]) {
+	if q.AnsweredBy != ev.Actor || (ev.Actor != model.ActorHuman && ev.Actor != ts.owners[*ev.Stm]) {
 		return fmt.Errorf("seq %d: answer on %s contradicts its event", ev.Seq, id)
 	}
 	if asked != ts.questions[id] {
