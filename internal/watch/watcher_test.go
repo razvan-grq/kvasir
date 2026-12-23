@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -364,13 +365,24 @@ func TestWatcherRunReturnsFirstTickSetupError(t *testing.T) {
 }
 
 // The owner gets the first chance to answer. A person is asked once, when the owner's turn has
-// ended and the question is still open, or right away when the owner is not launched.
+// ended and the question is still open, or right away when the owner cannot be launched.
 func TestWatcherAsksOwnerThenPerson(t *testing.T) {
+	type step struct{ wakes, alerts int } // totals after each pass
 	for _, tc := range []struct {
 		name          string
 		ownerLaunched bool
-		afterFirst    int // alerts after the first tick
-	}{{"owner is launched", true, 0}, {"owner is not launched", false, 1}} {
+		mode          model.Mode
+		once, restart bool // single passes, each in a new process
+		ownerErr      error
+		want          []step
+	}{
+		{"running watcher", true, model.ModeCruise, false, false, nil, []step{{1, 0}, {1, 1}, {1, 1}}},
+		{"restarted watcher", true, model.ModeCruise, false, true, nil, []step{{1, 0}, {1, 1}, {1, 1}}},
+		{"single passes", true, model.ModeCruise, true, true, nil, []step{{1, 1}, {1, 1}, {1, 1}}},
+		{"single passes with a failing owner", true, model.ModeCruise, true, true, errors.New("quota"), []step{{1, 1}, {2, 1}, {3, 1}}},
+		{"owner is not launched", false, model.ModeCruise, false, true, nil, []step{{0, 1}, {0, 1}, {0, 1}}},
+		{"incident", true, model.ModeIncident, false, false, nil, []step{{0, 1}, {0, 1}, {0, 1}}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clk := &fakeClock{}
 			clk.now.Store(100 * 1e9)
@@ -379,38 +391,86 @@ func TestWatcherAsksOwnerThenPerson(t *testing.T) {
 				cfg.Families["claude"] = model.FamilyConfig{Vendor: "anthropic", MaxWIP: 1}
 			}
 			fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
-				Bus:     model.Bus{Mode: model.ModeCruise, LastNowNs: 100 * 1e9},
+				Bus:     model.Bus{Mode: tc.mode, LastNowNs: 100 * 1e9},
 				Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 				Handoffs: []model.Handoff{{
 					ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1,
 					Questions: []model.Question{{ClaimEpoch: 1, Family: "gemini", Question: "json or toml?"}},
 				}},
 			}}
-			fn := &fakeNotifier{}
-			w := watch.New(fs, fn, time.Second, watch.WithClock(clk))
-			tick := func(wantWakes, wantAlerts int) {
+			fn := &questionNotifier{ownerErr: tc.ownerErr}
+			dir := t.TempDir()
+			start := func() *watch.Watcher {
+				return watch.New(fs, fn, time.Second, watch.WithClock(clk), watch.WithQuestionLog(dir), watch.WithLogger(io.Discard))
+			}
+			w := start()
+			pass := func(want step) {
 				t.Helper()
-				if err := w.TickOnce(t.Context()); err != nil {
+				if tc.restart {
+					w = start()
+				}
+				tick := w.Tick
+				if tc.once {
+					tick = w.TickOnce
+				}
+				if err := tick(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				if len(fn.wakes) != wantWakes || len(fn.notifs) != wantAlerts {
-					t.Fatalf("want %d wakes and %d alerts, got %+v and %+v", wantWakes, wantAlerts, fn.wakes, fn.notifs)
+				w.Wait()
+				if got := (step{len(fn.wakes), len(fn.notifs)}); got != want {
+					t.Fatalf("got %+v, want %+v: %+v and %+v", got, want, fn.wakes, fn.notifs)
 				}
 			}
-			owner := 0
-			if tc.ownerLaunched {
-				owner = 1
+			for _, want := range tc.want {
+				pass(want)
 			}
-			tick(owner, tc.afterFirst)
-			tick(owner, 1)
-			tick(owner, 1)
 			if !strings.Contains(fn.notifs[0], "json or toml?") {
 				t.Errorf("the alert does not show the question: %q", fn.notifs[0])
 			}
+			if tc.mode == model.ModeIncident {
+				return
+			}
+			// The next question on the same handoff is new to both.
+			fn.wakes, fn.notifs = nil, nil
 			fs.mu.Lock()
-			fs.snap.Handoffs[0].ClaimEpoch, fs.snap.Handoffs[0].Status = 1, model.HandoffDelivered
+			fs.snap.Handoffs[0].ClaimEpoch = 2
+			fs.snap.Handoffs[0].Questions = append(fs.snap.Handoffs[0].Questions, model.Question{ClaimEpoch: 2, Family: "gemini", Question: "tabs?"})
 			fs.mu.Unlock()
-			tick(owner*2, 1) // the delivery wakes a launched owner; no more alerts
+			pass(tc.want[0])
 		})
 	}
+}
+
+// An answer that arrives during the owner's turn leaves nothing to alert anybody about.
+func TestWatcherDoesNotAlertAnsweredQuestion(t *testing.T) {
+	fs := &fakeStore{cfg: sampleConfig(), snap: bus.Snapshot{
+		Bus:      model.Bus{Mode: model.ModeCruise},
+		Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+		Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1}},
+	}}
+	fn := &questionNotifier{onWake: func() {
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		fs.snap.Handoffs = []model.Handoff{{ID: "H-1", Stm: "STM-1", Status: model.HandoffClaimed, Round: 1, ClaimEpoch: 2}}
+	}}
+	if err := watch.New(fs, fn, time.Second).TickOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fn.wakes) != 1 || len(fn.notifs) != 0 {
+		t.Errorf("got %+v and %+v, want one wake and no alert", fn.wakes, fn.notifs)
+	}
+}
+
+// questionNotifier lets the owner's turn fail or change the bus.
+type questionNotifier struct {
+	fakeNotifier
+	ownerErr error
+	onWake   func()
+}
+
+func (n *questionNotifier) Wake(ctx context.Context, family model.FamilyID, cmd []string, reason string) error {
+	if n.onWake != nil {
+		n.onWake()
+	}
+	return errors.Join(n.fakeNotifier.Wake(ctx, family, cmd, reason), n.ownerErr)
 }

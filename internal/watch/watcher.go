@@ -8,11 +8,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -293,6 +296,12 @@ func WithRetryBackoff(d time.Duration) Option {
 	}
 }
 
+// WithQuestionLog keeps in dir which open questions the owner and a person have already been
+// asked, so that a restart or the next single pass does not ask them again.
+func WithQuestionLog(dir string) Option {
+	return func(w *Watcher) { w.questionLog = filepath.Join(dir, "asked-questions.json") }
+}
+
 // WithLogger directs diagnostic and actionable failure messages (defaults to os.Stderr).
 func WithLogger(wtr io.Writer) Option {
 	return func(w *Watcher) {
@@ -315,6 +324,8 @@ type Watcher struct {
 	maxRetries    int
 	retryBackoff  time.Duration
 	logger        io.Writer
+
+	questionLog string // empty keeps the state of questions in memory only
 
 	mu            sync.Mutex
 	wg            sync.WaitGroup
@@ -348,6 +359,7 @@ func New(store Store, notifier Notifier, interval time.Duration, opts ...Option)
 	for _, opt := range opts {
 		opt(w)
 	}
+	w.loadQuestions()
 	return w
 }
 
@@ -425,10 +437,27 @@ func (h *tickHealth) observe(w *Watcher, err error) {
 
 // TickOnce runs one sweep-and-notify tick and waits for all dispatched jobs (bounded by
 // WakeTimeout/AlertTimeout). Used by `kvasir watch --once` so subprocesses never orphan.
+// No later tick follows, so it then alerts a person to the questions the owner left open.
 func (w *Watcher) TickOnce(ctx context.Context) error {
 	err := w.Tick(ctx)
 	w.Wait()
-	return err
+	if err != nil {
+		return err
+	}
+	snap, err := w.store.Status(ctx)
+	if err != nil {
+		return err
+	}
+	cfg, err := w.store.LoadConfig(ctx)
+	if err != nil {
+		return err
+	}
+	now := max(w.clock.NowNs(), snap.Bus.LastNowNs)
+	for _, job := range w.collectQuestionAlerts(snap, cfg, true) {
+		w.tryDispatch(ctx, cfg, job, now)
+	}
+	w.Wait()
+	return nil
 }
 
 // Tick executes one non-blocking sweep-and-dispatch pass.
@@ -472,6 +501,9 @@ func (w *Watcher) pruneObsoleteStates(groups ...[]dispatchJob) {
 	for _, group := range groups {
 		for _, j := range group {
 			live[j.ev.Key] = struct{}{}
+			if j.ev.Type == WakeQuestion {
+				live["alert:"+j.ev.Key] = struct{}{} // sent once while the question is open
+			}
 		}
 	}
 	w.mu.Lock()
@@ -512,12 +544,16 @@ func (w *Watcher) collectAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJ
 			jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.NotifyCmd, isAlert: true})
 		}
 	}
-	return append(jobs, w.collectQuestionAlerts(snap, cfg)...)
+	return append(jobs, w.collectQuestionAlerts(snap, cfg, false)...)
 }
 
 // collectQuestionAlerts asks a person once the owner's turn has ended without an answer, or at
-// once when the owner is not launched.
-func (w *Watcher) collectQuestionAlerts(snap bus.Snapshot, cfg model.Config) []dispatchJob {
+// once when the owner is not launched, as during an incident. lastPass is set when no retry of
+// a failed owner turn will follow.
+func (w *Watcher) collectQuestionAlerts(snap bus.Snapshot, cfg model.Config, lastPass bool) []dispatchJob {
+	if len(cfg.NotifyCmd) == 0 {
+		return nil
+	}
 	stmByID := indexStimuli(snap.Stimuli)
 	var jobs []dispatchJob
 	for i := range snap.Handoffs {
@@ -526,21 +562,77 @@ func (w *Watcher) collectQuestionAlerts(snap bus.Snapshot, cfg model.Config) []d
 		if h.Status != model.HandoffAsked || stm.Status != model.StimulusActive {
 			continue
 		}
-		if len(cfg.Families[stm.Owner].WakeCmd) > 0 && !w.isFinished(questionEvent(stm, h).Key) {
+		ev := questionEvent(stm, h)
+		launched := len(cfg.Families[stm.Owner].WakeCmd) > 0 && snap.Bus.Mode != model.ModeIncident
+		if !w.ownerIsDone(ev.Key, launched, lastPass) {
 			continue
 		}
-		ev := questionEvent(stm, h)
 		ev.Key = "alert:" + ev.Key
 		jobs = append(jobs, dispatchJob{ev: ev, cmd: cfg.NotifyCmd, isAlert: true})
 	}
 	return jobs
 }
 
-func (w *Watcher) isFinished(key string) bool {
+// ownerIsDone reports whether no owner turn on the question is running or still to come.
+func (w *Watcher) ownerIsDone(key string, launched, lastPass bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	st, ok := w.states[key]
-	return ok && !st.inFlight && (st.succeeded || st.exhausted)
+	if !ok {
+		return !launched
+	}
+	return !st.inFlight && (!launched || st.succeeded || st.exhausted || (lastPass && st.attempts > 0))
+}
+
+// loadQuestions restores the finished wakes and alerts that saveQuestions wrote. The first tick
+// drops those of questions that are no longer open.
+func (w *Watcher) loadQuestions() {
+	if w.questionLog == "" {
+		return
+	}
+	var keys []string
+	data, err := os.ReadFile(w.questionLog)
+	if err == nil {
+		err = json.Unmarshal(data, &keys)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.logf("watch: cannot read which questions were asked, so some may be asked again: %s\n", err)
+	}
+	for _, key := range keys {
+		w.states[key] = &wakeState{succeeded: true}
+	}
+}
+
+// saveQuestions leaves out alerts that failed, so that a restart tries them again.
+func (w *Watcher) saveQuestions() {
+	if w.questionLog == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	keys := []string{}
+	for key, st := range w.states {
+		alert := strings.HasPrefix(key, "alert:question:")
+		if (alert && st.succeeded) || (strings.HasPrefix(key, "question:") && (st.succeeded || st.exhausted)) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	if err := writeQuestions(w.questionLog, keys); err != nil {
+		w.logf("watch: cannot save which questions were asked, so a restart may ask again: %s\n", err)
+	}
+}
+
+func writeQuestions(file string, keys []string) error {
+	data, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	return errors.Join(platform.ReplaceFile(root, filepath.Base(file), data, 0o644), root.Close())
 }
 
 func questionEvent(stm model.Stimulus, h model.Handoff) WakeEvent {
@@ -764,6 +856,9 @@ func (w *Watcher) runJob(parentCtx context.Context, job dispatchJob) {
 
 	err := w.invokeNotifier(jobCtx, job)
 	w.finishJob(job, err)
+	if job.ev.Type == WakeQuestion {
+		w.saveQuestions()
+	}
 }
 
 func (w *Watcher) invokeNotifier(ctx context.Context, job dispatchJob) error {

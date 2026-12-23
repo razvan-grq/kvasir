@@ -6,6 +6,9 @@ test "$(pwd -P)" = "${KVASIR_REPO:?}/.kvasir/integration-worktree"
 bin="$KVASIR_REPO/../bin"
 "$bin/golangci-lint" run ./cmd/... ./internal/... && "$bin/go" test -count=1 -tags nosync ./cmd/... ./internal/...
 ''']
+# Alerts a person to escalations, halts and questions the owner cannot answer. Without it,
+# they show only in kvasir status. The message is in $KVASIR_NOTIFY_REASON.
+# notify_cmd = ["sh", "-c", 'printf "%s\n" "$KVASIR_NOTIFY_REASON" >> .kvasir/alerts.log']
 # Changes here always need a review. Other small first-round changes land without one.
 risk_paths = ["internal/bus/**", "internal/model/**", "internal/platform/**", "internal/worktree/**", "spec/**"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }

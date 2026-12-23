@@ -146,6 +146,7 @@ func canonicalRepoPath(repoDir string) (string, error) {
 func DefaultStarterConfigTOML(targetBranch string) string {
 	return fmt.Sprintf(`target_branch = %q
 integration_cmd = ["go", "test", "./..."]
+# notify_cmd = ["..."] # gets KVASIR_NOTIFY_REASON; without it, questions and escalations show only in kvasir status
 risk_paths = ["internal/bus/**"]
 risk_min_evidence = { fidelity = "reproduced", permanence = "automated" }
 verify_min_evidence = { fidelity = "read", permanence = "none" }

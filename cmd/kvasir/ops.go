@@ -132,6 +132,7 @@ func cmdWatch(ctx context.Context, opts globalOpts, args []string) int {
 		watch.WithMaxRetries(maxRetries),
 		watch.WithRetryBackoff(retryBackoff),
 		watch.WithLogger(opts.stderr),
+		watch.WithQuestionLog(filepath.Join(opts.repo, ".kvasir")),
 	)
 	if once {
 		if err := w.TickOnce(ctx); err != nil {
