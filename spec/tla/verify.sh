@@ -5,11 +5,11 @@ set -euo pipefail
 # 1. Checks SHA-256 sync against spec/PROTOCOL-V2.md (0.2.0) + SANY syntax/semantics
 # 2. Runs 5 pairwise exhaustive Safety + Omega termination suites and 2 parallel-stimuli suites (must PASS)
 # 3. Runs 4 Temporal Liveness suites under both OwnerFairStep (Spec) and literal KV-24 fairness (SpecLiteral, TR-26; 8/8 must PASS)
-# 4. Verifies 26 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
+# 4. Verifies 27 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (5 safety + 2 parallel + 8 liveness + 26 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (5 safety + 2 parallel + 26 mutations, skips liveness)
+#   bash spec/tla/verify.sh            # full suite (5 safety + 2 parallel + 8 liveness + 27 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (5 safety + 2 parallel + 27 mutations, skips liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
@@ -17,7 +17,7 @@ JAR="$TLA_DIR/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
 PARALLEL_SPEC="$TLA_DIR/KvasirParallel.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
-EXPECTED_PROTO_SHA256="ca7b74511ef15591174f3124046ac6c64b2583be639410ecef22bd58c5f53ad4"
+EXPECTED_PROTO_SHA256="7ba5e2ecf1e167b4bcf941de295ea1914772601940cc808198bd01f796db9aed"
 MODE="${1:-full}"
 TLC_TIMEOUT_SEC="${TLC_TIMEOUT_SEC:-900}"
 
@@ -250,14 +250,14 @@ else
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (26/26 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (27/27 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (5 SAFETY + 2 PARALLEL + 4 STRATEGY LIVENESS + 4 LITERAL LIVENESS) AND MUTATION CONTROLS (26/26 + 26/26 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (5 SAFETY + 2 PARALLEL + 4 STRATEGY LIVENESS + 4 LITERAL LIVENESS) AND MUTATION CONTROLS (27/27 + 27/27 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (5/5 + 2/2 PARALLEL) AND MUTATION CONTROLS (26/26 + 26/26 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (5/5 + 2/2 PARALLEL) AND MUTATION CONTROLS (27/27 + 27/27 TOGGLE-OFF) VERIFIED."
 fi

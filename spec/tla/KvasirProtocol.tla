@@ -59,6 +59,7 @@ CONSTANTS
     MutKeepStaleBase,           \* Mut21, Mut23: keep the old base on failed-land rework and on land
     MutKeepDeadlines,           \* Mut22: rebase time but keep absolute deadlines
     MutPublishUntested,         \* Mut25: when the target moved, publish the tested merge plus the new commits
+    MutPublishFailed,           \* Mut29: publish the merge although its checks failed
     NULL                        \* TLC model value
 
 \* Fixed handoff identifier universe (one implement slot, a second only under MutSecondSlice)
@@ -312,6 +313,7 @@ DelegateVerify(slot) ==
     /\ bus_mode # "incident"
     /\ ~draining
     /\ h[pid].status = "delivered"
+    /\ h[pid].failed_land_base = NULL
     /\ h[pid].child_budget = 2
     /\ h[vid].status = "unused"
     /\ (RankedSet(h[pid].cap) \ excl) # {}
@@ -342,6 +344,7 @@ DelegateTiebreak(slot) ==
     /\ bus_mode # "incident"
     /\ ~draining
     /\ h[pid].status = "delivered"
+    /\ h[pid].failed_land_base = NULL
     /\ h[pid].child_budget = 1
     /\ h[vid].status = "settled"
     /\ h[vid].round = r
@@ -645,7 +648,7 @@ LandCommit(tests_pass, crash_phase) ==
     /\ in_flight_merge # NULL
     /\ (MutDropCommitRecheck \/ LandRecheckHolds)
     /\ in_flight_merge' = NULL
-    /\ target_head' = IF tests_pass /\ crash_phase # "before_ref" THEN commit ELSE target_head
+    /\ target_head' = IF (tests_pass \/ MutPublishFailed) /\ crash_phase # "before_ref" THEN commit ELSE target_head
     /\ IF crash_phase = "none" THEN
            /\ stm_status' = IF tests_pass THEN "settled" ELSE stm_status
            /\ h' = IF tests_pass
@@ -1095,10 +1098,13 @@ KV19_LandOnTarget ==
 \* KV-19.3: no transition drops a commit from the target, including one pushed during a land
 KV19_TargetKeepsCommits == [][target_head \subseteq target_head']_vars
 
-\* KV-19.3: apart from outside pushes, the target only moves to the exact commit that was tested
+\* KV-19.3: apart from outside pushes, the target only moves to the exact commit that was tested,
+\* and only if it passed (the stimulus settles, or a crash leaves that to recovery)
 KV19_LandedIsTested ==
     [][(target_head' # target_head /\ last_op' # "env_ext") =>
-           (in_flight_merge # NULL /\ target_head' = in_flight_merge.merged)]_vars
+           /\ in_flight_merge # NULL
+           /\ target_head' = in_flight_merge.merged
+           /\ stm_status' = "settled" \/ pending_head' # NULL]_vars
 
 KV21_MonotonicEpochsAction ==
     \A id \in AllIds :
