@@ -180,7 +180,7 @@ quick_cmd = ["sh", "-c", "go vet ./... && go test -short ./..."]
 
 ### Slow checks and containers
 
-`land` runs `integration_cmd` inside the owner's turn, one stimulus at a time. Before a round in a repository whose checks take minutes or start containers:
+`land` runs `integration_cmd` inside the owner's turn, one stimulus at a time. Before the first round in an existing repository, use the [existing-promises](../.agents/skills/existing-promises/SKILL.md) skill to list what must not break and which check protects it. Before a round in a repository whose checks take minutes or start containers:
 
 - **Time limits.** Set `integration_timeout_s` above the slowest full run, including a first image pull. A run that exceeds it counts as a failed check and costs a round. `holdout_cmd` gets the same limit again. Start the watcher with a `--wake-timeout` of at least twice that plus the owner's own work, because a landing may first wait for the one ahead. The default is 10 minutes. Check the owner CLI's own limit for a single shell command too.
 - **Waiting.** A second `land` waits for the one ahead for up to `integration_timeout_s`, then exits `75`. Run it again, or raise the wait with `kvasir --lock-wait <duration>`. An owner family with `max_wip = 1` lands one stimulus at a time and does not wait.
