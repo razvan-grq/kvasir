@@ -39,7 +39,7 @@ Governing principles:
 - [SPEC-1.2] **Separate protocol requirements from implementation internals.** State what a conforming bus/actor must guarantee (`CGO_ENABLED=0` static binary or file-lock semantics only where part of the system boundary), without prescribing internal package/variable names.
 - [SPEC-1.3] **No unenforceable behavior in normative `MUST` rules.** Do not write `MUST` on self-reported or unobservable agent internals that the bus cannot validate; either enforce it mechanically at a boundary, label it as an audited actor claim, or make it a `SHOULD` recommendation.
 - [SPEC-1.4] **No proposal framing, rationale, history, or "TBD" inside normative sections.** Keep deferrals and review history strictly in non-normative sections or `docs/`.
-- [SPEC-1.5] **Don't specify what can't be defined or calibrated yet** (such as Wave C adaptive statistical formulas before telemetry exists). Log the inputs now and defer the mechanism cleanly.
+- [SPEC-1.5] **Don't specify what can't be defined or calibrated yet** (such as formulas for learning from results before there is data). Log the inputs now and defer the mechanism cleanly.
 
 ### 2. Precise normative language
 - [SPEC-2.1] **Use RFC 2119 keywords deliberately.** `MUST` is a hard requirement, `MUST NOT` is a prohibition, and `SHOULD` / `SHOULD NOT` is a labeled recommendation with valid exceptions. **Drop `MAY`**, because anything not prohibited is already permitted ("things that are not required are automatically 'may'"). Do not use "will" to define normative behavior.
@@ -60,7 +60,7 @@ Governing principles:
 - [SPEC-4.2] **Forward-compatible defaults.** Optional config blocks and nullable fields state their exact behavior when unset.
 
 ### 5. Terminology and naming
-- [SPEC-6.1] **Use one term per concept, defined before use.** Never mix v1 bio nicknames (*lobe*, *impulse*, *nociception*, *homeostasis*) or undefined terms (*wave* when no wave record exists) into normative rules.
+- [SPEC-6.1] **Use one term per concept, defined before use.** Never use metaphors borrowed from other fields or undefined terms (*wave* when no wave record exists) into normative rules.
 - [SPEC-6.2] **Consistent casing for keys and enums.** Field names (`snake_case` in Kvasir JSON/TOML) and enum literals (`"ready"`, `"claimed"`, `"delivered"`, `"settled"`, `"escalated"`, `"dlq"`) must match identically across config examples, §3 tables, §4 transitions, and §7 telemetry.
 - [SPEC-6.3] **Specific types in serialization tables** (`uint64`, `int64`, `int`, `bool`, `string`, `string | null`, `string[]`, never vague "number" or "timestamp").
 - [SPEC-6.4] **Disambiguate shared field names** (`stm.status` vs `h.status`; `stm.owner` vs `h.claimed_by`; `parent.delivered_commit` vs `v.delivered_commit`).

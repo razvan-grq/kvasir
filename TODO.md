@@ -106,7 +106,7 @@ Commit `d546c23` bounded drain scans and added a mode check during trace replay,
 
 - [ ] GR-24 — Add a reference oracle for accepted and refused transitions, reviews, tiebreaks, escalation, expiry, multiple stimuli and the termination measure.
 - [ ] GR-42 and GR-43 — Propagate directory synchronization errors and validate event mode against replayed mode across transitions.
-- [x] Compare replayed sequence, mode and record state with the saved bus files in [doctor](docs/PROTOCOL-NOTES.md#1-threat-model--single-user-local-cli-boundaries-poka-yoke-rungs).
+- [x] Compare replayed sequence, mode and record state with the saved bus files in [doctor](docs/PROTOCOL-NOTES.md#1-threat-model-and-limits-of-a-local-tool).
 - [ ] GR-35 and GR-44 — Avoid repeated full-log scans for drain counts, sequence lookup and torn-tail recovery. Test records spanning the read boundary.
 - [ ] GR-31 — Split `GitRepo` by consumer on the next relevant interface change.
 
@@ -117,7 +117,7 @@ These items were planned for after a successful Step 4. They wait for that or fo
 - [x] Push the repository to GitHub. The Step 1 baseline `2a40408` is published.
 - [ ] Add a release workflow that builds all four targets on one runner, with provenance: macOS and Linux on `amd64` and `arm64`.
 - [ ] Finalize the logo in light and dark variants.
-- [ ] Wave C math once real outcome data exists: adaptive routing, reviewer diversity, `kvasir dream` compaction and nociception path hooks ([CS-05](docs/COLD-BACKLOG.md#cs-05), [vocabulary B-02](docs/VOCABULARY.md#b-candidates-from-biology)).
+- [ ] Once real outcome data exists: choose families from past results, pair reviewers who miss different bugs and replay past events to propose checks ([CS-05](docs/COLD-BACKLOG.md#cs-05), [ideas not built](docs/VOCABULARY.md#not-built)).
 
 <a id="b-measure-repeated-runs-across-projects"></a>
 
@@ -173,7 +173,7 @@ Run this comparison on selected fixes across projects. Use isolated experimental
 Each summary keeps the decision, the evidence and who did the work.
 
 - **Stack.** Go with `CGO_ENABLED=0`: one static binary for macOS and Linux, goroutines and `context` for the watcher, `flock` file locks, race tests and native fuzzing. Dependencies are the standard library plus at most one pure-Go TOML or YAML parser.
-- **Where the math fits.** The design math was introduced in three waves. Wave A shaped the specification and the TLA+ model: scopes, epochs, lease caps, drain and reset, the evidence lattice and event fields. Wave B became pure Go packages with property and fuzz tests: the evidence lattice, the leaky review gate with decay, WSJF priority and scope overlap and containment. Two Wave B ideas were not built. Fixed limits on active stimuli and work in progress stand in for the findings-backlog cap. Overlapping write scopes are refused (`KV-10`) instead of being scheduled into conflict-free waves by graph coloring. Wave C is still open (see [Later](#later-release-and-adaptive-math)). See the [formal model](docs/FORMAL-MODEL.md).
+- **Design model.** The ideas were added in three steps. The first shaped the specification and the TLA+ model: scopes, epochs, lease caps, drain and reset, two-scale evidence and event fields. The second became Go packages with property and fuzz tests: evidence, the review gate, task priority and scope checks. Two ideas from that step were not built. Fixed limits on active stimuli and work in progress replace a limit on open findings. Overlapping work is not scheduled automatically. Instead, landings run one at a time and each is tested on the current target. The third step, learning from results, is still open (see [Later](#later-release-and-adaptive-math)). See the [design model](docs/FORMAL-MODEL.md).
 - **Step 1 · Protocol specification.** [`spec/PROTOCOL-V2.md`](spec/PROTOCOL-V2.md) froze the handoff tuple, state machine, settlement guards, event schema and `kvasir.toml` format as `0.1.2` on 19 December 2026. Revision `0.1.3` (21 December 2026) pins rework bases, rebases deadlines and separates binary review triggers from line counts. Revision `0.2.0` (23 December 2026) gives each stimulus one slice and replaces `settle` with a single tested `land`. It is in review.
 - **Step 2 · TLA+ model check.** Gemini (Antigravity) model-checked the lease and epoch kernel: 6 safety and 5 liveness configurations, the liveness ones under both fairness modes (16 passing runs in all), with 20 single-guard mutation controls that fail as expected. Cross-family findings were folded into `0.1.1` and `0.1.2`. See the [TLA+ report](docs/TLA-REPORT.md) and [`spec/tla/`](spec/tla/).
 - **Step 3 · Go CLI.** A static binary implements all 14 protocol verbs plus `init`, `watch`, `status`, `doctor` and `prune`. It has race, fuzz, property and lint checks and validates traces against the state machine. The reference oracle (GR-24) was deferred.

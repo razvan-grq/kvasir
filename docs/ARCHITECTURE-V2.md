@@ -13,7 +13,7 @@
 
 ## What Felt Wrong in v1
 1. **Watcher terminals burned LLM tokens just to summarize a 20-line file** and relied on the human to relay it to the orchestrator.
-2. **Synchronous REST ping-pong:** Most impulses were "stop and check my homework", leaving one side idle while waiting.
+2. **Synchronous REST ping-pong:** Most messages were "stop and check my homework", leaving one side idle while waiting.
 3. **One shared working tree:** Forced lockstep turns instead of independent parallel delivery.
 4. **Hardcoded to 2 families (`antigravity` / `claude`)** and `jkscli` paths/model names.
 
@@ -45,6 +45,6 @@
 
 ### 4. Autonomous Delivery by Default, Escalation Only on Stall
 - **Normal path:** `Stimulus -> Split & Delegate -> Autonomous Worktree Delivery -> Stimulus Owner Integrates -> Quiescent`.
-- **Exception path ("check my homework"):** Triggered only when a family fails to converge within its round budget, hits an ambiguity, or touches a mandatory high-risk path (`nociception` / CODEOWNERS-style).
+- **Exception path ("check my homework"):** Triggered only when a family fails to converge within its round budget, hits an ambiguity, or touches a high-risk path that always needs review.
 - **3-family tiebreaker:** If Family A stalls and Family B disagrees (or also stalls), Family C can act as a bounded tiebreaker before escalating to the owner.
 - **Post-stall learning:** Every escalated/stalled resolution distills a durable check (lint rule, test, spec invariant, or playbook cue) so the failure doesn't recur.

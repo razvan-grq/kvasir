@@ -32,10 +32,10 @@ Offline setup checks shipped as `kvasir doctor --setup` in [Step 4A.5](../TODO.m
 
 ### CS-02 · Comparable family evaluations
 
-A possible `kvasir bench` would run the same slice in twin worktrees at an identical `base_commit`. Planted defects could measure verification precision and correlated misses ($\rho_{ij}$). Record model identity in the journal for now. A future `model_id` event field would require a schema revision.
+A possible `kvasir bench` would run the same slice in twin worktrees at an identical `base_commit`. Planted defects could measure how precise reviews are and how often two families miss the same defect. Record model identity in the journal for now. A future `model_id` event field would require a schema revision.
 
 - **Why wait** — First exercise the Go bus, worktree runner and holdout checks. The manually coordinated S4-001 review covers one task. The original estimate of roughly 40–60 slices for passive Beta intervals depends on the outcomes observed.
-- **Trigger** — Before enabling Wave C adaptive routing (`FORMAL-MODEL.md §4.6`, `§4.8`), or when choosing default `[roles]` rankings across 3+ families.
+- **Trigger** — Before enabling [adaptive routing](FORMAL-MODEL.md#ideas-that-are-not-built), or when choosing default `[roles]` rankings across 3+ families.
 
 <a id="cs-08"></a>
 
@@ -165,7 +165,7 @@ Keep routing manual while gathering comparable cases under CS-02. Retries on one
 
 ### CS-05 · Adaptive routing and reviewer diversity
 
-Wave C could use Beta/Thompson sampling and delta-rule updates for routing, correlated misses for reviewer selection (`FORMAL-MODEL.md` §§4.6 and 4.8), and statistical process control for thresholds and WIP. Related ideas include scheduled `dream` replay and automated playbook pruning.
+Kvasir could [learn which family to use](FORMAL-MODEL.md#learning-which-family-to-use) from past results and [choose reviewers who miss different bugs](FORMAL-MODEL.md#choosing-a-reviewer-with-different-blind-spots). It could also adjust limits only when a metric leaves its normal range. Related ideas are replaying past events on a schedule and removing unused playbooks.
 
 - **Why wait** — Deterministic ranked failover gives us a baseline. Early outcomes are noisy, and confirmed misses require independent adjudication beyond the KV-25 trace.
 - **Trigger** — `events.jsonl` accumulates $\ge 50$ settled slices and overlapping reviews with ground-truth `confirmed` labels (Step 4 / Phase 2+).

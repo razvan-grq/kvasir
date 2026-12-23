@@ -11,7 +11,7 @@ Meant to match the code. Where they describe a check that is not built yet, they
 | [Worker playbook](WORKER-PLAYBOOK.md) | How owners, implementers, reviewers and operators work a stimulus: context files, claims and renewals, delivery, tiers, diagnostics, safe landing and recovery |
 | [Protocol reading guide](PROTOCOL-GUIDE.md) | Find the rules, implementation and tests for a task, from claiming work to landing and recovery |
 | [Protocol notes](PROTOCOL-NOTES.md) | Threat model, accepted trade-offs and daemon recommendations that sit beside the normative protocol |
-| [Glossary](GLOSSARY.md) | Plain-English meanings of the terms used across the specification and docs. Its later sections also explain design-research vocabulary that is not part of current behavior |
+| [Glossary](GLOSSARY.md) | Plain meanings of the terms used in the specification and docs |
 | [Examples](examples/) | The first-claim configuration, objective and brief used by the README, and example context files |
 
 The normative rules live in [`spec/`](../spec/): the [protocol](../spec/PROTOCOL-V2.md), the [TLA+ model](../spec/tla/) and the [measurement schema](../spec/measurements/README.md).
@@ -39,5 +39,5 @@ Design notes from before and during the first implementation. They explain where
 | Document | What it covers |
 |---|---|
 | [Architecture notes](ARCHITECTURE-V2.md) | Lessons from the earlier two-family prototype and the topology that led to the protocol |
-| [Formal model](FORMAL-MODEL.md) | The set-theoretic and algebraic model behind the protocol, and the measurement fields it suggested |
-| [Vocabulary](VOCABULARY.md) | Biology, manufacturing and systems analogies, and which mechanisms were adopted |
+| [Design model](FORMAL-MODEL.md) | Why the protocol works the way it does, ideas that are not built and what to measure |
+| [Where the ideas came from](VOCABULARY.md) | Sources behind each mechanism, and which ideas were adopted |
