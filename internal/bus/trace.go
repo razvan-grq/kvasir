@@ -22,6 +22,8 @@ type traceState struct {
 	handoffs    map[model.HandoffID]model.EventStatus
 	stimuli     map[model.StimulusID]model.EventStatus
 	slices      map[model.StimulusID]model.HandoffID
+	owners      map[model.StimulusID]model.Actor
+	questions   map[model.HandoffID]model.Question // the open one
 }
 
 // ValidateTrace replays an events.jsonl stream and enforces KV-25 conformance:
@@ -44,13 +46,15 @@ func replayTrace(r io.Reader) (*traceState, error) {
 		return nil, fmt.Errorf("read trace: %w", err)
 	}
 	ts := &traceState{
-		failed:   make(map[model.HandoffID]bool),
-		nextSeq:  1,
-		parents:  make(map[model.HandoffID]model.StimulusID),
-		epochs:   make(map[model.HandoffID]model.ClaimEpoch),
-		handoffs: make(map[model.HandoffID]model.EventStatus),
-		stimuli:  make(map[model.StimulusID]model.EventStatus),
-		slices:   make(map[model.StimulusID]model.HandoffID),
+		failed:    make(map[model.HandoffID]bool),
+		nextSeq:   1,
+		parents:   make(map[model.HandoffID]model.StimulusID),
+		epochs:    make(map[model.HandoffID]model.ClaimEpoch),
+		handoffs:  make(map[model.HandoffID]model.EventStatus),
+		stimuli:   make(map[model.StimulusID]model.EventStatus),
+		slices:    make(map[model.StimulusID]model.HandoffID),
+		owners:    make(map[model.StimulusID]model.Actor),
+		questions: make(map[model.HandoffID]model.Question),
 	}
 	for line := range strings.Lines(string(data)) {
 		trimmed := strings.TrimSpace(line)
@@ -239,6 +243,7 @@ func (ts *traceState) recordOpen(ev model.Event) error {
 		return fmt.Errorf("seq %d: duplicate open for stimulus %s", ev.Seq, *ev.Stm)
 	}
 	ts.stimuli[*ev.Stm] = *ev.ToStatus
+	ts.owners[*ev.Stm] = ev.Actor
 	return nil
 }
 
@@ -387,7 +392,38 @@ func (ts *traceState) checkProtocolFields(ev model.Event) error {
 	if ev.Verb == model.VerbLand {
 		return ts.checkLand(ev)
 	}
+	if ev.Verb == model.VerbAsk || ev.Verb == model.VerbAnswer {
+		if err := ts.checkQuestion(ev); err != nil {
+			return err
+		}
+	}
 	return ts.checkReworkBase(ev)
+}
+
+// checkQuestion accepts a question only from the claim that ends with it, and an answer only
+// to the question that is open (KV-26).
+func (ts *traceState) checkQuestion(ev model.Event) error {
+	if ev.Question == nil {
+		return fmt.Errorf("seq %d: %s without a question", ev.Seq, ev.Verb)
+	}
+	id, q := *ev.HandoffID, *ev.Question
+	asked := q
+	asked.Answer, asked.AnsweredBy = "", ""
+	if ev.Verb == model.VerbAsk {
+		if q != asked || q.Question == "" || q.ClaimEpoch != *ev.ClaimEpoch || model.FamilyActor(q.Family) != ev.Actor {
+			return fmt.Errorf("seq %d: question on %s contradicts its ask event", ev.Seq, id)
+		}
+		ts.questions[id] = q
+		return nil
+	}
+	if q.Answer == "" || q.AnsweredBy != ev.Actor || (ev.Actor != model.ActorHuman && ev.Actor != ts.owners[*ev.Stm]) {
+		return fmt.Errorf("seq %d: answer on %s contradicts its event", ev.Seq, id)
+	}
+	if asked != ts.questions[id] {
+		return fmt.Errorf("seq %d: answer on %s is not for the open question", ev.Seq, id)
+	}
+	delete(ts.questions, id)
+	return nil
 }
 
 // checkLand accepts one land per round, and only an outcome that matches the new status (KV-19).

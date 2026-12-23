@@ -1,8 +1,10 @@
 package bus_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,9 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 	ask := func(epoch model.ClaimEpoch, text string) (model.Handoff, error) {
 		return b.Ask(ctx, bus.AskRequest{ID: "H-1", Actor: "gemini", Epoch: epoch, Tier: 1, Text: text})
 	}
+	answer := func(id model.HandoffID, actor model.Actor, epoch model.ClaimEpoch, text string) (model.Handoff, error) {
+		return b.Answer(ctx, bus.AnswerRequest{ID: id, Actor: actor, Epoch: epoch, Text: text})
+	}
 	_, err := b.OpenStimulus(ctx, "STM-1", "claude")
 	mustOK(nil, err)
 	_, err = b.Delegate(ctx, bus.DelegateRequest{
@@ -36,17 +41,21 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")}, Priority: model.Priority{DurationEst: 1},
 	})
 	mustOK(nil, err)
-	_, err = b.Claim(ctx, "gemini")
-	mustOK(nil, err)
-
-	h, err := ask(2, "which?")
-	refused("a question with an old claim", h, err)
+	h, err := b.Claim(ctx, "gemini")
+	mustOK(h, err)
+	began := *h.ClaimedAtNs
+	h, err = ask(2, "which?")
+	refused("a question for a claim that does not exist", h, err)
+	h, err = b.Renew(ctx, "H-1", "gemini", 1)
+	mustOK(h, err)
 	h, err = ask(1, " \n")
 	refused("an empty question", h, err)
 	for n := model.ClaimEpoch(1); n <= 3; n++ {
+		h, err = ask(n-1, "json or toml?")
+		refused("a question from an earlier claim", h, err)
 		h, err = ask(n, "json or toml?")
 		mustOK(h, err)
-		if h.Status != model.HandoffAsked || h.ClaimedBy != nil || h.LeaseExpiresAtNs != nil {
+		if h.Status != model.HandoffAsked || h.ClaimedBy != nil || h.LeaseExpiresAtNs != nil || h.RenewCount != 0 {
 			t.Fatalf("after ask: %+v", h)
 		}
 		// Nobody works on it, however long the answer takes.
@@ -54,18 +63,23 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 		mustOK(nil, b.SweepExpired(ctx))
 		h, err = b.Claim(ctx, "codex")
 		refused("a claim before the answer", h, err)
-		h, err = b.Answer(ctx, "H-1", "codex", "json")
+		h, err = answer("H-1", "codex", n, "json")
 		refused("an answer from another family", h, err)
-		h, err = b.Answer(ctx, "H-1", model.ActorHuman, "")
+		h, err = answer("H-1", model.ActorHuman, n, "")
 		refused("an empty answer", h, err)
-		h, err = b.Answer(ctx, "H-1", model.ActorHuman, "json")
+		h, err = answer("H-1", model.ActorHuman, n-1, "toml")
+		refused("a late answer to an earlier question", h, err)
+		h, err = answer("H-1", model.ActorHuman, n, "json")
 		mustOK(h, err)
-		h, err = b.Answer(ctx, "H-1", model.ActorHuman, "toml")
+		if h.PreferFamily == nil || *h.PreferFamily != "gemini" {
+			t.Fatalf("the asker is not preferred: %v", h.PreferFamily)
+		}
+		h, err = answer("H-1", model.ActorHuman, n, "toml")
 		refused("a second answer", h, err)
 		h, err = b.Claim(ctx, "gemini")
 		mustOK(h, err)
 		want := model.Question{ClaimEpoch: n, Family: "gemini", Tier: 1, Question: "json or toml?", Answer: "json", AnsweredBy: model.ActorHuman}
-		if h.ClaimEpoch != n+1 || h.ReofferCount != 0 || len(h.TriedFamilies) != 0 || h.Questions[n-1] != want {
+		if h.ClaimEpoch != n+1 || h.ReofferCount != 0 || len(h.TriedFamilies) != 0 || h.Questions[n-1] != want || *h.FirstClaimedAtNs != began {
 			t.Fatalf("after answer %d: %+v", n, h)
 		}
 	}
@@ -94,11 +108,35 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 	refused("a rework during a paused review", h, err)
 	_, err = b.Escalate(ctx, "STM-1", nil, model.ActorHuman, nil)
 	mustOK(nil, err)
-	h, err = b.Answer(ctx, "R-verify", model.ActorHuman, "yes")
+	h, err = answer("R-verify", model.ActorHuman, 1, "yes")
 	refused("an answer after escalation", h, err)
 
-	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+	log, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
 	mustOK(nil, err)
-	defer func() { _ = f.Close() }()
-	mustOK(nil, bus.ValidateTrace(f))
+	mustOK(nil, bus.ValidateTrace(bytes.NewReader(log)))
+	assertQuestionReplayRules(t, string(log))
+}
+
+// assertQuestionReplayRules changes one detail of the ask and answer events at a time.
+func assertQuestionReplayRules(t *testing.T, log string) {
+	t.Helper()
+	const asker = `"question":{"claim_epoch":1,"family":"gemini"`
+	const ask, answered = asker + `,"tier":1,"question":"json or toml?"}`, `"answer":"json","answered_by":"human"`
+	for name, change := range map[string][2]string{
+		"question of another claim":   {asker, strings.Replace(asker, "1", "99", 1)},
+		"question of another family":  {asker, strings.Replace(asker, "gemini", "codex", 1)},
+		"empty question":              {ask, strings.Replace(ask, "json or toml?", "", 1)},
+		"missing question":            {ask, `"question":null`},
+		"question that has an answer": {ask, strings.TrimSuffix(ask, "}") + "," + answered + "}"},
+		"answer from somebody else":   {answered, strings.Replace(answered, "human", "codex", 1)},
+		"empty answer":                {answered, strings.Replace(answered, `"json"`, `""`, 1)},
+		"answer to another question":  {`"question":"json or toml?",` + answered, `"question":"tabs?",` + answered},
+	} {
+		changed := strings.ReplaceAll(log, change[0], change[1])
+		if changed == log {
+			t.Errorf("%s: %q is not in the log", name, change[0])
+		} else if err := bus.ValidateTrace(strings.NewReader(changed)); err == nil {
+			t.Errorf("replay accepts a log with this fault: %s", name)
+		}
+	}
 }

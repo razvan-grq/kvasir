@@ -474,6 +474,9 @@ func (b *Bus) commitClaim(state *model.Bus, cfg model.Config, actor model.Family
 	h.ClaimedVendor = cfg.Families[actor].Vendor
 	h.ClaimEpoch++
 	h.ClaimedAtNs = new(now)
+	if h.FirstClaimedAtNs == nil {
+		h.FirstClaimedAtNs = new(now)
+	}
 	exp := min(now+h.ClaimTTLS*1e9, now+h.LeaseCapS*1e9)
 	h.LeaseExpiresAtNs = new(exp)
 	h.RenewCount = 0

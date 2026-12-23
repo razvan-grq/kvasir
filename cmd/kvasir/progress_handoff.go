@@ -323,7 +323,10 @@ func classifyAskedHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, 
 	hp.State = stateBlocked
 	hp.Blocker = "question_open"
 	hp.Reason = fmt.Sprintf("%s (%s) asks about %s: %s", q.Family, h.Kind, h.ID, q.Question)
-	hp.NextAction = fmt.Sprintf("Answer it: kvasir answer --id %s --actor human --text \"<answer>\"", h.ID)
+	if env.cfgErr == nil && len(env.cfg.NotifyCmd) == 0 {
+		hp.Reason += " (no notify_cmd is set, so nobody is alerted)"
+	}
+	hp.NextAction = fmt.Sprintf("Answer it: kvasir answer --id %s --actor human --epoch %d --text \"<answer>\"", h.ID, q.ClaimEpoch)
 	return &blockerDetail{
 		Kind:       "question_open",
 		Code:       "KV-26",

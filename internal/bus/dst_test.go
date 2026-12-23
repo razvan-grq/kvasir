@@ -218,7 +218,7 @@ var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fak
 		snap, _ := b.Status(ctx)
 		for _, h := range snap.Handoffs {
 			if h.Status == model.HandoffAsked {
-				_, _ = b.Answer(ctx, h.ID, model.ActorHuman, "this one")
+				_, _ = b.Answer(ctx, bus.AnswerRequest{ID: h.ID, Actor: model.ActorHuman, Epoch: h.ClaimEpoch, Text: "this one"})
 				return
 			}
 		}

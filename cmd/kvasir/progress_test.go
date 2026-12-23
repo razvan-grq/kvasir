@@ -887,13 +887,13 @@ func TestStatusShowsOpenQuestion(t *testing.T) {
 	view := mustStatusViewJSON(t, repo)
 	hp := view.Progress.Handoffs[0]
 	if hp.State != stateBlocked || hp.Blocker != "question_open" || !strings.Contains(hp.Reason, "json or toml?") ||
-		!strings.Contains(hp.NextAction, "kvasir answer --id H-1 --actor human") {
+		!strings.Contains(hp.NextAction, "kvasir answer --id H-1 --actor human --epoch 1 ") || !strings.Contains(hp.Reason, "nobody is alerted") {
 		t.Fatalf("state=%s blocker=%q reason=%q next=%q", hp.State, hp.Blocker, hp.Reason, hp.NextAction)
 	}
 	if code, _, _ := runCLI(t, "--repo", repo, "claim", "--actor", "codex"); code == 0 {
 		t.Fatal("an open question was claimed")
 	}
-	mustRunOK(t, base, "answer", "--id", "H-1", "--actor", "human", "--text", "json")
+	mustRunOK(t, base, "answer", "--id", "H-1", "--actor", "human", "--epoch", "1", "--text", "json")
 	mustRunOK(t, base, "claim", "--actor", "gemini")
 	mustRunOK(t, base, "doctor")
 	events, err := os.ReadFile(filepath.Join(repo, ".kvasir", "events.jsonl"))

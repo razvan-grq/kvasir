@@ -37,34 +37,47 @@ func (b *Bus) Ask(ctx context.Context, req AskRequest) (model.Handoff, error) {
 		h.Questions = append(h.Questions, model.Question{ClaimEpoch: h.ClaimEpoch, Family: req.Actor, Tier: req.Tier, Question: text})
 		h.Status = model.HandoffAsked
 		h.ClearClaim()
+		h.RenewCount = 0
 		return model.Event{Verb: model.VerbAsk, Actor: model.FamilyActor(req.Actor), FromStatus: evStatus(model.HandoffClaimed)}, nil
 	})
 }
 
+// AnswerRequest is the reply to the question that was asked at claim epoch Epoch.
+type AnswerRequest struct {
+	ID    model.HandoffID
+	Actor model.Actor
+	Epoch model.ClaimEpoch
+	Text  string
+}
+
 // Answer records the reply of the owner or a person and makes the handoff ready again (KV-26).
-func (b *Bus) Answer(ctx context.Context, id model.HandoffID, actor model.Actor, text string) (model.Handoff, error) {
-	return b.updateQuestion(ctx, id, func(state *model.Bus, h *model.Handoff) (model.Event, error) {
+// It refuses a reply to an earlier question, which can arrive after the next one was asked.
+func (b *Bus) Answer(ctx context.Context, req AnswerRequest) (model.Handoff, error) {
+	return b.updateQuestion(ctx, req.ID, func(state *model.Bus, h *model.Handoff) (model.Event, error) {
 		stm, err := b.store.loadStimulus(h.Stm)
 		if err != nil {
 			return model.Event{}, err
 		}
-		if actor != model.ActorHuman && actor != model.FamilyActor(stm.Owner) {
+		if req.Actor != model.ActorHuman && req.Actor != model.FamilyActor(stm.Owner) {
 			return model.Event{}, errForbidden("KV-26", "only stimulus owner %q or human may answer %s", stm.Owner, h.ID)
 		}
 		if h.Status != model.HandoffAsked || len(h.Questions) == 0 {
 			return model.Event{}, errConflict("KV-26", "handoff %s is %s and has no open question", h.ID, h.Status)
 		}
-		text = strings.TrimSpace(text)
+		q := &h.Questions[len(h.Questions)-1]
+		if req.Epoch != q.ClaimEpoch {
+			return model.Event{}, errConflict("KV-26", "the open question on %s is from epoch %d, not %d; read it before you answer", h.ID, q.ClaimEpoch, req.Epoch)
+		}
+		text := strings.TrimSpace(req.Text)
 		if text == "" {
 			return model.Event{}, errConflict("KV-26", "the answer is empty")
 		}
-		q := &h.Questions[len(h.Questions)-1]
-		q.Answer, q.AnsweredBy = text, actor
+		q.Answer, q.AnsweredBy = text, req.Actor
 		h.PreferFamily = new(q.Family)
 		h.Status = model.HandoffReady
 		h.ReadySinceNs = state.LastNowNs
 		h.ReadyAfterNs = max(state.DrainUntilNs, state.LastNowNs)
-		return model.Event{Verb: model.VerbAnswer, Actor: actor, FromStatus: evStatus(model.HandoffAsked)}, nil
+		return model.Event{Verb: model.VerbAnswer, Actor: req.Actor, FromStatus: evStatus(model.HandoffAsked)}, nil
 	})
 }
 

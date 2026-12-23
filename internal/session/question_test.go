@@ -31,7 +31,7 @@ func TestOwnerQuestionWake(t *testing.T) {
 	if !ok {
 		t.Fatal("an open question has no prompt")
 	}
-	assertContainsAll(t, "owner", prompt, "json or toml?", "kvasir answer --id H-1 --actor claude", "do not guess", "a person is asked")
+	assertContainsAll(t, "owner", prompt, "json or toml?", "kvasir answer --id H-1 --actor claude --epoch 1 ", "do not guess", "open for a person")
 	if captureOwnerDecision(snap, ev) != nil {
 		t.Error("a turn that leaves the question open counts as a failed turn")
 	}
@@ -78,6 +78,32 @@ func TestAnswersReachTheNextClaim(t *testing.T) {
 	h.ClaimEpoch = 3
 	if note := ad.pausedNote(h); note != "" {
 		t.Errorf("a later attempt is sent to an old worktree: %q", note)
+	}
+}
+
+// The answer has to be in the prompt that is really built, also for another family and after rework.
+func TestPromptOfTheNextClaimHasTheAnswer(t *testing.T) {
+	h := model.Handoff{
+		ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 1, ClaimEpoch: 2,
+		Questions: []model.Question{{ClaimEpoch: 1, Family: "gemini", Question: "json or toml?", Answer: "toml, says the README", AnsweredBy: "claude"}},
+	}
+	ad, cs, _ := setupAdapter(t, &fakeBus{snap: bus.Snapshot{Handoffs: []model.Handoff{h}}}, &fakeRunner{}, "codex")
+	if _, err := cs.PublishBrief(brief.Brief{Stm: h.Stm, HandoffID: h.ID, Round: 2, ObjectiveRevision: 1, Kind: h.Kind, Assignment: "again"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range []struct {
+		round int
+		epoch model.ClaimEpoch
+	}{{1, 2}, {2, 3}} {
+		h.Round, h.ClaimEpoch = claim.round, claim.epoch
+		_, prompt, err := ad.prepareWorkerPrompt(t.Context(), "codex", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertContainsAll(t, "implementer", prompt, "json or toml? Answer: toml, says the README")
+		if got := strings.Contains(prompt, "stopped to ask a question"); got != (claim.epoch == 2) {
+			t.Errorf("epoch %d is sent to the paused attempt: %v", claim.epoch, got)
+		}
 	}
 }
 

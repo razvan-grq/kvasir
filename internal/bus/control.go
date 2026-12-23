@@ -585,8 +585,12 @@ func shiftDeadlines(txn *txnRecord, all []model.Handoff, shift int64) error {
 		case model.HandoffReady:
 			h.ReadySinceNs = max(0, h.ReadySinceNs-shift)
 			h.ReadyAfterNs = max(0, h.ReadyAfterNs-shift)
-		case model.HandoffAsked, model.HandoffDelivered, model.HandoffSettled, model.HandoffEscalated, model.HandoffDLQ:
+		case model.HandoffAsked:
+		case model.HandoffDelivered, model.HandoffSettled, model.HandoffEscalated, model.HandoffDLQ:
 			continue
+		}
+		if h.FirstClaimedAtNs != nil {
+			h.FirstClaimedAtNs = new(*h.FirstClaimedAtNs - shift)
 		}
 		if err := txn.putHandoff(*h); err != nil {
 			return err

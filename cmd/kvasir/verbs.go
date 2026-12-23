@@ -284,24 +284,25 @@ func cmdAsk(ctx context.Context, opts globalOpts, args []string) int {
 }
 
 func cmdAnswer(ctx context.Context, opts globalOpts, args []string) int {
-	var id, actor, text string
+	var req bus.AnswerRequest
 	if !parseSubFlags(opts, "answer", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&id, "id", "", "handoff ID")
-		fs.StringVar(&actor, "actor", "", "human | owner family ID")
-		fs.StringVar(&text, "text", "", "the answer")
+		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
+		fs.StringVar((*string)(&req.Actor), "actor", "", "human | owner family ID")
+		fs.Uint64Var((*uint64)(&req.Epoch), "epoch", 0, "claim_epoch of the question, as shown by kvasir status")
+		fs.StringVar(&req.Text, "text", "", "the answer")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	if id == "" || actor == "" || text == "" {
-		return p.usageErr("--id, --actor and --text are required", `Example: kvasir answer --id H-0001 --actor human --text "The first one"`)
+	if req.ID == "" || req.Actor == "" || req.Epoch == 0 || req.Text == "" {
+		return p.usageErr("--id, --actor, --epoch and --text are required", `Example: kvasir answer --id H-0001 --actor human --epoch 1 --text "The first one"`)
 	}
 	b, _, err := openBus(opts)
 	if err != nil {
 		return p.fail(err, "")
 	}
 	defer func() { _ = b.Close() }()
-	h, err := b.Answer(ctx, model.HandoffID(id), model.Actor(actor), text)
+	h, err := b.Answer(ctx, req)
 	if err != nil {
 		return p.fail(err, "")
 	}

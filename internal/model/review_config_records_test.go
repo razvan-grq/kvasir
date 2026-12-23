@@ -325,6 +325,16 @@ func TestHasActiveReviewAndConfigPaths(t *testing.T) {
 	if !model.HasActiveReview(impl, []model.Handoff{staleV, activeV}) {
 		t.Fatal("expected claimed round-2 verify to count as active")
 	}
+	for _, kind := range []model.HandoffKind{model.KindVerify, model.KindTiebreak} {
+		for status, want := range map[model.HandoffStatus]bool{
+			model.HandoffReady: true, model.HandoffClaimed: true, model.HandoffAsked: true, model.HandoffSettled: false, model.HandoffDLQ: false,
+		} {
+			activeV.Kind, activeV.Status = kind, status
+			if got := model.HasActiveReview(impl, []model.Handoff{activeV}); got != want {
+				t.Errorf("%s in %s counts as active: %v", kind, status, got)
+			}
+		}
+	}
 	if !model.TouchesKvasirConfig([]model.ScopeEntry{model.MustParseScopeEntry("KVASIR.TOML")}, nil) {
 		t.Fatal("expected case-folded kvasir.toml scope to trigger TouchesKvasirConfig")
 	}

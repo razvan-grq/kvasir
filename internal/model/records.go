@@ -71,6 +71,7 @@ type Handoff struct {
 	ClaimedBy        *FamilyID     `json:"claimed_by"`
 	ClaimedVendor    Vendor        `json:"claimed_vendor,omitzero"` // vendor of claimed_by when it claimed (KV-11)
 	ClaimedAtNs      *int64        `json:"claimed_at_ns"`
+	FirstClaimedAtNs *int64        `json:"first_claimed_at_ns,omitzero"` // kept across claims
 	LeaseExpiresAtNs *int64        `json:"lease_expires_at_ns"`
 	ReadySinceNs     int64         `json:"ready_since_ns"`
 	ReadyAfterNs     int64         `json:"ready_after_ns"`

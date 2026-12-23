@@ -417,8 +417,8 @@ func (a *WorkerAdapter) pausedNote(h model.Handoff) string {
 func questionPrompt(h model.Handoff, owner model.FamilyID) string {
 	q := h.Questions[len(h.Questions)-1]
 	return fmt.Sprintf("%s stopped work on %s (%s) with this question: %q\n", q.Family, h.ID, h.Kind, q.Question) +
-		fmt.Sprintf("If the source, the recorded decisions or the repository settle it, answer and say where the answer comes from: kvasir answer --id %s --actor %s --text \"<answer>\"\n", h.ID, owner) +
-		"If they do not, do not guess. Exit without answering, and a person is asked instead. Do not do the work yourself.\n"
+		fmt.Sprintf("If the source, the recorded decisions or the repository settle it, answer and say where the answer comes from: kvasir answer --id %s --actor %s --epoch %d --text \"<answer>\"\n", h.ID, owner, q.ClaimEpoch) +
+		"If they do not, do not guess. Exit without answering, which leaves the question open for a person. Do not do the work yourself.\n"
 }
 
 // reviewContext loads what reviewer h may see at the start. For a second review it leaves out
