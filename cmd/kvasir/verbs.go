@@ -6,10 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
+	"github.com/razvan-grq/kvasir/internal/session"
 )
 
 func cmdOpen(ctx context.Context, opts globalOpts, args []string) int {
@@ -249,6 +252,60 @@ func cmdRelease(ctx context.Context, opts globalOpts, args []string) int {
 		return p.fail(err, "")
 	}
 	return p.ok(h, fmt.Sprintf("released %s (status=%s)", h.ID, h.Status), "")
+}
+
+func cmdAsk(ctx context.Context, opts globalOpts, args []string) int {
+	var req bus.AskRequest
+	if !parseSubFlags(opts, "ask", args, func(fs *flag.FlagSet) {
+		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
+		fs.StringVar((*string)(&req.Actor), "actor", "", "holder family ID")
+		fs.Uint64Var((*uint64)(&req.Epoch), "epoch", 0, "claim_epoch")
+		fs.StringVar(&req.Text, "text", "", "the question")
+	}) {
+		return bus.ExitUsage
+	}
+	p := newPrinter(opts)
+	if req.ID == "" || req.Actor == "" || req.Text == "" {
+		return p.usageErr("--id, --actor and --text are required", `Example: kvasir ask --id H-0001 --actor gemini --epoch 1 --text "Which of the two formats?"`)
+	}
+	if n, err := strconv.Atoi(os.Getenv(session.EnvTier)); err == nil && model.Tier(n).Valid() {
+		req.Tier = model.Tier(n)
+	}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = b.Close() }()
+	h, err := b.Ask(ctx, req)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(h, fmt.Sprintf("asked about %s; your claim has ended, so stop here", h.ID), "")
+}
+
+func cmdAnswer(ctx context.Context, opts globalOpts, args []string) int {
+	var id, actor, text string
+	if !parseSubFlags(opts, "answer", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&id, "id", "", "handoff ID")
+		fs.StringVar(&actor, "actor", "", "human | owner family ID")
+		fs.StringVar(&text, "text", "", "the answer")
+	}) {
+		return bus.ExitUsage
+	}
+	p := newPrinter(opts)
+	if id == "" || actor == "" || text == "" {
+		return p.usageErr("--id, --actor and --text are required", `Example: kvasir answer --id H-0001 --actor human --text "The first one"`)
+	}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	defer func() { _ = b.Close() }()
+	h, err := b.Answer(ctx, model.HandoffID(id), model.Actor(actor), text)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(h, fmt.Sprintf("answered %s (status=%s)", h.ID, h.Status), "")
 }
 
 func cmdFail(ctx context.Context, opts globalOpts, args []string) int {

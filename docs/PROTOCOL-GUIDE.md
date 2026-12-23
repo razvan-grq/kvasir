@@ -15,6 +15,7 @@ Section numbers (§) are those of the specification.
 | Set up a repository | [§2](../spec/PROTOCOL-V2.md#2-configuration-kvasirtoml-holdouts--operating-modes): the `kvasir.toml` example, then KV-06 | [Safe landing setup](WORKER-PLAYBOOK.md#8-safe-local-landing--working-branch-setup-gr-81) |
 | Split work into stimuli and handoffs | KV-10 and KV-11 in [§3](../spec/PROTOCOL-V2.md#3-data-model-evidence-lattice--scopes) | KV-12 for work limits and priority |
 | Claim, renew or give up work | [§4.1](../spec/PROTOCOL-V2.md#41-handoff-transitions), then KV-12 to KV-15 | KV-05 for the worktree you receive |
+| Ask a question or answer one | KV-26 and the §4.1 `ask` and `answer` rows | [Playbook](WORKER-PLAYBOOK.md#6-manual-takeover-escalation--exit) for when to ask |
 | Deliver an implementation | KV-17 in [§5](../spec/PROTOCOL-V2.md#5-delivery-verification-holdouts--landing), KV-09 for the evidence floor | KV-07 to see whether review becomes mandatory |
 | Review or break a tie | KV-11 for eligibility, KV-10 and KV-17 for files you may add | KV-18 for how verdicts combine |
 | Rework after a rejection or failed land | §4.1 `rework` row, KV-17 | KV-18 for the reproducer |
@@ -87,6 +88,7 @@ These are starting points, not proof of full coverage. Paths and names were chec
 | KV-14 | Lease and renewal cap | `commitClaim`, `commitRenew`, `resolveLeaseBounds` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestRenewAfterExpiry` (`internal/bus`); `Renew`, `Mut04` | No Go test asserts refusal at the renewal count or hard deadline |
 | KV-15 | Retry rotation and dead letters | `reofferOrDLQ`, `applyReofferFields` in [`control.go`](../internal/bus/control.go) | `TestDelegateRejectsExistingHandoffID`, `TestPreClaimExpireSweepHaltResetAndRace` (`internal/bus`); `SR07_NoPrematureDLQ`, `Mut05`, `Mut06` | The model does not cover backoff durations |
 | KV-16 | Drain and clock reset | `Reset`, `validateHumanReset`, `shiftDeadlines`, `maybeAutoDrain` in [`control.go`](../internal/bus/control.go) | `TestResetTranslatesLiveDeadlines`, `TestResetTranslatesWakeGrace`, `TestDrainUsesPendingEvents` (`internal/bus`); `KV16_ResetRemaining`, `KV16_ResetLease`, `Mut22` | A person must decide to run the manual reset |
+| KV-26 | Questions | `Ask`, `Answer` in [`question.go`](../internal/bus/question.go); `collectQuestionAlerts` in [`watcher.go`](../internal/watch/watcher.go) | `TestQuestionPausesHandoffUntilAnswered`, `TestStatefulModelDST` (`internal/bus`); `TestWatcherAsksOwnerThenPerson` (`internal/watch`); `Ask`, `Answer`, `Mut33`, `Mut34` | The bus cannot tell whether a question was needed or an answer is right |
 
 ### §5 Delivery, review and landing
 
@@ -101,7 +103,7 @@ These are starting points, not proof of full coverage. Paths and names were chec
 
 | Rule | Topic | Code | Tests and model | Actor duty or gap |
 |---|---|---|---|---|
-| KV-21 | One holder, rising epochs | `commitClaim` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV21_ExclusiveHolderAndWIP`, `KV21_MonotonicEpochs`, `Mut02` | The Go test uses 25 fixed seeds and three stimuli |
+| KV-21 | One holder, rising epochs | `commitClaim` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV21_ExclusiveHolderAndWIP`, `KV21_MonotonicEpochs`, `Mut02` | The Go test uses 64 fixed seeds and three stimuli |
 | KV-22 | Fencing and final states | `requireHolderFence` in [`lifecycle.go`](../internal/bus/lifecycle.go) | `TestStatefulModelDST` (`internal/bus`); `KV22_EpochFence`, `KV22_ImmutableTerminals`, `Mut01` | The Go test checks final handoff statuses, not whole records or stimulus statuses |
 | KV-23 | Single slice and termination | `checkOpenLimits`, `findImplement` in [`lifecycle.go`](../internal/bus/lifecycle.go); `PotentialTuple` in [`records.go`](../internal/model/records.go) | `TestConfigValidationWSJFAndPotentialOrder` (`internal/model`); `KV23_SingleSlice`, `KV23_OmegaDecreases`, `Mut06`, `Mut07`, `Mut09`, `Mut14` | The bus does not compute the full measure at run time. The Go test covers only claim, renew and deliver steps. The active-stimulus limit is not modeled |
 | KV-24 | Progress | `SweepExpired` in [`bus.go`](../internal/bus/bus.go), called by the watcher | `TestWatcherRunDeterministicSynctest` (`internal/watch`), sweep timing only; `KV24_L1_NoStrandedReady`, `KV24_L2_StimulusConverges`, `Mut03`, `Mut04`, `Mut20` | Progress depends on the assumptions in the rule: healthy families, owners who act, and `watch` or later claims to expire leases. The code cannot enforce them |
@@ -131,4 +133,4 @@ Current code differs from the table in these ways:
 
 ## Keep this guide accurate
 
-When a rule, function or test named here changes, update its row. Check that KV-01 to KV-25 each still have a row, that links resolve and that cited tests exist. Changes to the rules themselves belong in the specification.
+When a rule, function or test named here changes, update its row. Check that KV-01 to KV-26 each still have a row, that links resolve and that cited tests exist. Changes to the rules themselves belong in the specification.

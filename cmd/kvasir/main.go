@@ -102,6 +102,8 @@ func commandRegistry() map[string]cmdHandler {
 		"deliver":     cmdDeliver,
 		"release":     cmdRelease,
 		"fail":        cmdFail,
+		"ask":         cmdAsk,
+		"answer":      cmdAnswer,
 		"rework":      cmdRework,
 		"land":        cmdLand,
 		"escalate":    cmdEscalate,
@@ -196,7 +198,7 @@ OPERATIONAL COMMANDS
   demo, init, status, usage, evidence, continue, watch, doctor, prune, session, context, wake-worker, version, help
 
 PROTOCOL VERBS (0.2.0)
-  open, delegate, claim, renew, deliver, release, fail, rework,
+  open, delegate, claim, renew, deliver, release, fail, ask, answer, rework,
   land, escalate, halt, resume, reset
 
 EXIT CODES

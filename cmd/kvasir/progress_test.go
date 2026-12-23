@@ -870,3 +870,39 @@ func requireLaunchBlocker(t *testing.T, repo, code string) {
 		t.Errorf("want %s from watcher, got %+v", code, view.Progress.Blockers)
 	}
 }
+
+// A question shows up as blocked work with the command that answers it, and the answer lets the
+// same worker continue.
+func TestStatusShowsOpenQuestion(t *testing.T) {
+	t.Setenv(session.EnvTier, "1")
+	repo := initFixtureGitRepo(t)
+	base := []string{"--repo", repo}
+	mustRunOK(t, base, "init", "--branch", "main", "--write-config")
+	commitFixtureFile(t, repo, "kvasir.toml", "config")
+	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
+	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--actor", "claude")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	mustRunOK(t, base, "ask", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--text", "json or toml?")
+
+	view := mustStatusViewJSON(t, repo)
+	hp := view.Progress.Handoffs[0]
+	if hp.State != stateBlocked || hp.Blocker != "question_open" || !strings.Contains(hp.Reason, "json or toml?") ||
+		!strings.Contains(hp.NextAction, "kvasir answer --id H-1 --actor human") {
+		t.Fatalf("state=%s blocker=%q reason=%q next=%q", hp.State, hp.Blocker, hp.Reason, hp.NextAction)
+	}
+	if code, _, _ := runCLI(t, "--repo", repo, "claim", "--actor", "codex"); code == 0 {
+		t.Fatal("an open question was claimed")
+	}
+	mustRunOK(t, base, "answer", "--id", "H-1", "--actor", "human", "--text", "json")
+	mustRunOK(t, base, "claim", "--actor", "gemini")
+	mustRunOK(t, base, "doctor")
+	events, err := os.ReadFile(filepath.Join(repo, ".kvasir", "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"verb":"ask"`, `"tier":1`, `"answered_by":"human"`} {
+		if !strings.Contains(string(events), want) {
+			t.Errorf("events lack %s", want)
+		}
+	}
+}

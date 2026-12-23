@@ -116,7 +116,7 @@ func findActiveReview(impl model.Handoff, all []model.Handoff) (model.Handoff, b
 		if !r.Kind.IsReview() || r.ParentID == nil || *r.ParentID != impl.ID || r.Round != impl.Round {
 			continue
 		}
-		if r.Status == model.HandoffReady || r.Status == model.HandoffClaimed {
+		if r.Status.IsOpen() {
 			return *r, true
 		}
 	}
@@ -138,6 +138,8 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 		return classifyDLQHandoff(env, stm, h, hp)
 	case model.HandoffReady:
 		return classifyReadyHandoff(env, stm, h, hp)
+	case model.HandoffAsked:
+		return classifyAskedHandoff(env, stm, h, hp)
 	case model.HandoffClaimed:
 		return classifyClaimedHandoff(env, h, hp)
 	case model.HandoffDelivered:
@@ -307,6 +309,32 @@ func markContextMissing(stm model.Stimulus, h model.Handoff, briefErr error, hp 
 		Epoch:      h.ClaimEpoch,
 		Summary:    briefErr.Error(),
 		NextAction: fix,
+	}
+}
+
+// classifyAskedHandoff shows the question, and who has to answer it (KV-26).
+func classifyAskedHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
+	hp.ResponsibleFamily = stm.Owner
+	hp.ResponsibleRole = string(session.RoleOwner)
+	if markLiveOwnerSession(env.sessions, stm, hp) {
+		return nil
+	}
+	q := h.Questions[len(h.Questions)-1]
+	hp.State = stateBlocked
+	hp.Blocker = "question_open"
+	hp.Reason = fmt.Sprintf("%s (%s) asks about %s: %s", q.Family, h.Kind, h.ID, q.Question)
+	hp.NextAction = fmt.Sprintf("Answer it: kvasir answer --id %s --actor human --text \"<answer>\"", h.ID)
+	return &blockerDetail{
+		Kind:       "question_open",
+		Code:       "KV-26",
+		Family:     stm.Owner,
+		Role:       string(session.RoleOwner),
+		Stm:        h.Stm,
+		HandoffID:  h.ID,
+		Round:      h.Round,
+		Epoch:      h.ClaimEpoch,
+		Summary:    hp.Reason,
+		NextAction: hp.NextAction,
 	}
 }
 

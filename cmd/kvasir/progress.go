@@ -206,7 +206,7 @@ REPORTED STATES
   running   Live tracked active_pid or child_pid in .kvasir/sessions/registry.json owns the turn.
   waiting   Work is queued on a healthy boundary with a runnable wake_cmd and no failure record.
   blocked   Evidence shows work cannot advance automatically (missing_launcher, incomplete_owner_decision,
-            incomplete_turn, context_missing, failed_land, target_branch_checked_out, handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident,
+            incomplete_turn, question_open, context_missing, failed_land, target_branch_checked_out, handoff_dlq, no_eligible_family, stimulus_escalated, bus_incident,
             or invalid_config).
   unknown   A handoff is claimed with an unexpired lease, no live tracked session PID, and no failure
             diagnostic (e.g. manual claim or untracked runner), or post-turn check failed.
@@ -572,7 +572,7 @@ func selectFocusHandoff(handoffs []handoffProgress) handoffProgress {
 
 func handoffFocusScore(hp handoffProgress) int {
 	score := statePriority(hp.State) * 10
-	if hp.Status == model.HandoffReady || hp.Status == model.HandoffClaimed {
+	if hp.Status.IsOpen() {
 		score += 2
 	} else if hp.Kind.IsReview() && hp.Status.IsActive() {
 		score++

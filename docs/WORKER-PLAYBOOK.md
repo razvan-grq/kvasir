@@ -37,6 +37,7 @@ Each role runs in a named provider session. The adapter stores the provider's ow
    - Publish `source.json` and `briefs/<id>-r<round>.json` *before* calling `kvasir delegate`.
    - A stimulus has one slice. Open more stimuli for bigger work.
    - On `delivered`, `review_settled`, `dlq`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `land`, or `escalate`.
+   - On a `question` wake, a worker has stopped to ask something. Answer it with `kvasir answer --id <id> --actor <family> --text "<answer>"` if the source, the recorded decisions or the repository settle it. If they do not, exit without answering. The watcher then alerts a person through `notify_cmd`. Without a `notify_cmd`, the question shows only in `kvasir status`.
    - The wake prompt quotes the `uncertainties` of the implementer's and reviewers' reports, and `kvasir status` shows them as `unchecked` while the slice waits for you. Settle each one or record a decision to accept it before you `land`.
    - After a rejection, compare the findings with earlier ones. When a kind of finding comes back, ask in the rework brief for a lint rule or test that catches the kind, with a failure message that says how to fix it.
    - When `status` shows `complex`, ask for both reviews before you decide: first `--kind verify`, then `--kind tiebreak`. Base a rework brief on the second report, which merges the findings of both.
@@ -135,7 +136,9 @@ None of the three reports the effort in its JSON output, and only `claude` names
 - **Interrupted worker:** Before clearing a session, check whether the operator can [continue the held claim](../README.md#continue-an-interrupted-claim). Preserve the original report and execution records. A fresh worker must reach its own delivery decision.
 - **Interrupted reviewer:** Follow [recover an interrupted reviewer](#recover-an-interrupted-reviewer). A missing report is never a verdict.
 - **Manual takeover:** Run `kvasir session list` to inspect both `active_pid` and `child_pid`. Stop any running process before clearing (`kvasir session clear --name <logical-name>` refuses while either PID is alive), then invoke commands with explicit `--actor`, `--epoch`, and `KVASIR_REPO`.
-- **Escalate cleanly:** If blocked by missing context, ambiguous spec, or unresolvable conflict, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
+- **Ask instead of guessing:** If the source, brief and decisions allow readings with different results and the repository does not settle it, commit unfinished work, put everything you need to know into one `kvasir ask --id <id> --actor <family> --epoch <epoch> --text "<question>"` and exit. Name the readings you see and the one you would pick. Your claim ends, but it does not count as a failed attempt. After the answer, a new claim continues with the question and answer in its prompt. Implementers and reviewers of every tier can ask, up to `limits.max_questions` times per handoff. Report smaller doubts under `uncertainties`.
+- **Answer as a person:** `kvasir status` shows open questions and the command that answers them. The stimulus waits without a time limit and counts toward `max_active_stimuli`.
+- **Escalate cleanly:** If the work cannot continue even with an answer, call `kvasir escalate --stm <stm> --id <id> --actor <family> --epoch <epoch>` (or `halt` for bus-wide safety issues) and exit.
 - **Stop on exit:** Do not linger or retry after `deliver`, `release`, `fail`, or loss of lease ownership.
 
 ### Recover an interrupted reviewer

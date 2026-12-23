@@ -249,7 +249,7 @@ func (d *demoProvider) turn(ctx context.Context, ev watch.WakeEvent) error {
 		h, err := d.b.Land(ctx, ev.Stm, ev.Family)
 		d.landed = h.Status == model.HandoffSettled
 		return err
-	case watch.WakeDLQ, watch.WakeFailedLand, watch.WakeHalt, watch.WakeEscalated:
+	case watch.WakeDLQ, watch.WakeFailedLand, watch.WakeQuestion, watch.WakeHalt, watch.WakeEscalated:
 		return fmt.Errorf("demo stopped at %s", ev.Type)
 	}
 	return fmt.Errorf("unexpected wake %s", ev.Type)
