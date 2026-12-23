@@ -227,6 +227,7 @@ type dispatchJob struct {
 	ev       WakeEvent
 	cmd      []string
 	isAlert  bool
+	held     bool // keeps its state, but is not sent
 	readySig string
 }
 
@@ -441,23 +442,62 @@ func (h *tickHealth) observe(w *Watcher, err error) {
 func (w *Watcher) TickOnce(ctx context.Context) error {
 	err := w.Tick(ctx)
 	w.Wait()
-	if err != nil {
-		return err
+	for err == nil {
+		var v view
+		if v, err = w.load(ctx); err != nil {
+			break
+		}
+		// Other wakes can take every slot of an owner. With all slots free again, each round
+		// starts at least one of the questions that are left.
+		jobs := w.untriedQuestions(v)
+		last := len(jobs) == 0
+		if last {
+			jobs = w.collectQuestionAlerts(v.snap, v.cfg, true)
+		}
+		for _, job := range jobs {
+			w.tryDispatch(ctx, v.cfg, job, v.now)
+		}
+		w.Wait()
+		if last {
+			break
+		}
 	}
+	return err
+}
+
+// view is the bus as one pass sees it.
+type view struct {
+	snap bus.Snapshot
+	cfg  model.Config
+	now  int64
+}
+
+func (w *Watcher) load(ctx context.Context) (view, error) {
 	snap, err := w.store.Status(ctx)
 	if err != nil {
-		return err
+		return view{}, err
 	}
 	cfg, err := w.store.LoadConfig(ctx)
-	if err != nil {
-		return err
+	return view{snap: snap, cfg: cfg, now: max(w.clock.NowNs(), snap.Bus.LastNowNs)}, err
+}
+
+// isPaused reports whether a halt or a drain keeps work from being dispatched.
+func (v view) isPaused() bool {
+	return v.snap.Bus.Mode == model.ModeIncident || v.now < v.snap.Bus.DrainUntilNs
+}
+
+// untriedQuestions returns the open questions whose owner can be woken but has not been yet.
+func (w *Watcher) untriedQuestions(v view) []dispatchJob {
+	if v.isPaused() {
+		return nil
 	}
-	now := max(w.clock.NowNs(), snap.Bus.LastNowNs)
-	for _, job := range w.collectQuestionAlerts(snap, cfg, true) {
-		w.tryDispatch(ctx, cfg, job, now)
-	}
-	w.Wait()
-	return nil
+	jobs := w.collectOwnerWakes(v.snap, v.cfg, indexStimuli(v.snap.Stimuli), indexHandoffs(v.snap.Handoffs))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.DeleteFunc(jobs, func(j dispatchJob) bool {
+		_, tried := w.states[j.ev.Key]
+		return tried || j.ev.Type != WakeQuestion || len(j.cmd) == 0
+	})
 }
 
 // Tick executes one non-blocking sweep-and-dispatch pass.
@@ -467,15 +507,11 @@ func (w *Watcher) Tick(ctx context.Context) error {
 	if err := w.store.SweepExpired(ctx); err != nil {
 		return err
 	}
-	snap, err := w.store.Status(ctx)
+	v, err := w.load(ctx)
 	if err != nil {
 		return err
 	}
-	cfg, err := w.store.LoadConfig(ctx)
-	if err != nil {
-		return err
-	}
-	now := max(w.clock.NowNs(), snap.Bus.LastNowNs)
+	snap, cfg, now := v.snap, v.cfg, v.now
 	alerts := w.collectAlerts(snap, cfg)
 	stmByID := indexStimuli(snap.Stimuli)
 	hByID := indexHandoffs(snap.Handoffs)
@@ -486,7 +522,7 @@ func (w *Watcher) Tick(ctx context.Context) error {
 	jobs := alerts
 	// Keep work dispatch paused during drain/incident while retaining still-valid
 	// wake state so paused holds (e.g. exhausted rev: keys) are not cleared and replayed on resume.
-	if snap.Bus.Mode != model.ModeIncident && now >= snap.Bus.DrainUntilNs {
+	if !v.isPaused() {
 		jobs = append(append([]dispatchJob(nil), alerts...), workJobs...)
 	}
 	w.pruneObsoleteStates(alerts, workJobs)
@@ -582,6 +618,12 @@ func (w *Watcher) ownerIsDone(key string, launched, lastPass bool) bool {
 		return !launched
 	}
 	return !st.inFlight && (!launched || st.succeeded || st.exhausted || (lastPass && st.attempts > 0))
+}
+
+func (w *Watcher) isStillOpen(ctx context.Context, ev WakeEvent) (bool, error) {
+	snap, err := w.store.Status(ctx)
+	h, stm := indexHandoffs(snap.Handoffs)[ev.HandoffID], indexStimuli(snap.Stimuli)[ev.Stm]
+	return h.Status == model.HandoffAsked && h.ClaimEpoch == ev.Epoch && stm.Status == model.StimulusActive, err
 }
 
 // loadQuestions restores the finished wakes and alerts that saveQuestions wrote. The first tick
@@ -703,10 +745,26 @@ func (w *Watcher) collectOwnerWakes(
 			continue
 		}
 		if job, ok := buildOwnerHandoffJob(stm, *h, hByID, cfg); ok {
+			job.held = isHeldByQuestion(job.ev, *h, snap.Handoffs)
 			jobs = append(jobs, job)
 		}
 	}
 	return jobs
+}
+
+// isHeldByQuestion reports whether a review of the same change waits for an answer. Until then
+// the owner can neither land nor rework, and every restart would wake it for nothing.
+func isHeldByQuestion(ev WakeEvent, h model.Handoff, all []model.Handoff) bool {
+	change := h.ID
+	switch {
+	case ev.Type == WakeReviewSettled:
+		change = *h.ParentID
+	case ev.Type != WakeDelivered:
+		return false
+	}
+	return slices.ContainsFunc(all, func(r model.Handoff) bool {
+		return r.Status == model.HandoffAsked && r.ParentID != nil && *r.ParentID == change && r.Round == h.Round
+	})
 }
 
 func buildOwnerHandoffJob(
@@ -788,7 +846,7 @@ func buildSettledReviewOwnerJob(
 }
 
 func (w *Watcher) tryDispatch(ctx context.Context, cfg model.Config, job dispatchJob, now int64) {
-	if len(job.cmd) == 0 {
+	if len(job.cmd) == 0 || job.held {
 		return
 	}
 	w.mu.Lock()
@@ -862,6 +920,12 @@ func (w *Watcher) runJob(parentCtx context.Context, job dispatchJob) {
 }
 
 func (w *Watcher) invokeNotifier(ctx context.Context, job dispatchJob) error {
+	if job.isAlert && job.ev.Type == WakeQuestion {
+		// The owner may have answered after this pass read the bus.
+		if open, err := w.isStillOpen(ctx, job.ev); err != nil || !open {
+			return err
+		}
+	}
 	if sn, ok := w.notifier.(StructuredNotifier); ok {
 		if job.isAlert {
 			return sn.NotifyAlert(ctx, job.ev, job.cmd)

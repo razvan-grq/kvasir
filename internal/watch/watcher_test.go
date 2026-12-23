@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -382,6 +383,7 @@ func TestWatcherAsksOwnerThenPerson(t *testing.T) {
 		{"single passes with a failing owner", true, model.ModeCruise, true, true, errors.New("quota"), []step{{1, 1}, {2, 1}, {3, 1}}},
 		{"owner is not launched", false, model.ModeCruise, false, true, nil, []step{{0, 1}, {0, 1}, {0, 1}}},
 		{"incident", true, model.ModeIncident, false, false, nil, []step{{0, 1}, {0, 1}, {0, 1}}},
+		{"single passes during an incident", true, model.ModeIncident, true, true, nil, []step{{0, 1}, {0, 1}, {0, 1}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clk := &fakeClock{}
@@ -458,6 +460,110 @@ func TestWatcherDoesNotAlertAnsweredQuestion(t *testing.T) {
 	}
 	if len(fn.wakes) != 1 || len(fn.notifs) != 0 {
 		t.Errorf("got %+v and %+v, want one wake and no alert", fn.wakes, fn.notifs)
+	}
+}
+
+// A pass can read the bus just before the owner answers and see the owner's turn end after it.
+func TestWatcherChecksQuestionAgainBeforeAlert(t *testing.T) {
+	for name, change := range map[string]func(*bus.Snapshot){
+		"answered":    func(s *bus.Snapshot) { s.Handoffs[0].Status = model.HandoffReady },
+		"asked again": func(s *bus.Snapshot) { s.Handoffs[0].ClaimEpoch = 2 },
+		"escalated":   func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated },
+	} {
+		t.Run(name, func(t *testing.T) {
+			open := func() bus.Snapshot {
+				return bus.Snapshot{
+					Bus:      model.Bus{Mode: model.ModeCruise},
+					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+					Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1}},
+				}
+			}
+			fs := &lateStore{fakeStore: fakeStore{cfg: sampleConfig(), snap: open()}}
+			turn := make(chan struct{})
+			fn := &questionNotifier{onWake: func() { <-turn }}
+			w := watch.New(fs, fn, time.Second)
+			if err := w.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fs.afterStatus = func() {
+				fs.afterStatus = nil
+				after := open()
+				change(&after)
+				fs.mu.Lock()
+				fs.snap = after
+				fs.mu.Unlock()
+				close(turn)
+				w.Wait()
+			}
+			if err := w.Tick(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			w.Wait()
+			if len(fn.wakes) != 1 || len(fn.notifs) != 0 {
+				t.Errorf("got %+v and %+v, want one wake and no alert", fn.wakes, fn.notifs)
+			}
+		})
+	}
+}
+
+// lateStore changes the bus right after a pass has read it.
+type lateStore struct {
+	fakeStore
+	afterStatus func()
+}
+
+func (s *lateStore) Status(ctx context.Context) (bus.Snapshot, error) {
+	snap, err := s.fakeStore.Status(ctx)
+	if s.afterStatus != nil {
+		s.afterStatus()
+	}
+	return snap, err
+}
+
+// With one slot, a wake that sorts first must not keep a question from its owner and from a
+// person for good, even when every pass is a new process.
+func TestWatcherOnceReachesQuestionBehindOtherWakes(t *testing.T) {
+	for _, review := range []model.HandoffID{"A-1", "V-1"} { // before and after its parent
+		t.Run(string(review), func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				cfg := sampleConfig()
+				cfg.Families["claude"] = model.FamilyConfig{Vendor: "anthropic", MaxWIP: 1, WakeCmd: []string{"claude-wake"}}
+				parent := model.HandoffID("H-1")
+				handoffs := []model.Handoff{
+					{ID: "S-1", Stm: "STM-2", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1},
+					{ID: parent, Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1},
+					{ID: "R-1", Stm: "STM-1", ParentID: &parent, Kind: model.KindVerify, Status: model.HandoffSettled, Round: 1, ClaimEpoch: 1},
+					{ID: review, Stm: "STM-1", ParentID: &parent, Kind: model.KindTiebreak, Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1},
+					{ID: "Z-1", Stm: "STM-2", Kind: model.KindImplement, Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1},
+				}
+				slices.SortFunc(handoffs, func(a, b model.Handoff) int { return strings.Compare(string(a.ID), string(b.ID)) })
+				fs := &fakeStore{cfg: cfg, snap: bus.Snapshot{
+					Bus: model.Bus{Mode: model.ModeCruise},
+					Stimuli: []model.Stimulus{
+						{ID: "STM-1", Owner: "claude", Status: model.StimulusActive},
+						{ID: "STM-2", Owner: "claude", Status: model.StimulusActive},
+					},
+					Handoffs: handoffs,
+				}}
+				fn := &questionNotifier{onWake: func() { time.Sleep(time.Second) }}
+				for range 3 {
+					if err := watch.New(fs, fn, time.Second, watch.WithQuestionLog(dir)).TickOnce(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				count := map[string]int{}
+				for _, wake := range fn.wakes {
+					count[wake.reason]++
+				}
+				if count["question on "+string(review)] != 1 || count["question on Z-1"] != 1 || len(fn.notifs) != 2 {
+					t.Errorf("got %v and %v, want one wake and one alert for each question", count, fn.notifs)
+				}
+				if count["delivered S-1"] == 0 || count["delivered H-1"]+count["review settled R-1"] != 0 {
+					t.Errorf("got %v, want no wake for the change whose review waits for an answer", count)
+				}
+			})
+		})
 	}
 }
 
