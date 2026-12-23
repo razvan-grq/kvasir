@@ -116,10 +116,11 @@ def provider_command(family, repo, args):
         return ["agy", "--sandbox", "--mode", "auto", *extra, *args]
     require(args[:3] == ["--print", "--output-format", "json"], "expected claude print mode")
     tail = check_options(args[3:])
-    # Only the returning implementer may resume. Let Kvasir handle a lost
-    # session in a new worktree and issue a new --session-id on rebuild.
-    rework = field("HANDOFF_KIND") == "implement" and int(field("ROUND", "[1-9][0-9]*")) > 1
-    allowed = ("--session-id", "--resume") if rework else ("--session-id",)
+    # Only the returning implementer may resume, after rework or an answered question.
+    # Let Kvasir handle a lost session in a new worktree and issue a new --session-id
+    # on rebuild.
+    returning = field("HANDOFF_KIND") == "implement" and int(field("EPOCH", "[1-9][0-9]*")) > 1
+    allowed = ("--session-id", "--resume") if returning else ("--session-id",)
     require(len(tail) == 4 and tail[0] in allowed and tail[1] and not tail[1].startswith("-")
             and tail[2] == "--", "unexpected Claude session arguments")
     settings = {

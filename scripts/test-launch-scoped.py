@@ -40,13 +40,13 @@ def check_claude_sessions():
     repo = Path.cwd()
     count = 0
     for role in ["implement", "verify"]:
-        for n in [1, 2, 3]:
+        for n, epoch in [(1, 1), (1, 2), (2, 2), (3, 3)]:
             for flag in ["--resume", "--session-id", "--dangerously-skip-permissions"]:
                 for session in ["fixture", "--unexpected", ""]:
                     allowed = session == "fixture" and (flag == "--session-id" or
-                        (role == "implement" and n > 1 and flag == "--resume"))
+                        (role == "implement" and epoch > 1 and flag == "--resume"))
                     args = [*base, flag, session, "--", "synthetic input"]
-                    with patch.dict(os.environ, KVASIR_HANDOFF_KIND=role, KVASIR_ROUND=str(n)):
+                    with patch.dict(os.environ, KVASIR_HANDOFF_KIND=role, KVASIR_ROUND=str(n), KVASIR_EPOCH=str(epoch)):
                         try:
                             cmd = launch["provider_command"]("claude", repo, args)
                         except SystemExit as error:
@@ -134,6 +134,15 @@ def fake_provider(name):
         if env.get("TEST_INTERRUPT") and implementing:
             assert "--session-id" in args and "--resume" not in args
             raise SystemExit(1)
+        if env.get("TEST_ASK") and implementing:
+            if env["KVASIR_EPOCH"] == "1":
+                kv("ask", "--id", parent, "--actor", "claude", "--epoch", "1", "--text", "true or false?")
+                print(json.dumps({"session_id": "asked-conv"}))
+                return
+            assert args[args.index("--resume") + 1] == "asked-conv" and env["KVASIR_ROUND"] == "1"
+            assert "true or false? Answer: true" in args[-1]
+            args = ["--session-id"]
+            env["KVASIR_ROUND"] = "2"  # the stub delivers a correct change
         if "--resume" in args:
             assert implementing and env["KVASIR_ROUND"] == "2"
             assert args[args.index("--resume") + 1] == "t1-implement-conv"
@@ -340,6 +349,23 @@ def rehearse_interruption(run):
     print("PASS: held implementation continued once through the configured sandbox")
 
 
+def rehearse_question(run):
+    """A Claude implementer that asked resumes its conversation in round one."""
+    prepare(run, Path(__file__).resolve().parents[1], (STM,), rework=True)
+    env = dict(os.environ, KVASIR_FAMILY="claude", KVASIR_STM=STM, KVASIR_WAKE_TYPE="ready",
+               KVASIR_HANDOFF_ID="H-1", KVASIR_HANDOFF_KIND="implement", KVASIR_ROUND="1", TEST_ASK="1")
+    call("kvasir", "wake-worker", "--bin", "launch-scoped", env=env)
+    kv("answer", "--id", "H-1", "--actor", "human", "--epoch", "1", "--text", "true")
+    call("kvasir", "wake-worker", "--bin", "launch-scoped", env=env)
+    h, = json.loads(kv("--json", "status"))["data"]["Handoffs"]
+    assert (h["status"], h["round"], h["claim_epoch"]) == ("delivered", 1, 2)
+    usage = json.loads(kv("--json", "usage", "--identity"))["data"]
+    turns = [a for g in usage["groups"] for a in g["attempts"]]
+    assert [a["identity"]["launch"]["session_mode"] for a in turns] == ["fresh", "resumed"]
+    print(kv("doctor"))
+    print("PASS: Claude implementer asked, got an answer and resumed in round one")
+
+
 def rehearse_rework(run):
     """Drive a rejected Sonnet turn through one lost resume and a fresh rebuild."""
     prepare(run, Path(__file__).resolve().parents[1], (STM,), rework=True)
@@ -455,7 +481,7 @@ if __name__ == "__main__":
                 finally:
                     os.chdir(start)
         os.environ.clear()
-        for scenario in (rehearse_rework, rehearse_interruption):
+        for scenario in (rehearse_rework, rehearse_question, rehearse_interruption):
             os.environ.clear()
             os.environ.update(original_env)
             with tempfile.TemporaryDirectory(prefix="kvasir rework ") as tmp:
