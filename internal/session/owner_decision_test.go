@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -475,7 +476,7 @@ func TestOwnerPromptShowsWhatReportsLeaveUnchecked(t *testing.T) {
 }
 
 // The first review of a complex change is never the last word, so the owner is told to ask for
-// the second, and its reviewer is told to finish an own review before opening the first.
+// the second. Its reviewer cannot see how the first one ended.
 func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 	const ask = "delegate the second one before you land or rework"
 	for _, isComplex := range []bool{false, true} {
@@ -496,6 +497,15 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		decide := func(summary string) int64 {
+			if err := cs.AppendDecision(brief.Decision{Stm: "STM-0776", Actor: "gemini", Summary: summary}); err != nil {
+				t.Fatal(err)
+			}
+			return time.Now().UnixNano()
+		}
+		began := decide("keep the old flag")
+		decide("the first reviewer is right")
+		snap.Handoffs[1].ClaimedAtNs = &began
 		second := model.Handoff{
 			ID: "H-0003", Stm: "STM-0776", ParentID: snap.Handoffs[1].ParentID, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1, BaseCommit: snap.Handoffs[1].BaseCommit,
 		}
@@ -503,11 +513,11 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := snap.Handoffs[1]
-		assertContainsAll(t, "second review", prompt, "Finish the whole review", "H-0002 by claude, verdict reject",
-			cs.ReportPath(first, *first.DeliveredCommit), "Write down your own findings before you open it", "proposed fix")
-		if strings.Index(prompt, "Finish the whole review") > strings.Index(prompt, "Then reconcile") {
-			t.Error("the prompt asks for reconciling before the reviewer's own review")
+		assertContainsAll(t, "second review", prompt, "Finish the whole review", "keep the old flag", "kvasir context first-review --id H-0003 --actor codex --epoch 1", "proposed fix")
+		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right"} {
+			if strings.Contains(prompt, leak) {
+				t.Errorf("the prompt gives away the first review: %q", leak)
+			}
 		}
 	}
 }

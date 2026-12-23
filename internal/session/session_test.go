@@ -285,6 +285,26 @@ func TestReworkTierStartsNewSessionThenResumesIt(t *testing.T) {
 	}
 }
 
+// A reviewer that claims again may have read the other review in its earlier claim.
+func TestOnlyReviewsStartFreshOnEachClaim(t *testing.T) {
+	for _, role := range []Role{RoleVerify, RoleTiebreak, RoleImplement} {
+		_, _, reg := setupAdapter(t, &fakeBus{}, &fakeRunner{}, "codex")
+		for i, want := range []string{"", "first claim", ""} {
+			meta := Entry{LogicalName: "n", Family: "codex", Provider: "codex", Role: role, Stm: "STM-1", HandoffID: "H-1", Epoch: model.ClaimEpoch(1 + i/2)}
+			if role == RoleImplement && i == 2 {
+				want = "first claim"
+			}
+			e, err := reg.Acquire(meta)
+			if err != nil || e.ProviderSessionID != want {
+				t.Fatalf("%s epoch %d resumes %q, %v, want %q", role, meta.Epoch, e.ProviderSessionID, err, want)
+			}
+			if err := reg.Release(e.Key, e.InvocationID, "first claim"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func famPtr(f model.FamilyID) *model.FamilyID { return &f }
 
 func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
@@ -299,7 +319,7 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 	}}
 	ad, _, reg := setupAdapter(t, fb, fr, "claude")
 	key := Key(ad.primaryRepo, "claude", "STM-1", RoleVerify, "H-REV")
-	e, _ := reg.Acquire(Entry{Key: key, LogicalName: LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV"), Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1"})
+	e, _ := reg.Acquire(Entry{Key: key, LogicalName: LogicalName("claude", filepath.Base(ad.primaryRepo), "STM-1", RoleVerify, "H-REV"), Family: "claude", Provider: "claude", Role: RoleVerify, Stm: "STM-1", Epoch: 1})
 	_ = reg.Release(key, e.InvocationID, "stale-old-id")
 
 	// Add live H-REV entry to fakeBus so reverifyBeforeRebuild confirms ownership.

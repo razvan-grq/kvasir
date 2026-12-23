@@ -79,10 +79,12 @@ type Entry struct {
 }
 
 // resumableID returns the stored provider session if a wake launched with next may resume it.
-// A wake on another model starts a new session. An entry without a tier was stored before
-// launches were recorded, so its session is kept.
-func (e Entry) resumableID(next LaunchOptions) string {
-	if e.Launch.Tier != 0 && e.Launch.Model != next.Model {
+// A wake on another model starts a new session, and so does a new claim of a review: an
+// earlier claim may have read the other review already. An entry without a tier was stored
+// before launches were recorded, so its session is kept.
+func (e Entry) resumableID(next Entry) string {
+	newReview := (e.Role == RoleVerify || e.Role == RoleTiebreak) && e.Epoch != next.Epoch
+	if newReview || (e.Launch.Tier != 0 && e.Launch.Model != next.Launch.Model) {
 		return ""
 	}
 	return e.ProviderSessionID
@@ -445,7 +447,7 @@ func (r *Registry) Acquire(meta Entry) (Entry, error) {
 		}
 		now := time.Now().UTC().UnixNano()
 		if exists {
-			meta.ProviderSessionID = cur.resumableID(meta.Launch)
+			meta.ProviderSessionID = cur.resumableID(meta)
 		}
 		meta.RepoPath = r.repoPath
 		meta.InvocationID = tok

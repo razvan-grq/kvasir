@@ -585,11 +585,6 @@ func ReportKey(h model.Handoff, commit model.CommitHash) Report {
 	return Report{Stm: h.Stm, HandoffID: h.ID, Round: h.Round, Epoch: h.ClaimEpoch, Commit: commit}
 }
 
-// ReportPath returns the file that holds h's report on commit, whether or not it exists.
-func (s *Store) ReportPath(h model.Handoff, commit model.CommitHash) string {
-	return filepath.Join(s.baseDir, filepath.FromSlash(reportRelPath(ReportKey(h, commit))))
-}
-
 func reportRelPath(r Report) string {
 	return path.Join(string(r.Stm), "reports", fmt.Sprintf("%s-r%d-e%d-%s.json", r.HandoffID, r.Round, r.Epoch, r.Commit))
 }

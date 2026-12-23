@@ -3,11 +3,13 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,7 +94,7 @@ func sessionResetID(opts globalOpts, p printer, reg *session.Registry, args []st
 func cmdContext(ctx context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
 	if len(args) == 0 {
-		return p.usageErr("context subcommand required (publish-source | publish-brief | publish-report | decision | check | match-report)", "")
+		return p.usageErr("context subcommand required (publish-source | publish-brief | publish-report | first-review | decision | check | match-report)", "")
 	}
 	cs, err := brief.Open(opts.repo)
 	if err != nil {
@@ -106,6 +108,8 @@ func cmdContext(ctx context.Context, opts globalOpts, args []string) int {
 		return ctxPublishBrief(opts, p, cs, args[1:])
 	case "publish-report":
 		return ctxPublishReport(opts, p, cs, args[1:])
+	case "first-review":
+		return ctxFirstReview(ctx, opts, p, cs, args[1:])
 	case "decision":
 		return ctxDecision(opts, p, cs, args[1:])
 	case "check":
@@ -173,6 +177,50 @@ func ctxPublishReport(opts globalOpts, p printer, cs *brief.Store, args []string
 		return p.fail(err, "")
 	}
 	return p.ok(out, fmt.Sprintf("published report %s r%d e%d %s", out.HandoffID, out.Round, out.Epoch, out.Commit), "")
+}
+
+// ctxFirstReview shows the holder of a second review the first one, in exchange for own findings.
+func ctxFirstReview(ctx context.Context, opts globalOpts, p printer, cs *brief.Store, args []string) int {
+	var id model.HandoffID
+	var actor model.FamilyID
+	var epoch uint64
+	var file string
+	if !parseSubFlags(opts, "context first-review", args, func(fs *flag.FlagSet) {
+		fs.StringVar((*string)(&id), "id", "", "handoff ID of the second review")
+		fs.StringVar((*string)(&actor), "actor", "", "family that holds it")
+		fs.Uint64Var(&epoch, "epoch", 0, "claim epoch")
+		fs.StringVar(&file, "file", "", "path to your own review as report JSON")
+	}) {
+		return bus.ExitUsage
+	}
+	var own brief.Report
+	if err := readJSONFile(file, &own); err != nil {
+		return p.usageErr(err.Error(), "Finish your own review, then pass --file <own-review.json>")
+	}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "Run from primary repo or set KVASIR_REPO.")
+	}
+	defer func() { _ = b.Close() }()
+	snap, err := b.Status(ctx)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	i := slices.IndexFunc(snap.Handoffs, func(h model.Handoff) bool {
+		return h.ID == id && h.Kind == model.KindTiebreak && h.Status == model.HandoffClaimed && deref(h.ClaimedBy) == actor && uint64(h.ClaimEpoch) == epoch
+	})
+	if i < 0 {
+		return p.usageErr(fmt.Sprintf("%s does not hold second review %s at epoch %d", actor, id, epoch), "")
+	}
+	view, err := cs.ShowFirstReview(snap, snap.Handoffs[i], own)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	text, err := json.Marshal(view, jsontext.WithIndent("  "))
+	if err != nil {
+		return p.fail(err, "")
+	}
+	return p.ok(view, "saved your own findings; first review:\n"+string(text), "")
 }
 
 func ctxDecision(opts globalOpts, p printer, cs *brief.Store, args []string) int {
