@@ -34,6 +34,7 @@ You give a request to one AI family. That request is a **stimulus**, and the fam
 - **Epoch (`claim_epoch`):** a number that goes up with every claim. If a slow worker returns after someone else took the task, its old number is refused. This is also called a **fencing token** (`KV-13`).
 - **Sequence (`seq`):** a counter that orders all events. Correctness never depends on clocks (`KV-04`).
 - **Backoff:** a wait before a failed task is offered again. It doubles each time (`KV-15`).
+- **Question (`asked`):** a worker stopped because the task was unclear. The task waits until its owner or a person answers, then goes back to the queue (`KV-26`).
 - **Dead-letter queue (`dlq`):** where a task goes after too many failed attempts (`KV-15`).
 - **Drain and `reset`:** a pause in new claims and assignments while running work finishes. It helps when timeouts and retries keep causing each other. The protocol calls that state **metastable** (`KV-16`).
 - **Dedupe key:** a label that makes a repeated `delegate` call return the existing handoff (`KV-11`).

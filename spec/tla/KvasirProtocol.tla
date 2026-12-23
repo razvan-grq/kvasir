@@ -10,8 +10,8 @@
 (*    and full spec escalate (owner/human/holder)                          *)
 (*  - Shared capability pool (N=2 and N=3 capabilities), WIP bulkheads,    *)
 (*    tried_families rotation with wrap-around (KV-12, KV-15, SR-07)       *)
-(*  - Monotonic claim_epoch fencing across all five KV-13 holder verbs     *)
-(*    (deliver, renew, release, fail, holder escalate), renewals bounded   *)
+(*  - Monotonic claim_epoch fencing across all six KV-13 holder verbs      *)
+(*    (deliver, renew, release, fail, ask, holder escalate), renewals bounded   *)
 (*    by MaxRenewals / L_max, rework lease-field clearing (L14), and       *)
 (*    explicit expire under WF(Expire)                                     *)
 (*  - Review gate, by another vendor when complex (claimed -> settled on   *)
@@ -20,6 +20,7 @@
 (*    guard (KV-18)                                                        *)
 (*  - Operating modes (cruise, strict, incident halt/resume) & metastable  *)
 (*    drain window (KV-07, KV-08, KV-16)                                   *)
+(*  - Questions that pause a handoff until they are answered (KV-26)      *)
 (*  - Vendors that change while work is under way (KV-06, KV-11)           *)
 (*  - Boolean mutation toggles, each with a control that must fail          *)
 (***************************************************************************)
@@ -31,6 +32,7 @@ CONSTANTS
     FamilyMaxWIP,               \* families.<f>.max_wip
     MaxRounds,                  \* limits.hard_max_rounds (e.g., 2)
     MaxReoffers,                \* limits.max_reoffers (e.g., 1)
+    MaxQuestions,               \* limits.max_questions: questions one handoff may ask
     MaxRenewals,                \* limits.max_renewals / L_max proxy (e.g., 1)
     AllowHalt,                  \* BOOLEAN: enable halt / resume transitions
     AllowDrain,                 \* BOOLEAN: enable metastable drain window
@@ -66,6 +68,8 @@ CONSTANTS
     MutPublishFailed,           \* Mut29: publish the merge although its checks failed
     MutVendorByName,            \* Mut30 (KV-11): exclude the author by name only, not its vendor
     MutVendorSnapshot,          \* Mut32 (KV-11): exclude the vendor's families by name when the review is delegated
+    MutFreeQuestions,           \* Mut33 (KV-23, KV-26): asking uses up nothing
+    MutIgnoreAskedReview,       \* Mut34 (KV-26): land and rework ignore a review that waits for an answer
     MutOneReview,               \* Mut31 (KV-18): land a complex change after its first review
     NULL                        \* TLC model value
 
@@ -93,7 +97,8 @@ StageNum(kind) ==
     ELSE 2
 
 PhaseNum(st) ==
-    IF st = "ready" THEN 2
+    IF st = "asked" THEN 3
+    ELSE IF st = "ready" THEN 2
     ELSE IF st = "claimed" THEN 1
     ELSE 0 \* "delivered"
 
@@ -157,6 +162,7 @@ BlankHandoff(id) == [
     lease_fresh        |-> FALSE,
     holder_fault       |-> "none",
     renew_count        |-> 0,
+    questions          |-> 0,
     complex            |-> FALSE,
     requires_verify    |-> FALSE,
     verdict            |-> NULL,
@@ -166,7 +172,7 @@ BlankHandoff(id) == [
     zombie_mutated     |-> FALSE
 ]
 
-ActiveStatuses == {"ready", "claimed", "delivered"}
+ActiveStatuses == {"ready", "claimed", "asked", "delivered"}
 TerminalStatuses == {"settled", "escalated", "dlq"}
 
 FamilyClaimedCount(f) ==
@@ -203,8 +209,8 @@ EligibleFamilies(id) ==
 
 \* Active child review for (impl_id, round) (SR-22)
 HasActiveReview(impl_id, r) ==
-    \/ h[<<"V", impl_id[2], r>>].status \in {"ready", "claimed"}
-    \/ h[<<"T", impl_id[2], r>>].status \in {"ready", "claimed"}
+    LET open == IF MutIgnoreAskedReview THEN {"ready", "claimed"} ELSE {"ready", "claimed", "asked"}
+    IN h[<<"V", impl_id[2], r>>].status \in open \/ h[<<"T", impl_id[2], r>>].status \in open
 
 \* Strict KV-18 review-gate satisfaction predicate (never weakened by mutations)
 StrictReviewGateSatisfied(impl_id) ==
@@ -260,17 +266,13 @@ TupleOf(rec) ==
     <<MaxRounds - rec.round,
        2 - StageNum(rec.kind),
        rec.child_budget,
+       MaxQuestions - rec.questions,
        (MaxReoffers + 1) - rec.reoffer_count,
        PhaseNum(rec.status),
        IF rec.renew_count <= MaxRenewals THEN MaxRenewals - rec.renew_count ELSE 0 >>
 
 LexLess(a, b) ==
-    \/ a[1] < b[1]
-    \/ (a[1] = b[1] /\ a[2] < b[2])
-    \/ (a[1] = b[1] /\ a[2] = b[2] /\ a[3] < b[3])
-    \/ (a[1] = b[1] /\ a[2] = b[2] /\ a[3] = b[3] /\ a[4] < b[4])
-    \/ (a[1] = b[1] /\ a[2] = b[2] /\ a[3] = b[3] /\ a[4] = b[4] /\ a[5] < b[5])
-    \/ (a[1] = b[1] /\ a[2] = b[2] /\ a[3] = b[3] /\ a[4] = b[4] /\ a[5] = b[5] /\ a[6] < b[6])
+    \E i \in 1..Len(a) : a[i] < b[i] /\ \A j \in 1..(i - 1) : a[j] = b[j]
 
 PsiStrictlyDecreases(h_old, h_new) ==
     LET ActOld == {id \in AllIds : h_old[id].status \in ActiveStatuses}
@@ -603,6 +605,49 @@ ReleaseOrFail(id, is_release) ==
     /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
+\* A question ends the claim without spending an attempt. The asker stays eligible.
+AskFields(id) ==
+    [h EXCEPT
+        ![id].status         = "asked",
+        ![id].questions      = IF MutFreeQuestions THEN @ ELSE @ + 1,
+        ![id].claimed_by     = NULL,
+        ![id].claimed_vendor = NULL,
+        ![id].lease_fresh    = FALSE,
+        ![id].holder_fault   = "none",
+        ![id].renew_count    = 0,
+        ![id].zombies        = @ \cup {<<h[id].claimed_by, h[id].claim_epoch>>}]
+
+\* §4.1 ask by active holder — KV-13, KV-26
+Ask(id) ==
+    /\ pending_head = NULL
+    /\ h[id].status = "claimed"
+    /\ h[id].holder_fault = "none"
+    /\ h[id].questions < MaxQuestions
+    /\ h' = AskFields(id)
+    /\ last_op' = "bus_step"
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
+
+ZombieAsk(id, zf, ze) ==
+    /\ pending_head = NULL
+    /\ <<zf, ze>> \in h[id].zombies
+    /\ h[id].status = "claimed"
+    /\ h[id].questions < MaxQuestions
+    /\ ZombieFenceBypassed(id, zf, ze)
+    /\ h' = [AskFields(id) EXCEPT ![id].zombie_mutated = TRUE]
+    /\ last_op' = "bus_step"
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
+
+\* §4.1 answer by stm.owner or human, in any mode — KV-26
+Answer(id) ==
+    /\ pending_head = NULL
+    /\ h[id].status = "asked"
+    /\ h' = [h EXCEPT ![id].status = "ready"]
+    /\ last_op' = "bus_step"
+    /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
+                   stm_status, pending_head, in_flight_merge, land_waiting>>
+
 \* §4.1 expire — KV-14, KV-15, SR-06
 Expire(id) ==
     /\ ~MutDisableExpire
@@ -915,6 +960,7 @@ Init ==
 ZombieDeliverAny(id) == \E z \in h[id].zombies : ZombieDeliver(id, z[1], z[2])
 ZombieRenewAny(id) == \E z \in h[id].zombies : ZombieRenew(id, z[1], z[2])
 ZombieReleaseOrFailAny(id) == \E z \in h[id].zombies : ZombieReleaseOrFail(id, z[1], z[2])
+ZombieAskAny(id) == \E z \in h[id].zombies : ZombieAsk(id, z[1], z[2])
 ZombieEscalateAny(id) == \E z \in h[id].zombies : ZombieEscalate(id, z[1], z[2])
 
 Next ==
@@ -934,9 +980,12 @@ Next ==
     \/ \E id \in AllIds : ZombieDeliverAny(id)
     \/ \E id \in AllIds : ZombieRenewAny(id)
     \/ \E id \in AllIds : ZombieReleaseOrFailAny(id)
+    \/ \E id \in AllIds : ZombieAskAny(id)
     \/ \E id \in AllIds : ZombieEscalateAny(id)
     \/ \E id \in AllIds, ir \in (IF MutReleaseNoReofferCount THEN BOOLEAN ELSE {TRUE}) : ReleaseOrFail(id, ir)
     \/ \E id \in AllIds : Expire(id)
+    \/ \E id \in AllIds : Ask(id)
+    \/ \E id \in AllIds : Answer(id)
     \/ \E id \in ImplIds : LandBegin(id) \/ LandVerifyPreLock(id) \/ LandBeginPreLock(id)
     \/ \E tp \in BOOLEAN, cp \in {"none", "before_ref", "after_ref"} : LandCommit(tp, cp)
     \/ MergeRefuse
@@ -1003,6 +1052,7 @@ OwnerFairStep ==
     \/ \E id \in ImplIds :
         /\ (h[id].failed_land_base # NULL \/ ReviewStuck(id))
         /\ Rework(id)
+    \/ \E id \in AllIds : Answer(id)
     \/ \E id \in ImplIds : EscalateHandoffStuck(id)
     \/ EscalateStimulusStuck
 
@@ -1036,13 +1086,15 @@ OwnerDelegateAny ==
     \/ \E s \in 1..ImplSlots : DelegateTiebreak(s)
 OwnerLandAny == \E id \in ImplIds : LandBegin(id)
 OwnerReworkAny == \E id \in ImplIds : Rework(id)
-OwnerNonEscalateAny == OwnerDelegateAny \/ OwnerLandAny \/ OwnerReworkAny
+OwnerAnswerAny == \E id \in AllIds : Answer(id)
+OwnerNonEscalateAny == OwnerDelegateAny \/ OwnerLandAny \/ OwnerReworkAny \/ OwnerAnswerAny
 OwnerEscalateAny == (\E id \in AllIds : EscalateHandoff(id)) \/ EscalateStimulus
 
 OwnerVerbFairness ==
     /\ WF_vars(OwnerDelegateAny)
     /\ WF_vars(OwnerLandAny)
     /\ WF_vars(OwnerReworkAny)
+    /\ WF_vars(OwnerAnswerAny)
 
 OwnerEscalateFairness ==
     IF MutDropEscalateFairness
@@ -1065,9 +1117,10 @@ TypeOK ==
     /\ stm_status \in {"unopened", "active", "settled", "escalated"}
     /\ land_waiting \in BOOLEAN
     /\ \A id \in AllIds :
-        /\ h[id].status \in {"unused", "ready", "claimed", "delivered", "settled", "escalated", "dlq"}
+        /\ h[id].status \in {"unused", "ready", "claimed", "asked", "delivered", "settled", "escalated", "dlq"}
         /\ h[id].round \in 1..MaxRounds
         /\ h[id].child_budget \in 0..2
+        /\ h[id].questions \in 0..MaxQuestions
         /\ h[id].claim_epoch \in Nat
 
 \* KV-11 & KV-23: A stimulus has at most one implement handoff
@@ -1077,7 +1130,7 @@ KV23_SingleSlice ==
 \* KV-21 & L14: At most one active holder per handoff, ready records always have claimed_by = NULL, no active (holder, epoch) collides with a deposed zombie, and WIP caps hold
 KV21_ExclusiveHolderAndWIP ==
     /\ \A id \in AllIds :
-        /\ (h[id].status = "ready") => (h[id].claimed_by = NULL)
+        /\ (h[id].status \in {"ready", "asked"}) => (h[id].claimed_by = NULL)
         /\ h[id].status = "claimed" =>
             /\ h[id].claimed_by \in Families
             /\ <<h[id].claimed_by, h[id].claim_epoch>> \notin h[id].zombies
@@ -1112,7 +1165,7 @@ ReviewWorkIntegrated ==
 \* KV-20: The stimulus settles together with its implement handoff and leaves nothing unfinished
 KV20_SettledSoundness ==
     /\ (stm_status = "settled") <=> (\E id \in ImplIds : h[id].status = "settled")
-    /\ stm_status = "settled" => \A id \in AllIds : h[id].status \notin {"ready", "claimed", "delivered", "escalated"}
+    /\ stm_status = "settled" => \A id \in AllIds : h[id].status \notin (ActiveStatuses \cup {"escalated"})
 
 \* KV-20 / SM-3: An escalated stimulus leaves zero live (ready, claimed, delivered) handoffs behind
 SM3_NoLiveHandoffsWhenEscalated ==

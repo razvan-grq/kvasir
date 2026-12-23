@@ -24,9 +24,11 @@ The [TLA+ model](../spec/tla/) checks these for small configurations.
 
 ### Why a stimulus always ends
 
-A stimulus has one implementation task. That task has a fixed number of rounds. Each round allows at most two reviews. Each task can be offered again only a few times, and each claim can be renewed only a few times.
+A stimulus has one implementation task. That task has a fixed number of rounds. Each round allows at most two reviews. Each task can be offered again only a few times, its workers can ask only a few questions, and each claim can be renewed only a few times.
 
 Compare these counters like the digits of an odometer that only runs down. A new round resets the smaller counters, but the number of rounds left has dropped. Every step moves the odometer down, so it must reach the end.
+
+A question is the one step that can wait for a person without a time limit. The stimulus stays open until somebody answers or escalates it (`KV-26`).
 
 Ending is not the same as making progress. A bus that does nothing would also never loop. That is why `KV-24` is a separate rule.
 
