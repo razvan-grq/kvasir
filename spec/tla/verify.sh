@@ -8,8 +8,8 @@ set -euo pipefail
 # 4. Verifies 30 single-guard mandatory failing-mutation controls (deterministic -workers 1 -fp 1, exact rc 12/13 & violation line, AND toggle-off PASS)
 #
 # Usage:
-#   bash spec/tla/verify.sh            # full suite (8 safety + 2 parallel + 12 liveness + 32 mutations)
-#   bash spec/tla/verify.sh --quick    # fast check (8 safety + 2 parallel + 32 mutations, skips liveness)
+#   bash spec/tla/verify.sh            # full suite (9 safety + 2 parallel + 12 liveness + 33 mutations)
+#   bash spec/tla/verify.sh --quick    # fast check (9 safety + 2 parallel + 33 mutations, skips liveness)
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 TLA_DIR="$ROOT_DIR/spec/tla"
@@ -17,7 +17,7 @@ JAR="$TLA_DIR/lib/tla2tools.jar"
 SPEC="$TLA_DIR/KvasirProtocol.tla"
 PARALLEL_SPEC="$TLA_DIR/KvasirParallel.tla"
 PROTO_SPEC="$ROOT_DIR/spec/PROTOCOL-V2.md"
-EXPECTED_PROTO_SHA256="2a0b04874c2d85c82711db22b54749560008c1c04c57cea639c8b9ff56afaa98"
+EXPECTED_PROTO_SHA256="458d00360a2e25a2fd8e139f4cc1428535b5bd19ba00619a96b5f23a6ee53b68"
 MODE="${1:-full}"
 TLC_TIMEOUT_SEC="${TLC_TIMEOUT_SEC:-900}"
 
@@ -224,7 +224,7 @@ PY
 }
 
 echo ""
-echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (8/8, then 2/2 parallel must PASS) ==="
+echo "=== [2/4] Baseline Pairwise Safety & Termination Suites (9/9, then 2/2 parallel must PASS) ==="
 run_expect_pass "Rework after another landing and reset lease preservation" "$TLA_DIR/baselines/KvasirSafetyRebase.cfg"
 run_expect_pass "3-Family Reviews/Tiebreak x Halt/Strict x Drain x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafety.cfg"
 run_expect_pass "3-Family Multi-Round Rework x Reviews/Override x Crash x Outside Push" "$TLA_DIR/baselines/KvasirSafetyRework.cfg"
@@ -233,6 +233,7 @@ run_expect_pass "2-Family Verifier Wrap (SR-07) x Rework x Empty Deliver x Crash
 run_expect_pass "Two Families Share a Vendor x Simple Changes Reviewed by Any Family x Rework" "$TLA_DIR/baselines/KvasirSafetyVendor.cfg"
 run_expect_pass "One Family Moves to Another Vendor x Rework" "$TLA_DIR/baselines/KvasirSafetyVendorChange.cfg"
 run_expect_pass "Questions That Pause a Slice or a Review x Reoffers x Halt" "$TLA_DIR/baselines/KvasirSafetyQuestions.cfg"
+run_expect_pass "Two Questions per Slice x Late Replies x Rework x Reoffers x Halt" "$TLA_DIR/baselines/KvasirSafetyQuestionsRework.cfg"
 run_expect_pass "4 Parallel Stimuli x Any Order x Failed Runs x Outside Push" "$TLA_DIR/baselines/ParallelSafety.cfg"
 run_expect_pass "3 Parallel Stimuli x One Worker: Every Stimulus Ends" "$TLA_DIR/baselines/ParallelProgress.cfg"
 
@@ -255,14 +256,14 @@ else
 fi
 
 echo ""
-echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (32/32 must fail on exact property & pass with toggle OFF) ==="
+echo "=== [4/4] Mandatory Single-Guard Failing-Mutation Controls (33/33 must fail on exact property & pass with toggle OFF) ==="
 for mut_cfg in "$TLA_DIR"/mutations/Mut*.cfg; do
   run_expect_fail_exact "$mut_cfg" "true"
 done
 
 echo ""
 if [[ "$MODE" != "--quick" ]]; then
-  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (8 SAFETY + 2 PARALLEL + 6 STRATEGY LIVENESS + 6 LITERAL LIVENESS) AND MUTATION CONTROLS (32/32 + 32/32 TOGGLE-OFF) VERIFIED."
+  echo "ALL KVASIR 0.2.0 TLA+ BASELINES (9 SAFETY + 2 PARALLEL + 6 STRATEGY LIVENESS + 6 LITERAL LIVENESS) AND MUTATION CONTROLS (33/33 + 33/33 TOGGLE-OFF) VERIFIED."
 else
-  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (8/8 + 2/2 PARALLEL) AND MUTATION CONTROLS (32/32 + 32/32 TOGGLE-OFF) VERIFIED."
+  echo "QUICK KVASIR 0.2.0 TLA+ BASELINES (9/9 + 2/2 PARALLEL) AND MUTATION CONTROLS (33/33 + 33/33 TOGGLE-OFF) VERIFIED."
 fi

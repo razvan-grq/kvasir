@@ -27,7 +27,7 @@ license: MIT
 - **`KV20_SettledSoundness` & `SM3_NoLiveHandoffsWhenEscalated` (`KV-03`, `KV-20`, `SM-3`, `TR-22`):** `land` acquires `merge.lock` *before* verifying guards and snapshotting `(E_0, B_0, T)` under `bus.lock`. A stimulus settles solely via `land`, together with its slice and with no active or escalated handoff left. Recovery completes a crashed `land` only if the target ref was written. Escalation atomically terminates all active handoffs.
 - **`KV19_LandOnTarget`, `KV19_TargetKeepsCommits` & `KV19_LandedIsTested` (`KV-19`):** `land` tests the delivery merged onto the current target, never loses a target commit (including one pushed while it runs), and publishes exactly the tested commit, only if its checks passed.
 - **`KV23_SingleSlice` & `KV23_OmegaDecreases` (`KV-11`, `KV-23`, `SM-1`, `SM-6`):** A stimulus never has a second `implement` handoff, and every post-`open` protocol step under `bus.lock` strictly decreases the well-founded lexicographic / Dershowitz–Manna potential `Ω(stm)`.
-- **Questions (`KV-26`):** A question ends the claim, uses up one of a fixed number, and holds back `land` and `rework` when a review asked it. `KV23_OmegaDecreases`, `KV20_SettledSoundness` and `KV24_L2_StimulusConverges` check this in the `*Questions` suites.
+- **Questions (`KV-26`):** A question ends the claim, uses up one of a fixed number, and holds back `land` and `rework` when a review asked it. Only a reply to the open question counts. `KV22_EpochFence`, `KV23_OmegaDecreases`, `KV20_SettledSoundness` and `KV24_L2_StimulusConverges` check this in the `*Questions` suites.
 - **`KV17_ReworkBase` (`KV-17`):** Rework after a failed `land` starts from the current target.
 - **`CombinationTested`, `LandedWorkOnTarget`, `TargetKeepsCommits` & `EveryStimulusEnds` (parallel model, `KV-12`, `KV-19`):** Whatever is on the target passed the checks as one combination, not only stimulus by stimulus. Landed work stays there. Every stimulus lands or escalates.
 - **`SR07_NoPrematureDLQ` (`KV-15`, `SR-07`):** `tried_families` wraps when all base-eligible families have been tried within `max_reoffers`, so a transient timeout in a 2-family `verify` never prematurely quarantines the handoff to `dlq`.
@@ -39,12 +39,12 @@ license: MIT
 ## Run It
 
 ```bash
-bash spec/tla/verify.sh            # SHA-256 sync, SANY, 8 safety, 2 parallel, 6 Spec, 6 SpecLiteral, 32 controls and 32 toggle-offs
+bash spec/tla/verify.sh            # SHA-256 sync, SANY, 9 safety, 2 parallel, 6 Spec, 6 SpecLiteral, 33 controls and 33 toggle-offs
 bash spec/tla/verify.sh --quick    # Skips liveness only
 TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check timeout guard
 ```
 
-- **Exit 0:** `spec/PROTOCOL-V2.md` (`0.2.0`) SHA-256 matches, SANY passed, all 22 baseline runs explored 100% of their state spaces (`0 states left on queue`), and all 32 mutation configs exited `12` or `13` on their exact violation lines (`-workers 1 -fp 1`, `TR-27`) while passing when toggled off.
+- **Exit 0:** `spec/PROTOCOL-V2.md` (`0.2.0`) SHA-256 matches, SANY passed, all 23 baseline runs explored 100% of their state spaces (`0 states left on queue`), and all 33 mutation configs exited `12` or `13` on their exact violation lines (`-workers 1 -fp 1`, `TR-27`) while passing when toggled off.
 - **Exit 1:** `PROTOCOL-V2.md` drifted, a baseline property broke, a check timed out, OR a mutation exited with a non-violation TLC code (e.g. `11` deadlock, `75` eval error, `150`/`151` SANY error, `255` runtime exception) or missed its exact violation line.
 - **Exit 2:** Java 11+, `python3`, or `spec/tla/lib/tla2tools.jar` is missing (run `bash spec/tla/setup.sh`).
 
@@ -63,7 +63,8 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 | `KvasirSafetyTwoFamilyWrap.cfg` | Safety + `Ω` | `2` / `2` | `1` / `0` | `ON` / `ON` / `OFF` / `OFF` / `ON` / `ON` (unb.) | `8,452,732` (`39`) |
 | `KvasirSafetyVendor.cfg` | Safety + `Ω` | `3` (two share a vendor) / `2` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `OFF` | `706,576` (`24`) |
 | `KvasirSafetyVendorChange.cfg` | Safety + `Ω` | `3` (one moves to another vendor) / `2` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `OFF` | `2,095,514` (`25`) |
-| `KvasirSafetyQuestions.cfg` (one question) | Safety + `Ω` | `2` / `1` | `1` / `0` | `ON` / `OFF` / `ON` (unb.) / `OFF` / `OFF` / `OFF` | `545,147` (`32`) |
+| `KvasirSafetyQuestions.cfg` (one question) | Safety + `Ω` | `2` / `1` | `1` / `0` | `ON` / `OFF` / `ON` (unb.) / `OFF` / `OFF` / `OFF` | `929,389` (`32`) |
+| `KvasirSafetyQuestionsRework.cfg` (two questions) | Safety + `Ω` | `2` / `2` | `1` / `0` | `OFF` / `OFF` / `ON` (unb.) / `OFF` / `OFF` / `OFF` | `29,734` (`24`) |
 | `KvasirLiveness.cfg` | `Spec` + `SpecLiteral` | `2` / `1` | `1` / `1` | `ON` / `OFF` / `ON` (1 ep.) / `ON` (1 ep.) / `ON` / `ON` (1 ep.) | `557,933` (`29`) |
 | `KvasirLivenessRework.cfg` | `Spec` + `SpecLiteral` | `2` / `2` | `0` / `0` | `ON` / `OFF` / `ON` (1 ep.) / `OFF` / `OFF` / `OFF` | `117,443` (`26`) |
 | `KvasirLivenessTiebreak.cfg` | `Spec` + `SpecLiteral` | `3` / `1` | `0` / `0` | `ON` / `OFF` / `OFF` / `OFF` / `OFF` / `ON` (1 ep.) | `4,681` (`18`) |
@@ -114,14 +115,15 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 | `Mut32_VendorSnapshot.cfg` | `MutVendorSnapshot` | The second review excludes the families that have the author's vendor at delegation, so one that joins it later can claim | `KV11_OtherVendorReviews` (`11` states) |
 | `Mut33_FreeQuestions.cfg` | `MutFreeQuestions` | A worker can ask forever, because a question uses up nothing | `KV23_OmegaDecreases` (`5` states) |
 | `Mut34_IgnoreAskedReview.cfg` | `MutIgnoreAskedReview` | A change lands while a review of it waits for an answer | `KV20_SettledSoundness` (`13` states) |
+| `Mut35_AnswerAnyQuestion.cfg` (two questions) | `MutAnswerAnyQuestion` | A late reply to the first question answers the second one | `KV22_EpochFence` (`9` states) |
 
 ### Sync Record, Model Simplifications & Explicit Scope Boundaries (`TR-07`, `TR-11`, `TR-12`, `TR-15`, `TR-18`..`TR-28`)
 
 - **Synced against:**
-  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 168 lines, sha256 `2a0b04874c2d85c82711db22b54749560008c1c04c57cea639c8b9ff56afaa98`, enforced automatically by `spec/tla/verify.sh`).
-  - `spec/tla/KvasirProtocol.tla` (sha256 `a5ab3d3805faf4f60cb081f60ed18dda2f77ba18b5ea6939172b4bcfe3631a7d`).
+  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 168 lines, sha256 `458d00360a2e25a2fd8e139f4cc1428535b5bd19ba00619a96b5f23a6ee53b68`, enforced automatically by `spec/tla/verify.sh`).
+  - `spec/tla/KvasirProtocol.tla` (sha256 `4aba6693e14e37ae51e885ca44bd3e3f30ee46aa782d4359bfc719ed0bd7f6b7`).
   - `spec/tla/KvasirParallel.tla` (sha256 `8dfababf3ec76ee469b5c9510488626e6d379d3d86a3841d3429001a86aff30e`).
-  - `spec/tla/verify.sh` (sha256 `47f6f5f12e6c12ba659cd7483b49d74f03707c72af16cbd189d95adf694cb3e3`).
+  - `spec/tla/verify.sh` (sha256 `363ad711574b39fdffafdf71ff7e38a3dba2fd180b04919eebbc03f837807b82`).
   - `internal/bus/integrate.go` lands, `control.go` pins the rework base and shifts timestamps, `lifecycle.go` checks both ancestors, and `trace.go` replays events.
 - **State-space reductions in the model (`TR-19`):**
   1. **`ReviewOutcomes` equivalence reduction (`TR-19(a)`):** Restricts `verify` to 3 of 4 `(verdict, fidelity)` pairs (omitting `("approve", "read")`) and `tiebreak` to 3 of 4 (omitting `("reject", "read")`), since `KV-18` inspects `fidelity` only on a rejecting `verify` and an approving `tiebreak`.
@@ -132,7 +134,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
   6. **Who gives the first review.** `KV-11` lets any family give it and lets the owner exclude more. The author's family gives it only in `KvasirSafetyVendor` and `KvasirLivenessVendor`. In the others the owner excludes it.
   7. **Second reviews that gate nothing.** The bus allows a `tiebreak` when `requires_verify == false`. The model leaves it out.
   8. **Vendor changes.** `KvasirSafetyVendorChange` lets one family change vendor once, at any point. It keeps `kvasir.toml` valid under `KV-06`.
-  9. **Questions.** Only the `*Questions` suites and `Mut33` and `Mut34` ask any, one per handoff and in one round. Liveness assumes that every question is answered or its stimulus escalated.
+  9. **Questions.** Only the `*Questions*` suites and `Mut33` to `Mut35` ask any. A reply to any earlier question can arrive late. Reviews that ask twice are covered in one round (`Mut35` with its toggle off), and rework only without reviews. The model leaves out who answers, what the answer says and whether anybody is alerted. Go tests cover those. Liveness assumes that every question is answered or its stimulus escalated.
   10. **Smaller suites.** Two reviews per complex slice multiply the states, so `KvasirSafetyTwoFamilyWrap` no longer covers renewals or drain, and `KvasirLivenessRework` no longer covers an outside push. `KvasirSafety` and `KvasirLiveness` still cover all three for one round, and `KvasirSafetyRework` covers the push with rework. No suite combines renewals or drain with reviewed rework, and liveness is not checked for a push during reviewed rework.
 - **Stated out-of-model limits (covered in Step 3 Go tests):**
   1. **Single stimulus & WSJF priority starvation (`TR-12`, `L3`):** Models one stimulus (`STM-0001`) with 1 external `target_branch` push. `KvasirParallel.tla` covers the shared target, `merge.lock` and worker cap. `limits.max_active_stimuli` and multi-stimulus shared-pool WSJF dispatch (under `KV-24`'s finite-arrivals assumption) are covered in Step 3 Go tests.
@@ -145,4 +147,4 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 
 1. Walk the TLC counterexample state-by-state (each step names its exact TLA+ action per `TR-28`) against `spec/PROTOCOL-V2.md` §4–§5 (and `internal/bus/` in Step 3).
 2. If every step is legal in the spec/code, it is a **real protocol or daemon bug**—report the trace in plain CLI verbs and never weaken an invariant or drop a mutation to force a green exit.
-3. If an intentional protocol change alters §4–§5 transitions, update `KvasirProtocol.tla`, re-run `bash spec/tla/verify.sh`, and update `EXPECTED_PROTO_SHA256` and the sync record above only after all 22 baseline runs pass and all 29 controls fail on their expected properties.
+3. If an intentional protocol change alters §4–§5 transitions, update `KvasirProtocol.tla`, re-run `bash spec/tla/verify.sh`, and update `EXPECTED_PROTO_SHA256` and the sync record above only after all 23 baseline runs pass and all 29 controls fail on their expected properties.

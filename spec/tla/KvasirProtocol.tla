@@ -70,6 +70,7 @@ CONSTANTS
     MutVendorSnapshot,          \* Mut32 (KV-11): exclude the vendor's families by name when the review is delegated
     MutFreeQuestions,           \* Mut33 (KV-23, KV-26): asking uses up nothing
     MutIgnoreAskedReview,       \* Mut34 (KV-26): land and rework ignore a review that waits for an answer
+    MutAnswerAnyQuestion,       \* Mut35 (KV-26): a late reply to an earlier question answers the open one
     MutOneReview,               \* Mut31 (KV-18): land a complex change after its first review
     NULL                        \* TLC model value
 
@@ -162,7 +163,7 @@ BlankHandoff(id) == [
     lease_fresh        |-> FALSE,
     holder_fault       |-> "none",
     renew_count        |-> 0,
-    questions          |-> 0,
+    questions          |-> {},
     complex            |-> FALSE,
     requires_verify    |-> FALSE,
     verdict            |-> NULL,
@@ -266,7 +267,7 @@ TupleOf(rec) ==
     <<MaxRounds - rec.round,
        2 - StageNum(rec.kind),
        rec.child_budget,
-       MaxQuestions - rec.questions,
+       MaxQuestions - Cardinality(rec.questions),
        (MaxReoffers + 1) - rec.reoffer_count,
        PhaseNum(rec.status),
        IF rec.renew_count <= MaxRenewals THEN MaxRenewals - rec.renew_count ELSE 0 >>
@@ -609,7 +610,7 @@ ReleaseOrFail(id, is_release) ==
 AskFields(id) ==
     [h EXCEPT
         ![id].status         = "asked",
-        ![id].questions      = IF MutFreeQuestions THEN @ ELSE @ + 1,
+        ![id].questions      = IF MutFreeQuestions THEN @ ELSE @ \cup {h[id].claim_epoch},
         ![id].claimed_by     = NULL,
         ![id].claimed_vendor = NULL,
         ![id].lease_fresh    = FALSE,
@@ -622,7 +623,7 @@ Ask(id) ==
     /\ pending_head = NULL
     /\ h[id].status = "claimed"
     /\ h[id].holder_fault = "none"
-    /\ h[id].questions < MaxQuestions
+    /\ Cardinality(h[id].questions) < MaxQuestions
     /\ h' = AskFields(id)
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
@@ -632,18 +633,21 @@ ZombieAsk(id, zf, ze) ==
     /\ pending_head = NULL
     /\ <<zf, ze>> \in h[id].zombies
     /\ h[id].status = "claimed"
-    /\ h[id].questions < MaxQuestions
+    /\ Cardinality(h[id].questions) < MaxQuestions
     /\ ZombieFenceBypassed(id, zf, ze)
     /\ h' = [AskFields(id) EXCEPT ![id].zombie_mutated = TRUE]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
 
-\* §4.1 answer by stm.owner or human, in any mode — KV-26
-Answer(id) ==
+\* §4.1 answer by stm.owner or human, in any mode — KV-26. A reply can arrive late, so e is
+\* the epoch of any question asked so far. Only a reply to the open question is accepted.
+Answer(id, e) ==
     /\ pending_head = NULL
     /\ h[id].status = "asked"
-    /\ h' = [h EXCEPT ![id].status = "ready"]
+    /\ MutAnswerAnyQuestion \/ e = h[id].claim_epoch
+    /\ h' = [h EXCEPT ![id].status = "ready",
+                     ![id].zombie_mutated = @ \/ e # h[id].claim_epoch]
     /\ last_op' = "bus_step"
     /\ UNCHANGED <<vendor, bus_mode, draining, target_head, ext_drifted, halt_used, drain_used, crash_used,
                    stm_status, pending_head, in_flight_merge, land_waiting>>
@@ -960,6 +964,7 @@ Init ==
 ZombieDeliverAny(id) == \E z \in h[id].zombies : ZombieDeliver(id, z[1], z[2])
 ZombieRenewAny(id) == \E z \in h[id].zombies : ZombieRenew(id, z[1], z[2])
 ZombieReleaseOrFailAny(id) == \E z \in h[id].zombies : ZombieReleaseOrFail(id, z[1], z[2])
+AnswerAny == \E id \in AllIds : \E e \in h[id].questions : Answer(id, e)
 ZombieAskAny(id) == \E z \in h[id].zombies : ZombieAsk(id, z[1], z[2])
 ZombieEscalateAny(id) == \E z \in h[id].zombies : ZombieEscalate(id, z[1], z[2])
 
@@ -985,7 +990,7 @@ Next ==
     \/ \E id \in AllIds, ir \in (IF MutReleaseNoReofferCount THEN BOOLEAN ELSE {TRUE}) : ReleaseOrFail(id, ir)
     \/ \E id \in AllIds : Expire(id)
     \/ \E id \in AllIds : Ask(id)
-    \/ \E id \in AllIds : Answer(id)
+    \/ AnswerAny
     \/ \E id \in ImplIds : LandBegin(id) \/ LandVerifyPreLock(id) \/ LandBeginPreLock(id)
     \/ \E tp \in BOOLEAN, cp \in {"none", "before_ref", "after_ref"} : LandCommit(tp, cp)
     \/ MergeRefuse
@@ -1052,7 +1057,7 @@ OwnerFairStep ==
     \/ \E id \in ImplIds :
         /\ (h[id].failed_land_base # NULL \/ ReviewStuck(id))
         /\ Rework(id)
-    \/ \E id \in AllIds : Answer(id)
+    \/ AnswerAny
     \/ \E id \in ImplIds : EscalateHandoffStuck(id)
     \/ EscalateStimulusStuck
 
@@ -1086,7 +1091,7 @@ OwnerDelegateAny ==
     \/ \E s \in 1..ImplSlots : DelegateTiebreak(s)
 OwnerLandAny == \E id \in ImplIds : LandBegin(id)
 OwnerReworkAny == \E id \in ImplIds : Rework(id)
-OwnerAnswerAny == \E id \in AllIds : Answer(id)
+OwnerAnswerAny == AnswerAny
 OwnerNonEscalateAny == OwnerDelegateAny \/ OwnerLandAny \/ OwnerReworkAny \/ OwnerAnswerAny
 OwnerEscalateAny == (\E id \in AllIds : EscalateHandoff(id)) \/ EscalateStimulus
 
@@ -1120,7 +1125,8 @@ TypeOK ==
         /\ h[id].status \in {"unused", "ready", "claimed", "asked", "delivered", "settled", "escalated", "dlq"}
         /\ h[id].round \in 1..MaxRounds
         /\ h[id].child_budget \in 0..2
-        /\ h[id].questions \in 0..MaxQuestions
+        /\ h[id].questions \subseteq 0..h[id].claim_epoch
+        /\ Cardinality(h[id].questions) <= MaxQuestions
         /\ h[id].claim_epoch \in Nat
 
 \* KV-11 & KV-23: A stimulus has at most one implement handoff
@@ -1136,7 +1142,8 @@ KV21_ExclusiveHolderAndWIP ==
             /\ <<h[id].claimed_by, h[id].claim_epoch>> \notin h[id].zombies
     /\ \A f \in Families : FamilyClaimedCount(f) <= FamilyMaxWIP
 
-\* KV-22 / KV-13: A deposed zombie worker NEVER mutates a handoff via deliver, renew, release, fail, or holder escalate
+\* KV-22 / KV-13 / KV-26: A deposed zombie worker NEVER mutates a handoff via deliver, renew, release, fail, ask or holder escalate,
+\* and neither does a late reply to an earlier question
 KV22_EpochFence ==
     \A id \in AllIds : ~h[id].zombie_mutated
 
