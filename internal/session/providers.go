@@ -286,7 +286,7 @@ func BuildImplementPrompt(h model.Handoff, family model.FamilyID, src brief.Sour
 
 // BuildReviewPrompt formats a self-contained verifier/tiebreaker prompt WITHOUT implementation
 // rationale, preserving the source-first rule and exact completion steps.
-func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPromptContext, targetBranch, contextDir, worktreeDir string) string {
+func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPromptContext, targetBranch, testChanges, contextDir, worktreeDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: %s (%s) for %s handoff %s round %d epoch %d.\n", h.Kind, family, h.Stm, h.ID, h.Round, h.ClaimEpoch)
 	fmt.Fprintf(&b, "Worktree: %s\nContext dir: %s (objective_revision=%d)\n", worktreeDir, contextDir, rc.Brief.ObjectiveRevision)
@@ -305,6 +305,7 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 		fmt.Fprintf(&b, "Assignment: %s\n", rc.Brief.Assignment)
 	}
 	b.WriteString("Source-first rule: assess source snapshot, acceptance cases, and complete delivered diff (git diff " + targetBranch + "...HEAD) BEFORE consulting implementation rationale.\n")
+	b.WriteString(testChanges)
 	b.WriteString("Guidance: read GUIDE.md in the worktree if present (plus repo rules such as AGENTS.md) and your brief. Follow these steps even if GUIDE.md is absent:\n")
 	b.WriteString("1. Add only authorized test files within write scope, run relevant tests, and derive your verdict strictly from executed evidence.\n")
 	fmt.Fprintf(&b, "Finish the whole review and report every defect you can reproduce, not only the first. Before you reject, check whether the problem already exists at git merge-base %s HEAD or comes from your environment. If so, and the source does not ask for it to be fixed, list it under uncertainties and do not reject for it.\n", targetBranch)

@@ -118,6 +118,9 @@ func writeHandoffEvidenceLines(b *strings.Builder, hp *handoffProgress) {
 		fmt.Fprintf(b, "\n    delivered_commit: %s (report=%v)", hp.DeliveredCommit, hp.ReportPublished)
 	}
 	writeHandoffReviewLine(b, hp)
+	for _, note := range hp.Unchecked {
+		fmt.Fprintf(b, "\n    unchecked: %q", note)
+	}
 	writeHandoffLocationLines(b, hp)
 }
 

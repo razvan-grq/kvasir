@@ -450,3 +450,26 @@ func TestOwnerDLQReviewParentRework(t *testing.T) {
 	post.Handoffs[0].Status = model.HandoffReady
 	checkOwnerExit(t, ev, pre, post, nil)
 }
+
+func TestOwnerPromptShowsWhatReportsLeaveUnchecked(t *testing.T) {
+	for _, tc := range []struct {
+		verdict  model.Verdict
+		wantRule bool
+	}{{model.VerdictApprove, false}, {model.VerdictReject, true}} {
+		snap := settledReviewSnap(model.ModeCruise, tc.verdict, true)
+		ad, cs, _ := setupAdapter(t, &fakeBus{snap: snap}, &fakeRunner{}, "gemini")
+		r := brief.ReportKey(snap.Handoffs[0], *snap.Handoffs[0].DeliveredCommit)
+		r.Rationale, r.Results, r.Uncertainties = "done", "ok", []string{"the Docker suite did not run"}
+		if _, err := cs.PublishReport(r); err != nil {
+			t.Fatal(err)
+		}
+		prompt, ok := ad.ownerPrompt(snap, settledReviewEvent(), "ctx")
+		if !ok {
+			t.Fatal("live decision has no prompt")
+		}
+		assertContainsAll(t, "owner", prompt, `"H-0001: the Docker suite did not run"`, `"H-0002: no matching report`)
+		if got := strings.Contains(prompt, "lint rule or test"); got != tc.wantRule {
+			t.Errorf("%s: asks for a rule = %v, want %v", tc.verdict, got, tc.wantRule)
+		}
+	}
+}

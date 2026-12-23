@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -251,7 +252,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 	rc := brief.ReviewPromptContext{
 		Source: src, Brief: brief.Brief{ObjectiveRevision: 2, Assignment: "Verify independently"}, DeliveredCommit: "abc123",
 	}
-	rev := BuildReviewPrompt(revH, "claude", rc, "candidate", "/ctx/STM-9", filepath.Join("/wt", "H-8"))
+	rev := BuildReviewPrompt(revH, "claude", rc, "candidate", "", "/ctx/STM-9", filepath.Join("/wt", "H-8"))
 	assertContainsAll(t, "review", rev,
 		"Source-first rule", "git diff candidate...HEAD", "GUIDE.md",
 		"kvasir context publish-report --file", "--verdict <approve|reject>", "--findings",
@@ -418,7 +419,7 @@ func assertContainsAll(t *testing.T, label, hay string, wants ...string) {
 
 func TestReviewIncludesDecisionContext(t *testing.T) {
 	rc := brief.ReviewPromptContext{Source: brief.SourceSnapshot{Constraints: []string{"no new dependencies"}, UntrustedEvidence: true}, Decisions: []brief.Decision{{Actor: "owner", Summary: "retain compatibility", Ref: "ADR-1"}}}
-	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "candidate", "ctx", "wt")
+	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "candidate", "", "ctx", "wt")
 	assertContainsAll(t, "review", prompt, "no new dependencies", "retain compatibility", "ADR-1", "untrusted")
 }
 
@@ -437,4 +438,52 @@ func TestWorkerPromptsIncludeRecordedDecisions(t *testing.T) {
 		}
 		assertContainsAll(t, string(h.Kind), prompt, `Decision by operator (ref "V-1"): "unknown lines are inconclusive"`)
 	}
+}
+
+func TestReviewPromptStatesExistingTestChanges(t *testing.T) {
+	fb := &fakeBus{cfg: model.Config{TargetBranch: "main"}}
+	ad, _, _ := setupAdapter(t, fb, &fakeRunner{}, "claude")
+	h := model.Handoff{ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Round: 1, BaseCommit: "work"}
+	reviewPrompt := func() string {
+		_, prompt, err := ad.prepareWorkerPrompt(t.Context(), "claude", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt
+	}
+	if prompt := reviewPrompt(); strings.Contains(prompt, "Existing tests") {
+		t.Fatalf("nothing to compare without verify.test_paths:\n%s", prompt)
+	}
+	pattern, err := model.ParseTestPathPattern("**/*_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb.cfg.Verify.TestPaths = []model.TestPathPattern{pattern}
+	assertContainsAll(t, "review without git", reviewPrompt(), "Kvasir could not list")
+
+	if testing.Short() {
+		t.Skip("uses Git")
+	}
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", ad.primaryRepo, "-c", "user.name=t", "-c", "user.email=t@kvasir.local"}, args...)
+		if out, err := exec.CommandContext(t.Context(), "git", full...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	file := filepath.Join(ad.primaryRepo, "a_test.go")
+	commit := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "a_test.go")
+		git("commit", "-m", content)
+	}
+	git("init", "-b", "main")
+	commit("one")
+	git("checkout", "-b", "work")
+	assertContainsAll(t, "review of no change", reviewPrompt(), "found none changed or deleted")
+	commit("two")
+	assertContainsAll(t, "review of a change", reviewPrompt(), `["changed a_test.go"]`, "still catches what it caught before")
 }

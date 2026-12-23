@@ -324,3 +324,38 @@ func TestMixedBinaryDiff(t *testing.T) {
 		t.Errorf("wrong binary or line count: %+v %v", diff, err)
 	}
 }
+
+func TestExistingTestChanges(t *testing.T) {
+	dir, g, _ := initTestRepo(t)
+	for _, name := range []string{"changed_test.go", "deleted_test.go", "moved_test.go", "main_test.go", "tests/same.txt"} {
+		writeFile(t, filepath.Join(dir, name), "one\ntwo\nthree of "+name+"\n")
+	}
+	runGitCmd(t, dir, "add", ".")
+	runGitCmd(t, dir, "commit", "-m", "tests")
+	runGitCmd(t, dir, "checkout", "-b", "work")
+	writeFile(t, filepath.Join(dir, "changed_test.go"), "one\n")
+	writeFile(t, filepath.Join(dir, "added_test.go"), "new\n")
+	writeFile(t, filepath.Join(dir, "a.txt"), "not a test\n")
+	runGitCmd(t, dir, "rm", "deleted_test.go")
+	runGitCmd(t, dir, "mv", "moved_test.go", "renamed_test.go")
+	runGitCmd(t, dir, "add", ".")
+	runGitCmd(t, dir, "commit", "-m", "work")
+	tip, err := g.Head(t.Context(), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A test that changed on the target meanwhile is not part of the delivery.
+	runGitCmd(t, dir, "checkout", "main")
+	writeFile(t, filepath.Join(dir, "main_test.go"), "changed on main\n")
+	runGitCmd(t, dir, "commit", "-am", "main moves")
+
+	cfg, err := worktree.DecodeConfig(worktree.DefaultStarterConfigTOML("main"), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := g.ExistingTestChanges(t.Context(), tip, cfg.Verify.TestPaths)
+	want := []string{"changed changed_test.go", "deleted deleted_test.go", "deleted moved_test.go"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+}

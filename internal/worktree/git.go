@@ -138,6 +138,29 @@ func (g *GitAdapter) Diff(ctx context.Context, base, tip model.CommitHash) (bus.
 	return summary, nil
 }
 
+// ExistingTestChanges lists the files matching testPaths that commit changed or
+// deleted since it left the target branch. A renamed test counts as deleted.
+func (g *GitAdapter) ExistingTestChanges(ctx context.Context, commit model.CommitHash, testPaths []model.TestPathPattern) ([]string, error) {
+	out, err := g.runGit(ctx, g.repoDir, "diff", "--name-status", "--no-renames", "--diff-filter=a", "-z", "--end-of-options", headsRefPrefix+g.targetBranch+"..."+string(commit))
+	if err != nil {
+		return nil, fmt.Errorf("git diff --name-status: %w", err)
+	}
+	var changes []string
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, path := fields[i], fields[i+1]
+		if !model.TestPathsMatchAllFiles(testPaths, []string{path}) {
+			continue
+		}
+		verb := "changed"
+		if status == "D" {
+			verb = "deleted"
+		}
+		changes = append(changes, verb+" "+path)
+	}
+	return changes, nil
+}
+
 type pathSet struct {
 	seen    map[string]struct{}
 	summary *bus.DiffSummary

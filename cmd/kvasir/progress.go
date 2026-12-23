@@ -136,6 +136,7 @@ type handoffProgress struct {
 	ReviewGateSatisfied bool                `json:"review_gate_satisfied"`
 	FindingIDs          []string            `json:"finding_ids"`
 	ReportPublished     bool                `json:"report_published"`
+	Unchecked           []string            `json:"unchecked,omitzero"`
 	SessionName         string              `json:"session_name,omitzero"`
 	ActivePID           int                 `json:"active_pid,omitzero"`
 	ChildPID            int                 `json:"child_pid,omitzero"`

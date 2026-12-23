@@ -16,6 +16,7 @@ import (
 	"github.com/razvan-grq/kvasir/internal/execution"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/watch"
+	"github.com/razvan-grq/kvasir/internal/worktree"
 )
 
 // EnvRepo points every worker and owner subprocess at the primary repository root.
@@ -169,7 +170,7 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return err
 	}
-	prompt, ok := resolveOwnerDecision(freshSnap, ev, ctxDir)
+	prompt, ok := a.ownerPrompt(freshSnap, ev, ctxDir)
 	if !ok {
 		_ = a.registry.Release(entry.Key, entry.InvocationID, "")
 		return nil
@@ -365,7 +366,7 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 		if rc.Brief.Kind != h.Kind {
 			return "", "", fmt.Errorf("brief kind %q != assigned kind %q", rc.Brief.Kind, h.Kind)
 		}
-		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, ctxDir, wtDir), nil
+		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, a.testChangesNote(ctx, cfg, h.BaseCommit), ctxDir, wtDir), nil
 	}
 	// Verify embedded stm, handoff, round, kind, and objective_revision.
 	src, br, err := a.ctxStore.CheckBriefForAssignment(h.Stm, h.ID, h.Round, h.Kind)
@@ -377,6 +378,22 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 		return "", "", err
 	}
 	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, ctxDir, wtDir), nil
+}
+
+// testChangesNote tells the reviewer which existing tests the delivery touched. A failed
+// comparison is stated, so that it cannot be read as "none".
+func (a *WorkerAdapter) testChangesNote(ctx context.Context, cfg model.Config, delivered model.CommitHash) string {
+	if len(cfg.Verify.TestPaths) == 0 {
+		return ""
+	}
+	changes, err := worktree.NewGitAdapter(a.primaryRepo, cfg.TargetBranch).ExistingTestChanges(ctx, delivered, cfg.Verify.TestPaths)
+	switch {
+	case err != nil:
+		return "Existing tests: Kvasir could not list which ones this delivery changed or deleted. Check that yourself.\n"
+	case len(changes) == 0:
+		return "Existing tests: Kvasir compared the delivery with git and found none changed or deleted.\n"
+	}
+	return fmt.Sprintf("Existing tests this delivery changed or deleted, from git: %q. For each one, check that the source asks for the change and that the test still catches what it caught before.\n", changes)
 }
 
 // attemptRun is one invocation. The caller sets the fields above attempt.
@@ -513,7 +530,7 @@ func (a *WorkerAdapter) reverifyBeforeRebuild(ctx context.Context, run *attemptR
 		return "", nil, false
 	}
 	if run.assigned == nil {
-		prompt, ok := resolveOwnerDecision(snap, run.ev, run.ctxDir)
+		prompt, ok := a.ownerPrompt(snap, run.ev, run.ctxDir)
 		return prompt, captureOwnerDecision(snap, run.ev), ok
 	}
 	for i := range snap.Handoffs {
@@ -583,6 +600,25 @@ func (a *WorkerAdapter) runOnce(ctx context.Context, run *attemptRun, prompt str
 
 func isActionableOwnerMode(mode model.Mode) bool {
 	return mode == "" || mode == model.ModeCruise || mode == model.ModeStrict
+}
+
+// ownerPrompt adds what the reports leave unchecked to the prompt for a live decision.
+func (a *WorkerAdapter) ownerPrompt(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
+	prompt, ok := resolveOwnerDecision(snap, ev, ctxDir)
+	if !ok || (ev.Type != watch.WakeDelivered && ev.Type != watch.WakeReviewSettled) {
+		return prompt, ok
+	}
+	impl, _ := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
+	if impl.Verdict != nil && *impl.Verdict == model.VerdictReject {
+		prompt += "If a finding is of a kind that a review reported before, also ask in the rework brief for a lint rule or test that catches that kind, with a failure message that says how to fix it.\n"
+	}
+	if impl.ParentID != nil && impl.Kind.IsReview() {
+		impl, _ = findHandoffForStm(snap.Handoffs, ev.Stm, *impl.ParentID)
+	}
+	if notes := a.ctxStore.DeliveryNotes(impl, snap.Handoffs); len(notes) > 0 {
+		prompt += fmt.Sprintf("Left unchecked or uncertain, from the reports: %q. Before you land, settle each one or record a decision to accept it.\n", notes)
+	}
+	return prompt, true
 }
 
 func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {

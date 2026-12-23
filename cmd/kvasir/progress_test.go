@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/razvan-grq/kvasir/internal/brief"
 	"github.com/razvan-grq/kvasir/internal/bus"
 	"github.com/razvan-grq/kvasir/internal/model"
 	"github.com/razvan-grq/kvasir/internal/session"
@@ -325,6 +327,32 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 
 	actualMainHead := strings.TrimSpace(runGitOut(t, repo, "rev-parse", "refs/heads/main"))
 	assertLandedStatusHumanAndJSON(t, repo, actualMainHead)
+}
+
+func TestStatusShowsWhatADeliveryLeavesUnchecked(t *testing.T) {
+	t.Parallel()
+	repo := setupGitRepo(t)
+	maintenanceClaim(t, repo)
+	sha := commitInClaimWorktree(t, filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1"))
+	mustRunOK(t, []string{"--repo", repo}, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
+		"--commit", sha, "--fidelity", "reproduced", "--permanence", "automated")
+	cs, err := brief.Open(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if out := mustRunOK(t, []string{"--repo", repo}, "status"); !strings.Contains(out, `unchecked: "H-1: no matching report`) {
+		t.Errorf("status hides the missing report:\n%s", out)
+	}
+	if _, err := cs.PublishReport(brief.Report{
+		Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1, Commit: model.CommitHash(sha),
+		Rationale: "done", Results: "ok", Uncertainties: []string{"the Docker suite did not run"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustStatusViewJSON(t, repo).Progress.Handoffs[0].Unchecked; !slices.Equal(got, []string{"H-1: the Docker suite did not run"}) {
+		t.Errorf("unchecked = %q", got)
+	}
 }
 
 func assertLandedStatusHumanAndJSON(t *testing.T, repo, actualMainHead string) {

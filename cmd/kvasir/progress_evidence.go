@@ -272,6 +272,13 @@ func (r *roContextReader) hasReport(h model.Handoff, commit model.CommitHash) bo
 	return err == nil
 }
 
+func (r *roContextReader) deliveryNotes(h model.Handoff, all []model.Handoff) []string {
+	if r.store == nil {
+		return nil
+	}
+	return r.store.DeliveryNotes(h, all)
+}
+
 func (r *roContextReader) latestDecision(stm model.StimulusID) (brief.Decision, bool) {
 	if r.store != nil {
 		ds, err := r.store.LoadDecisions(stm)

@@ -37,6 +37,8 @@ Each role runs in a named provider session. The adapter stores the provider's ow
    - Publish `source.json` and `briefs/<id>-r<round>.json` *before* calling `kvasir delegate`.
    - A stimulus has one slice. Open more stimuli for bigger work.
    - On `delivered`, `review_settled`, `dlq`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `land`, or `escalate`.
+   - The wake prompt quotes the `uncertainties` of the implementer's and reviewers' reports, and `kvasir status` shows them as `unchecked` while the slice waits for you. Settle each one or record a decision to accept it before you `land`.
+   - After a rejection, compare the findings with earlier ones. When a kind of finding comes back, ask in the rework brief for a lint rule or test that catches the kind, with a failure message that says how to fix it.
    - `land` merges the slice onto the current target, runs the checks and publishes the result in one step. If it reports that the target moved during the checks, run it again.
    - A failed `land` leaves the slice `delivered` and records the target commit it was tested on as `failed_land_base`. Never retry it unchanged. Publish a brief with the conflict or check failure and `rework` it, or `escalate` when no rounds are left.
 2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it and the model stays the same):**
@@ -46,6 +48,7 @@ Each role runs in a named provider session. The adapter stores the provider's ow
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver` with explicit `--fidelity` and `--permanence` stating the evidence you actually have. Both flags are required and have no default. To check a specific passing run at delivery, [capture a receipt](../README.md#record-a-check-before-delivery) after committing and include its ID with `--check`.
 3. **Verifier / Tiebreaker (`<family>-<repo>-<stm>-verify-<id>` / `...-tiebreak-<id>`, fresh per review handoff):**
    - **Source-first rule:** Read `source.json`, acceptance cases, review brief, and the delivered git diff **before** reading the implementer's rationale. Initial review prompts intentionally omit implementation rationale.
+   - The prompt lists the existing tests under `verify.test_paths` that the delivery changed or deleted since it left the target branch. A renamed test counts as deleted. Check that the source asks for each change and that the test still catches what it caught before. A test that an earlier round of the same slice added is not in the list.
    - Any test file you add MUST be status `A` (added) under `verify.test_paths` (`KV-17`).
    - Finish the whole review and report every defect you can reproduce. Do not reject for a problem that is already in the base or comes from your environment, unless the source asks to fix it. List it under `uncertainties`, along with any required check you could not run.
    - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject` with explicit `--fidelity` and `--permanence`.

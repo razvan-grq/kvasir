@@ -368,6 +368,31 @@ func (s *Store) MatchAcceptedReport(want Report) (Report, error) {
 	return r, nil
 }
 
+// DeliveryNotes lists what the reports on impl's current delivery leave unchecked or
+// uncertain, impl's own first and then its reviews. A missing report is listed as well.
+func (s *Store) DeliveryNotes(impl model.Handoff, all []model.Handoff) []string {
+	reported := []model.Handoff{impl}
+	for i := range all {
+		if h := all[i]; h.Kind.IsReview() && h.ParentID != nil && *h.ParentID == impl.ID && h.Round == impl.Round {
+			reported = append(reported, h)
+		}
+	}
+	var notes []string
+	for _, h := range reported {
+		if h.DeliveredCommit == nil {
+			continue
+		}
+		r, err := s.MatchAcceptedReport(ReportKey(h, *h.DeliveredCommit))
+		if err != nil {
+			notes = append(notes, string(h.ID)+": no matching report, so what was left unchecked is unknown")
+		}
+		for _, u := range r.Uncertainties {
+			notes = append(notes, string(h.ID)+": "+u)
+		}
+	}
+	return notes
+}
+
 // VerifyReportAgainstBus confirms that want names an accepted bus delivery (or, when
 // allowPriorRejection is true, a settled rejecting review referenced for rework), so
 // undelegated/superseded files never pass match-report.

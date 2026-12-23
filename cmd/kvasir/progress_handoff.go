@@ -43,6 +43,9 @@ func deriveHandoffProgress(env *inspectEnv, h model.Handoff) (handoffProgress, *
 		FindingIDs:          findingIDs,
 		ReportPublished:     reportOK,
 	}
+	if h.Status == model.HandoffDelivered {
+		hp.Unchecked = env.ctxReader.deliveryNotes(h, env.snap.Handoffs)
+	}
 	blocker := classifyHandoffActivity(env, h, &hp)
 	return hp, blocker
 }
