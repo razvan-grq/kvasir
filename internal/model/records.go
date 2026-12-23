@@ -88,29 +88,46 @@ type Handoff struct {
 	HasBinary        bool          `json:"has_binary,omitzero"`
 	Evidence         Evidence      `json:"evidence"`
 	CreatedSeq       Seq           `json:"created_seq"`
+	Questions        []Question    `json:"questions,omitzero"` // kept across rounds (KV-26)
+}
+
+// Question is what a worker asked before it could go on, and the answer (KV-26).
+type Question struct {
+	ClaimEpoch ClaimEpoch `json:"claim_epoch"`
+	Family     FamilyID   `json:"family"`
+	Tier       Tier       `json:"tier,omitzero"` // as reported by the worker
+	Question   string     `json:"question"`
+	Answer     string     `json:"answer,omitzero"`
+	AnsweredBy Actor      `json:"answered_by,omitzero"`
+}
+
+// ClearClaim removes the holder and the lease, so that nobody holds h (KV-13).
+func (h *Handoff) ClearClaim() {
+	h.ClaimedBy, h.ClaimedVendor, h.ClaimedAtNs, h.LeaseExpiresAtNs = nil, "", nil, nil
 }
 
 // NeedsSecondReview reports whether h is a complex change whose second review has not
 // been delegated yet, although the first one has (KV-11, KV-18).
 func (h Handoff) NeedsSecondReview() bool { return h.Complex && h.ChildBudget == 1 }
 
-// HandoffPotentialTuple is the 6-component KV-23 Dershowitz-Manna element in Psi(stm)
+// HandoffPotentialTuple is the 7-component KV-23 Dershowitz-Manna element in Psi(stm)
 // for a non-terminal handoff:
 //
-//	(R_max - round, 2 - stage, child_budget, M_reoffer - reoffer_count, phase, M_renew - renew_count)
-type HandoffPotentialTuple [6]int
+//	(R_max - round, 2 - stage, child_budget, M_questions - questions, M_reoffer - reoffer_count, phase, M_renew - renew_count)
+type HandoffPotentialTuple [7]int
 
-// PotentialTuple computes the KV-23 6-tuple for an active handoff given hardMaxRounds, maxReoffers, and maxRenewals.
-func (h Handoff) PotentialTuple(hardMaxRounds, maxReoffers, maxRenewals int) HandoffPotentialTuple {
+// PotentialTuple computes the KV-23 7-tuple for an active handoff under limits l.
+func (h Handoff) PotentialTuple(l LimitsConfig) HandoffPotentialTuple {
 	renewRem := 0
-	if h.RenewCount <= maxRenewals {
-		renewRem = maxRenewals - h.RenewCount
+	if h.RenewCount <= l.MaxRenewals {
+		renewRem = l.MaxRenewals - h.RenewCount
 	}
 	return HandoffPotentialTuple{
-		hardMaxRounds - h.Round,
+		l.HardMaxRounds - h.Round,
 		2 - h.Kind.StageRank(),
 		h.ChildBudget,
-		(maxReoffers + 1) - h.ReofferCount,
+		l.QuestionLimit() - len(h.Questions),
+		(l.MaxReoffers + 1) - h.ReofferCount,
 		h.Status.PhaseRank(),
 		renewRem,
 	}
@@ -176,6 +193,9 @@ type Event struct {
 	// claim-only field
 	ClaimRank *int `json:"claim_rank,omitzero"`
 
+	// ask & answer field
+	Question *Question `json:"question,omitzero"`
+
 	// resume (and optional halt) fields
 	HaltConfirmed *bool   `json:"halt_confirmed,omitzero"`
 	Reason        *string `json:"reason,omitzero"`
@@ -231,6 +251,11 @@ func (e Event) header() EventHeader {
 type claimEventWire struct {
 	EventHeader
 	ClaimRank *int `json:"claim_rank"`
+}
+
+type questionEventWire struct {
+	EventHeader
+	Question *Question `json:"question"`
 }
 
 type resumeEventWire struct {
@@ -320,6 +345,8 @@ func (e Event) MarshalJSON() ([]byte, error) {
 	switch e.Verb {
 	case VerbClaim:
 		return json.Marshal(claimEventWire{EventHeader: hdr, ClaimRank: e.ClaimRank})
+	case VerbAsk, VerbAnswer:
+		return json.Marshal(questionEventWire{EventHeader: hdr, Question: e.Question})
 	case VerbResume:
 		return json.Marshal(resumeEventWire{EventHeader: hdr, HaltConfirmed: e.HaltConfirmed, Reason: e.Reason})
 	case VerbHalt:

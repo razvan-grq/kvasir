@@ -1,11 +1,11 @@
 package model
 
 // HasActiveReview reports whether any review handoff for (impl.ID, impl.Round)
-// is currently in ready or claimed status (§4.1 land/rework guard, KV-19).
+// is still to be done (§4.1 land/rework guard, KV-19).
 func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 	for i := range candidates {
 		r := &candidates[i]
-		if isMatchingRoundReview(impl, r) && (r.Status == HandoffReady || r.Status == HandoffClaimed) {
+		if isMatchingRoundReview(impl, r) && r.Status.IsOpen() {
 			return true
 		}
 	}

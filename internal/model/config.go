@@ -233,12 +233,26 @@ type LimitsConfig struct {
 	WakeGraceS           int64 `json:"wake_grace_s" toml:"wake_grace_s"`
 	IntegrationTimeoutS  int64 `json:"integration_timeout_s" toml:"integration_timeout_s"`
 	DrainTriggerReoffers int   `json:"drain_trigger_reoffers" toml:"drain_trigger_reoffers"`
+	MaxQuestions         *int  `json:"max_questions,omitzero" toml:"max_questions"` // see QuestionLimit
+}
+
+const defaultMaxQuestions = 3
+
+// QuestionLimit is how many questions one handoff may ask (KV-26). 0 turns questions off.
+func (l LimitsConfig) QuestionLimit() int {
+	if l.MaxQuestions == nil {
+		return defaultMaxQuestions
+	}
+	return *l.MaxQuestions
 }
 
 // Validate enforces KV-06 positive integer limits and ordering constraints.
 func (l LimitsConfig) Validate() error {
 	if !l.allPositive() {
 		return errors.New("all [limits] fields must be positive integers")
+	}
+	if l.QuestionLimit() < 0 {
+		return errors.New("limits.max_questions must not be negative")
 	}
 	if l.DefaultClaimTTLS > l.LeaseCapS {
 		return fmt.Errorf("limits.default_claim_ttl_s (%d) must be <= limits.lease_cap_s (%d)", l.DefaultClaimTTLS, l.LeaseCapS)

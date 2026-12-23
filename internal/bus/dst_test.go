@@ -34,6 +34,8 @@ const (
 	opAdvanceClock
 	opReset
 	opVendor
+	opAsk
+	opAnswer
 )
 
 type dstStep struct {
@@ -47,7 +49,7 @@ type dstStep struct {
 func (s dstStep) String() string {
 	names := []string{
 		"delegate", "claim", "renew", "deliver", "review", "release", "fail",
-		"rework", "land", "push", "halt", "resume", "tick", "reset", "vendor",
+		"rework", "land", "push", "halt", "resume", "tick", "reset", "vendor", "ask", "answer",
 	}
 	return fmt.Sprintf("%s(actor=%s,slice=%d,c=%d,s=%d)", names[s.kind], s.actor, s.slice, s.commit, s.secs)
 }
@@ -55,12 +57,12 @@ func (s dstStep) String() string {
 // dstWeights keeps halts and lost claims rare, so that sequences get as far as landing.
 var dstWeights = map[dstOpKind]int{
 	opDelegate: 6, opClaim: 10, opRenew: 2, opDeliver: 12, opReview: 36, opRelease: 1, opFail: 1,
-	opRework: 2, opLand: 8, opPush: 2, opHalt: 1, opResume: 12, opAdvanceClock: 2, opReset: 1, opVendor: 12,
+	opRework: 2, opLand: 8, opPush: 2, opHalt: 1, opResume: 12, opAdvanceClock: 2, opReset: 1, opVendor: 12, opAsk: 2, opAnswer: 12,
 }
 
 func dstMix() []dstOpKind {
 	var mix []dstOpKind
-	for kind := opDelegate; kind <= opVendor; kind++ {
+	for kind := opDelegate; kind <= opAnswer; kind++ {
 		mix = append(mix, slices.Repeat([]dstOpKind{kind}, dstWeights[kind])...)
 	}
 	return mix
@@ -97,7 +99,7 @@ func shrinkSteps(steps []dstStep, fails func([]dstStep) bool) []dstStep {
 }
 
 // dstCounts tells whether the sequences got far enough to prove anything.
-type dstCounts struct{ passed, failed, complexLands int }
+type dstCounts struct{ passed, failed, complexLands, answers int }
 
 func runDSTSequence(t *testing.T, steps []dstStep, counts *dstCounts) error {
 	dir := filepath.Join(t.TempDir(), ".kvasir")
@@ -172,6 +174,7 @@ func replayAndCheckDST(
 	}
 	counts.passed += bytes.Count(data, []byte(`"integration_passed":true`))
 	counts.failed += bytes.Count(data, []byte(`"integration_passed":false`))
+	counts.answers += bytes.Count(data, []byte(`"verb":"answer"`))
 	if snap, err := b.Status(ctx); err == nil {
 		for _, h := range snap.Handoffs {
 			if h.Kind == model.KindImplement && h.Status == model.HandoffSettled && h.Complex {
@@ -201,7 +204,25 @@ var dstHandlers = map[dstOpKind]func(context.Context, *bus.Bus, *fakeClock, *fak
 	opDeliver: func(ctx context.Context, b *bus.Bus, _ *fakeClock, git *fakeGit, hid model.HandoffID, st dstStep) {
 		applyDSTDeliver(ctx, b, git, hid, st)
 	},
-	opReview:  applyDSTReview,
+	opReview: applyDSTReview,
+	opAsk: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, st dstStep) {
+		snap, _ := b.Status(ctx)
+		for _, h := range snap.Handoffs {
+			if h.Status == model.HandoffClaimed && *h.ClaimedBy == st.actor {
+				_, _ = b.Ask(ctx, bus.AskRequest{ID: h.ID, Actor: st.actor, Epoch: h.ClaimEpoch, Text: "which?"})
+				return
+			}
+		}
+	},
+	opAnswer: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, _ model.HandoffID, _ dstStep) {
+		snap, _ := b.Status(ctx)
+		for _, h := range snap.Handoffs {
+			if h.Status == model.HandoffAsked {
+				_, _ = b.Answer(ctx, h.ID, model.ActorHuman, "this one")
+				return
+			}
+		}
+	},
 	opRelease: applyDSTRelease,
 	opFail:    applyDSTFail,
 	opRework: func(ctx context.Context, b *bus.Bus, _ *fakeClock, _ *fakeGit, hid model.HandoffID, _ dstStep) {
@@ -441,7 +462,7 @@ func findByID(all []model.Handoff, id model.HandoffID) *model.Handoff {
 // final trace, and shrinks a failing sequence.
 func TestStatefulModelDST(t *testing.T) {
 	t.Parallel()
-	const seeds, length = 48, 200
+	const seeds, length = 64, 260
 	counts, failures := make([]dstCounts, seeds), make([]string, seeds)
 	var wg sync.WaitGroup
 	for i := range seeds {
@@ -461,8 +482,9 @@ func TestStatefulModelDST(t *testing.T) {
 			t.Fatal(failures[i])
 		}
 		total.passed, total.failed, total.complexLands = total.passed+c.passed, total.failed+c.failed, total.complexLands+c.complexLands
+		total.answers += c.answers
 	}
-	if total.passed < 5 || total.failed < 5 || total.complexLands < 5 {
+	if total.passed < 5 || total.failed < 5 || total.complexLands < 5 || total.answers < 20 {
 		t.Fatalf("sequences reached too few lands to prove anything: %+v", total)
 	}
 	t.Logf("%+v", total)

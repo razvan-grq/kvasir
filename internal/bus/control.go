@@ -138,10 +138,7 @@ func applyReofferFields(
 	retryAfterS int64,
 ) {
 	h.Status = model.HandoffReady
-	h.ClaimedBy = nil
-	h.ClaimedVendor = ""
-	h.ClaimedAtNs = nil
-	h.LeaseExpiresAtNs = nil
+	h.ClearClaim()
 	if !hasUntriedFamily(base, h.TriedFamilies) {
 		h.TriedFamilies = nil
 	}
@@ -215,7 +212,7 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, h *model.Hando
 		return err
 	}
 	if model.HasActiveReview(*h, all) {
-		return errConflict("KV-18", "cannot rework %s while a review is ready or claimed", h.ID)
+		return errConflict("KV-18", "cannot rework %s while a review of it is not finished", h.ID)
 	}
 	var pinned model.CommitHash
 	if h.FailedLandBase != nil {
@@ -230,11 +227,7 @@ func (b *Bus) commitRework(ctx context.Context, state *model.Bus, h *model.Hando
 	h.ChildBudget = 2
 	h.RequiresVerify = false
 	h.FailedLandBase = nil
-	// L14 (Obs-Rework-Lease): clear lease fields so every ready record has claimed_by == null.
-	h.ClaimedBy = nil
-	h.ClaimedVendor = ""
-	h.ClaimedAtNs = nil
-	h.LeaseExpiresAtNs = nil
+	h.ClearClaim()
 	h.ReofferCount = 0
 	h.TriedFamilies = nil
 
@@ -592,7 +585,7 @@ func shiftDeadlines(txn *txnRecord, all []model.Handoff, shift int64) error {
 		case model.HandoffReady:
 			h.ReadySinceNs = max(0, h.ReadySinceNs-shift)
 			h.ReadyAfterNs = max(0, h.ReadyAfterNs-shift)
-		case model.HandoffDelivered, model.HandoffSettled, model.HandoffEscalated, model.HandoffDLQ:
+		case model.HandoffAsked, model.HandoffDelivered, model.HandoffSettled, model.HandoffEscalated, model.HandoffDLQ:
 			continue
 		}
 		if err := txn.putHandoff(*h); err != nil {

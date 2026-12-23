@@ -121,6 +121,8 @@ func checkRequiredKeys(raw []byte, verb model.Verb) error {
 	switch verb {
 	case model.VerbClaim:
 		return requireKeys(m, []string{"claim_rank"}, verb)
+	case model.VerbAsk, model.VerbAnswer:
+		return requireKeys(m, []string{"question"}, verb)
 	case model.VerbResume:
 		return requireKeys(m, []string{"halt_confirmed", "reason"}, verb)
 	case model.VerbDeliver, model.VerbLand:
@@ -333,7 +335,7 @@ func (ts *traceState) applyModeUpdate(ev model.Event) error {
 func isHandoffVerb(v model.Verb) bool {
 	switch v {
 	case model.VerbClaim, model.VerbRenew, model.VerbDeliver, model.VerbRelease,
-		model.VerbFail, model.VerbExpire, model.VerbRework, model.VerbLand:
+		model.VerbFail, model.VerbExpire, model.VerbAsk, model.VerbAnswer, model.VerbRework, model.VerbLand:
 		return true
 	case model.VerbOpen, model.VerbDelegate, model.VerbEscalate,
 		model.VerbHalt, model.VerbResume, model.VerbReset:
@@ -365,6 +367,8 @@ var allowedTransitions = map[transitionKey]bool{
 	{model.VerbFail, "claimed", "dlq"}:          true,
 	{model.VerbExpire, "claimed", "ready"}:      true,
 	{model.VerbExpire, "claimed", "dlq"}:        true,
+	{model.VerbAsk, "claimed", "asked"}:         true,
+	{model.VerbAnswer, "asked", "ready"}:        true,
 	{model.VerbRework, "delivered", "ready"}:    true,
 	{model.VerbLand, "delivered", "settled"}:    true,
 	{model.VerbLand, "delivered", "delivered"}:  true,

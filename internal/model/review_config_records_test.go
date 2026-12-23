@@ -167,10 +167,17 @@ func TestConfigValidationWSJFAndPotentialOrder(t *testing.T) {
 	hRenewed.RenewCount = 1
 	hDelivered := hRenewed
 	hDelivered.Status = model.HandoffDelivered
-	if hClaimed.PotentialTuple(3, 3, 16).Compare(hReady.PotentialTuple(3, 3, 16)) >= 0 ||
-		hRenewed.PotentialTuple(3, 3, 16).Compare(hClaimed.PotentialTuple(3, 3, 16)) >= 0 ||
-		hDelivered.PotentialTuple(3, 3, 16).Compare(hRenewed.PotentialTuple(3, 3, 16)) >= 0 {
-		t.Fatal("KV-23 potential tuple failed to strictly decrease across ready -> claimed -> renewed -> delivered")
+	hAsked := hRenewed
+	hAsked.Status, hAsked.RenewCount, hAsked.Questions = model.HandoffAsked, 0, []model.Question{{Question: "which?"}}
+	hAnswered := hAsked
+	hAnswered.Status = model.HandoffReady
+	l := cfg.Limits
+	if hClaimed.PotentialTuple(l).Compare(hReady.PotentialTuple(l)) >= 0 ||
+		hRenewed.PotentialTuple(l).Compare(hClaimed.PotentialTuple(l)) >= 0 ||
+		hAsked.PotentialTuple(l).Compare(hRenewed.PotentialTuple(l)) >= 0 ||
+		hAnswered.PotentialTuple(l).Compare(hAsked.PotentialTuple(l)) >= 0 ||
+		hDelivered.PotentialTuple(l).Compare(hRenewed.PotentialTuple(l)) >= 0 {
+		t.Fatal("KV-23 potential tuple failed to strictly decrease across claim, renew, ask, answer and deliver")
 	}
 }
 

@@ -99,7 +99,7 @@ func refuseUnpublishedReview(t *testing.T, ir t1InterruptedReview) {
 
 	assertT1VerifyHandoffHeld(t, ir.fx)
 	assertT1MatchReportRefusedWhileClaimed(t, ir)
-	requireT1LandGate(t, ir.fx, "is ready or claimed")
+	requireT1LandGate(t, ir.fx, "is not finished")
 	assertNoReviewReport(t, ir)
 }
 

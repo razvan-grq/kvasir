@@ -130,6 +130,7 @@ type HandoffStatus string
 const (
 	HandoffReady     HandoffStatus = "ready"
 	HandoffClaimed   HandoffStatus = "claimed"
+	HandoffAsked     HandoffStatus = "asked"
 	HandoffDelivered HandoffStatus = "delivered"
 	HandoffSettled   HandoffStatus = "settled"
 	HandoffEscalated HandoffStatus = "escalated"
@@ -139,16 +140,21 @@ const (
 // Valid reports whether s is a legal handoff status.
 func (s HandoffStatus) Valid() bool {
 	switch s {
-	case HandoffReady, HandoffClaimed, HandoffDelivered, HandoffSettled, HandoffEscalated, HandoffDLQ:
+	case HandoffReady, HandoffClaimed, HandoffAsked, HandoffDelivered, HandoffSettled, HandoffEscalated, HandoffDLQ:
 		return true
 	default:
 		return false
 	}
 }
 
-// IsActive reports whether s is non-terminal ({ready, claimed, delivered}).
+// IsOpen reports whether the work of s is still to be done ({ready, claimed, asked}).
+func (s HandoffStatus) IsOpen() bool {
+	return s == HandoffReady || s == HandoffClaimed || s == HandoffAsked
+}
+
+// IsActive reports whether s is non-terminal ({ready, claimed, asked, delivered}).
 func (s HandoffStatus) IsActive() bool {
-	return s == HandoffReady || s == HandoffClaimed || s == HandoffDelivered
+	return s.IsOpen() || s == HandoffDelivered
 }
 
 // IsTerminal reports whether s is an absorbing terminal state ({settled, escalated, dlq}; KV-22).
@@ -156,9 +162,11 @@ func (s HandoffStatus) IsTerminal() bool {
 	return s == HandoffSettled || s == HandoffEscalated || s == HandoffDLQ
 }
 
-// PhaseRank returns the KV-23 multiset potential phase rank (ready=2, claimed=1, delivered=0).
+// PhaseRank returns the KV-23 multiset potential phase rank (asked=3, ready=2, claimed=1, delivered=0).
 func (s HandoffStatus) PhaseRank() int {
 	switch s {
+	case HandoffAsked:
+		return 3
 	case HandoffReady:
 		return 2
 	case HandoffClaimed:
@@ -328,6 +336,8 @@ const (
 	VerbRelease  Verb = "release"
 	VerbFail     Verb = "fail"
 	VerbExpire   Verb = "expire"
+	VerbAsk      Verb = "ask"
+	VerbAnswer   Verb = "answer"
 	VerbRework   Verb = "rework"
 	VerbLand     Verb = "land"
 	VerbEscalate Verb = "escalate"
@@ -336,11 +346,11 @@ const (
 	VerbReset    Verb = "reset"
 )
 
-// Valid reports whether v is one of the 15 KV-25 verbs.
+// Valid reports whether v is one of the KV-25 verbs.
 func (v Verb) Valid() bool {
 	switch v {
 	case VerbOpen, VerbDelegate, VerbClaim, VerbRenew, VerbDeliver,
-		VerbRelease, VerbFail, VerbExpire, VerbRework,
+		VerbRelease, VerbFail, VerbExpire, VerbAsk, VerbAnswer, VerbRework,
 		VerbLand, VerbEscalate, VerbHalt, VerbResume, VerbReset:
 		return true
 	default:

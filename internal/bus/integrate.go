@@ -139,7 +139,7 @@ func checkLandGuards(snap landSnapshot) error {
 		return errConflict("KV-19", "%s round %d already failed to land on %s; rework it first", h.ID, h.Round, *h.FailedLandBase)
 	}
 	if model.HasActiveReview(h, snap.all) {
-		return errConflict("KV-18", "cannot land %s while a review of %s is ready or claimed", stm.ID, h.ID)
+		return errConflict("KV-18", "cannot land %s while a review of %s is not finished", stm.ID, h.ID)
 	}
 	if !model.ReviewGateSatisfied(h, snap.all) {
 		return errConflict("KV-18", "review gate unsatisfied for %s round %d", h.ID, h.Round)
