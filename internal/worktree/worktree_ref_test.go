@@ -91,8 +91,8 @@ func initTwoCommitRepo(t *testing.T) (string, model.CommitHash, model.CommitHash
 	t.Helper()
 	repo := t.TempDir()
 	runGitOK(t, repo, "init", "-q", "-b", "main")
-	runGitOK(t, repo, "config", "user.name", "GR-81 Test")
-	runGitOK(t, repo, "config", "user.email", "gr81@example.invalid")
+	runGitOK(t, repo, "config", "user.name", "Test")
+	runGitOK(t, repo, "config", "user.email", "test@example.invalid")
 	runGitOK(t, repo, "config", "commit.gpgsign", "false")
 	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("v1\n"), 0o644); err != nil {
 		t.Fatal(err)

@@ -307,7 +307,7 @@ func checkDSTInvariants(
 ) error {
 	for i := range snap.Handoffs {
 		h := snap.Handoffs[i]
-		// L14: ready records always have claimed_by == null.
+		// Ready records always have claimed_by == null.
 		if h.Status == model.HandoffReady && h.ClaimedBy != nil {
 			return fmt.Errorf("ready handoff %s has non-nil claimed_by %q", h.ID, *h.ClaimedBy)
 		}

@@ -58,11 +58,11 @@ func TestStatusAndWakeMissingLauncherBlocker(t *testing.T) {
 	missingLauncher := filepath.Join(t.TempDir(), "missing-gemini-launcher")
 	okLauncher := writeExecutableStub(t, "claude-ok.sh", "#!/bin/sh\nexit 0\n")
 
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, missingLauncher)
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 
 	assertWakeMissingLauncherErrors(t, repo, missingLauncher)
@@ -212,7 +212,7 @@ func TestStatusAndWakeIncompleteOwnerDecisionBlocker(t *testing.T) {
 		"decision: triggering rework",
 		"diagnostics",
 		"verdict=reject",
-		"findings=[R776-01]",
+		"findings=[F-01]",
 		"kvasir rework --id H-0001 --actor gemini",
 	} {
 		if !strings.Contains(humanOut, want) {
@@ -305,16 +305,16 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
 
 	// Delegate and approve a verify review, advance main separately, then land.
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0002", "--dedupe", "v1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0002", "--dedupe", "v1",
 		"--kind", "verify", "--cap", "core", "--parent", "H-0001", "--exclude", "gemini", "--write", "foo_test.go", "--actor", "claude")
-	runLF003CLI(t, bin, repo, "claim", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "claim", "--actor", "claude")
 	wtRev := filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-0001__H-0002__e1")
 	if err := os.WriteFile(filepath.Join(wtRev, "foo_test.go"), []byte("package p\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	commitFixtureFile(t, wtRev, "foo_test.go", "add review test")
 	revSHA := strings.TrimSpace(runGitOut(t, wtRev, "rev-parse", "HEAD"))
-	runLF003CLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
+	runFixtureCLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", revSHA, "--verdict", "approve", "--fidelity", "reproduced", "--permanence", "automated")
 
 	// Advance main independently so land merges onto a moved target, then detach HEAD.
@@ -323,7 +323,7 @@ func TestStatusSuccessfulVerifiedLandingAndDiffInspection(t *testing.T) {
 	}
 	commitFixtureFile(t, repo, "README.md", "advance main before land")
 	runGitOut(t, repo, "checkout", "-q", "--detach", "HEAD")
-	runLF003CLI(t, bin, repo, "land", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "land", "--stm", "STM-0001", "--actor", "claude")
 
 	actualMainHead := strings.TrimSpace(runGitOut(t, repo, "rev-parse", "refs/heads/main"))
 	assertLandedStatusHumanAndJSON(t, repo, actualMainHead)
@@ -417,18 +417,18 @@ func TestStatusDistinguishesRunningWaitingBlockedAndUnknown(t *testing.T) {
 	bin := buildTestBinary(t)
 	repo := initFixtureGitRepo(t)
 	okLauncher := writeExecutableStub(t, "ok.sh", "#!/bin/sh\nexit 0\n")
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 
 	// 1. waiting: ready handoff with valid wake_cmd and published brief.
 	assertStatusState(t, repo, stateWaiting)
 
 	// 2. unknown: manually claimed handoff without tracked session PID or diagnostic.
-	runLF003CLI(t, bin, repo, "claim", "--actor", "gemini")
+	runFixtureCLI(t, bin, repo, "claim", "--actor", "gemini")
 	assertStatusState(t, repo, stateUnknown)
 
 	// 3. running: live tracked session PID in registry.json owns the claimed handoff.

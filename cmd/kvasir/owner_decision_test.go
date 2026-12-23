@@ -18,7 +18,7 @@ func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	t.Helper()
 	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	cfgPath := filepath.Join(repo, "kvasir.toml")
 	cfgBytes, _ := os.ReadFile(cfgPath)
 	updated := strings.Replace(string(cfgBytes), "threshold = 100", "threshold = 0", 1)
@@ -30,32 +30,32 @@ func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	}
 	_ = os.WriteFile(cfgPath, []byte(updated), 0o644)
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0776", "--actor", "gemini")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0776", "--actor", "gemini")
 
 	src := filepath.Join(t.TempDir(), "src.json")
 	_ = os.WriteFile(src, []byte(`{"stm":"STM-0776","revision":1,"provenance":"issue-776","owner_objective":"fix 776","acceptance_cases":["case1"]}`), 0o600)
-	runLF003CLI(t, bin, repo, "context", "publish-source", "--file", src)
+	runFixtureCLI(t, bin, repo, "context", "publish-source", "--file", src)
 
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0776", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0776", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "gemini")
-	runLF003CLI(t, bin, repo, "claim", "--actor", "gemini")
+	runFixtureCLI(t, bin, repo, "claim", "--actor", "gemini")
 	wt1 := filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-0776__H-0001__e1")
 	_ = os.WriteFile(filepath.Join(wt1, "foo.go"), []byte("package x\n"), 0o644)
 	commitFixtureFile(t, wt1, "foo.go", "impl")
 	sha1 := strings.TrimSpace(runGitOut(t, wt1, "rev-parse", "HEAD"))
-	runLF003CLI(t, bin, repo, "deliver", "--id", "H-0001", "--actor", "gemini", "--epoch", "1",
+	runFixtureCLI(t, bin, repo, "deliver", "--id", "H-0001", "--actor", "gemini", "--epoch", "1",
 		"--commit", sha1, "--fidelity", "reproduced", "--permanence", "automated")
 
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0776", "--id", "H-0002", "--dedupe", "v1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0776", "--id", "H-0002", "--dedupe", "v1",
 		"--kind", "verify", "--cap", "core", "--parent", "H-0001", "--exclude", "gemini", "--write", "foo_test.go", "--actor", "gemini")
-	runLF003CLI(t, bin, repo, "claim", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "claim", "--actor", "claude")
 	wt2 := filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-0776__H-0002__e1")
 	_ = os.WriteFile(filepath.Join(wt2, "foo_test.go"), []byte("package x\n"), 0o644)
 	commitFixtureFile(t, wt2, "foo_test.go", "repro")
 	sha2 := strings.TrimSpace(runGitOut(t, wt2, "rev-parse", "HEAD"))
-	runLF003CLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
+	runFixtureCLI(t, bin, repo, "deliver", "--id", "H-0002", "--actor", "claude", "--epoch", "1",
 		"--commit", sha2, "--verdict", "reject", "--fidelity", "reproduced", "--permanence", "automated",
-		"--findings", `[{"id":"R776-01","path":"foo.go","severity":"medium","confirmed":true}]`)
+		"--findings", `[{"id":"F-01","path":"foo.go","severity":"medium","confirmed":true}]`)
 	return bin, repo
 }
 
@@ -96,7 +96,7 @@ func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
 			"gemini": {MaxWIP: 1, WakeCmd: []string{bin, "--repo", repo, "wake-worker", "--provider", "gemini", "--bin", noop}},
 		},
 	}
-	// Tick 1 while H-0002 is still claimed: mirrors R1 turn #1 (legitimate idle delivered wake -> exit 0).
+	// Tick 1 while H-0002 is still claimed: a legitimate idle delivered wake exits 0.
 	snapClaimed := snap
 	snapClaimed.Handoffs = append([]model.Handoff(nil), snap.Handoffs...)
 	snapClaimed.Handoffs[1].Status = model.HandoffClaimed
@@ -108,7 +108,7 @@ func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
 	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// Tick 2 & 3 after H-0002 settles reject: mirrors R1 turn #2 (silent no-op -> INCOMPLETE_OWNER_DECISION, no loop).
+	// Tick 2 & 3 after H-0002 settles reject: a silent no-op gives INCOMPLETE_OWNER_DECISION and does not loop.
 	store.mu.Lock()
 	store.snap = snap
 	store.mu.Unlock()
@@ -125,13 +125,13 @@ func TestWatchStopsOnIncompleteOwnerDecisionAndReworkSucceeds(t *testing.T) {
 func assertOwnerBoundaryEvents(t *testing.T, rec *recordingNotifier, logOut string) {
 	t.Helper()
 	if len(rec.events) != 2 || rec.events[0].Type != watch.WakeDelivered || rec.errs[0] != nil {
-		t.Fatalf("GR-83 CLI boundary: expected idle delivered wake ok first, events=%+v errs=%v", rec.events, rec.errs)
+		t.Fatalf("CLI boundary: expected idle delivered wake ok first, events=%+v errs=%v", rec.events, rec.errs)
 	}
 	if rec.events[1].Type != watch.WakeReviewSettled || rec.errs[1] == nil {
-		t.Fatalf("GR-83 CLI boundary: expected single failed review_settled wake, events=%+v errs=%v", rec.events, rec.errs)
+		t.Fatalf("CLI boundary: expected single failed review_settled wake, events=%+v errs=%v", rec.events, rec.errs)
 	}
 	if !strings.Contains(rec.errs[1].Error(), "INCOMPLETE_OWNER_DECISION") || !strings.Contains(logOut, "incomplete owner decision") {
-		t.Fatalf("GR-83 CLI boundary: missing actionable error/log: err=%v log=%q", rec.errs[1], logOut)
+		t.Fatalf("CLI boundary: missing actionable error/log: err=%v log=%q", rec.errs[1], logOut)
 	}
 }
 
@@ -148,6 +148,6 @@ func assertReworkExitsZero(t *testing.T, bin, repo string) {
 	cmd.Env = append(os.Environ(), "KVASIR_WAKE_TYPE=review_settled", "KVASIR_FAMILY=gemini", "KVASIR_STM=STM-0776",
 		"KVASIR_HANDOFF_ID=H-0002", "KVASIR_HANDOFF_KIND=verify", "KVASIR_ROUND=1", "KVASIR_EPOCH=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("GR-83: owner performing rework must exit 0, got %v:\n%s", err, out)
+		t.Fatalf("owner performing rework must exit 0, got %v:\n%s", err, out)
 	}
 }

@@ -81,7 +81,7 @@ func commitHelloFix(t *testing.T, wt string) string {
 		t.Fatal(err)
 	}
 	gitOut(t, wt, "add", "hello.txt", "hello_test.go")
-	gitOut(t, wt, "commit", "-qm", "gr81 fix")
+	gitOut(t, wt, "commit", "-qm", "hello fix")
 	return gitOut(t, wt, "rev-parse", "HEAD")
 }
 

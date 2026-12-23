@@ -180,7 +180,7 @@ func assertStaleCASPreservesPending(t *testing.T, b *bus.Bus, git *fakeGit, dir 
 		t.Fatalf("want exit 1 on generic CAS failure, got %v", err)
 	}
 	if stm := readRawStimulus(t, dir); stm.PendingHead == nil {
-		t.Fatal("GR-81.1: generic CAS failure must preserve pending_head for recovery")
+		t.Fatal("generic CAS failure must preserve pending_head for recovery")
 	}
 	git.refs["refs/heads/main"] = "ext1"
 	if snap, err := b.Status(t.Context()); err != nil || snap.Stimuli[0].Status != model.StimulusActive || snap.Stimuli[0].PendingHead != nil {
@@ -200,7 +200,7 @@ func assertPostUpdateErrorRecovers(t *testing.T, b *bus.Bus, git *fakeGit, dir s
 		t.Fatalf("want exit 1 on post-update failure, got %v", err)
 	}
 	if stm := readRawStimulus(t, dir); stm.PendingHead == nil {
-		t.Fatal("GR-81.1: post-update error must preserve pending_head for recovery")
+		t.Fatal("post-update error must preserve pending_head for recovery")
 	}
 	if snap, err := b.Status(t.Context()); err != nil || snap.Stimuli[0].Status != model.StimulusSettled || snap.Handoffs[0].Status != model.HandoffSettled {
 		t.Fatalf("expected recovery to settle advanced land, got %+v err=%v", snap, err)

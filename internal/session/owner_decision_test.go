@@ -112,11 +112,11 @@ func TestSettledReviewZeroExitRequiresDecision(t *testing.T) {
 				fakeBus: fakeBus{cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"gemini": {MaxWIP: 1}}}},
 				snaps:   []bus.Snapshot{pre, pre, post},
 			}
-			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-gr83-1","status":"SUCCESS"}`)}}}
+			fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"conversation_id":"conv-owner-1","status":"SUCCESS"}`)}}}
 			ad, cs, reg := setupAdapter(t, &sb.fakeBus, fr, "gemini")
 			ad.bus = sb
 			_, _ = cs.PublishSource(brief.SourceSnapshot{Stm: "STM-0776", Revision: 1, OwnerObjective: "fix 776"})
-			_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-0776", HandoffID: "H-0001", Round: 2, ObjectiveRevision: 1, Kind: model.KindImplement, Assignment: "fix R776-01"})
+			_, _ = cs.PublishBrief(brief.Brief{Stm: "STM-0776", HandoffID: "H-0001", Round: 2, ObjectiveRevision: 1, Kind: model.KindImplement, Assignment: "fix F-01"})
 			_ = cs.AppendDecision(brief.Decision{Stm: "STM-0776", Actor: "gemini", Summary: "triggering rework"})
 
 			err := ad.HandleWake(t.Context(), settledReviewEvent())
@@ -135,7 +135,7 @@ func assertIncompleteOwnerResult(t *testing.T, err error, reg *Registry) {
 	}
 	assertIncompleteOwnerDiag(t, reg)
 	list, _ := reg.List()
-	if len(list) != 1 || list[0].ProviderSessionID != "conv-gr83-1" {
+	if len(list) != 1 || list[0].ProviderSessionID != "conv-owner-1" {
 		t.Fatalf("session continuity lost: %+v", list)
 	}
 }

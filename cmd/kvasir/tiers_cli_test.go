@@ -85,7 +85,7 @@ func setupTierFixture(t *testing.T) (bin, repo string) {
 	t.Helper()
 	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	cfgPath := filepath.Join(repo, "kvasir.toml")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -98,9 +98,9 @@ func setupTierFixture(t *testing.T) (bin, repo string) {
 		t.Fatal(err)
 	}
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 	return bin, repo
 }

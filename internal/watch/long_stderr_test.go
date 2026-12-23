@@ -89,11 +89,11 @@ func assertLongStderrHold(t *testing.T, budget int, rule string, code int, marke
 		want = 2 // A land may have been refused, so the owner is asked once more.
 	}
 	if cn.review != want {
-		t.Fatalf("GR-83.2: want %d review wakes, got %d log=%s", want, cn.review, logBuf.String())
+		t.Fatalf("want %d review wakes, got %d log=%s", want, cn.review, logBuf.String())
 	}
 	out := logBuf.String()
 	if !strings.Contains(out, wantLog) || strings.Contains(out, "deferred (") || strings.Contains(out, "exhausted ") || strings.Contains(out, "handled wake") {
-		t.Fatalf("GR-83.2: unexpected log %q", out)
+		t.Fatalf("unexpected log %q", out)
 	}
 	assertLongStderrError(t, cn.lastErr, rule)
 }
@@ -101,10 +101,10 @@ func assertLongStderrHold(t *testing.T, budget int, rule string, code int, marke
 func assertLongStderrError(t *testing.T, err error, rule string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), "error ["+rule+"]: ") {
-		t.Fatalf("GR-83.2: error must preserve rule %s when stderr truncated, got %v", rule, err)
+		t.Fatalf("error must preserve rule %s when stderr truncated, got %v", rule, err)
 	}
 	if len(err.Error()) > maxCapturedStderr+128 {
-		t.Fatalf("GR-83.2: error string exceeded bound: %d bytes", len(err.Error()))
+		t.Fatalf("error string exceeded bound: %d bytes", len(err.Error()))
 	}
 }
 

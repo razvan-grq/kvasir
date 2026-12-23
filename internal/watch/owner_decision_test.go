@@ -40,7 +40,7 @@ func rejectedReviewFixture() (*fakeStore, *structuredFake, *fakeClock) {
 
 func advanceToSettledReview(t *testing.T, w *watch.Watcher, fs *fakeStore, sf *structuredFake) {
 	t.Helper()
-	// Tick 1 consumes deliv:H-0001:r1:e1 while H-0002 is claimed (exact R1 sequence).
+	// Tick 1 consumes deliv:H-0001:r1:e1 while H-0002 is claimed.
 	if err := w.TickOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +87,10 @@ func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 				}
 			}
 			if len(sf.events) != tc.wakes {
-				t.Fatalf("GR-83: want %d wakes for an unchanged key, got %d", tc.wakes, len(sf.events))
+				t.Fatalf("want %d wakes for an unchanged key, got %d", tc.wakes, len(sf.events))
 			}
 			if !strings.Contains(logBuf.String(), tc.wantLog) || strings.Contains(logBuf.String(), "handled wake") {
-				t.Fatalf("GR-83: bad log output %q", logBuf.String())
+				t.Fatalf("bad log output %q", logBuf.String())
 			}
 			// A distinct later epoch must still dispatch normally.
 			fs.snap.Handoffs[1].ClaimEpoch = 3
@@ -99,7 +99,7 @@ func TestUnfinishedOwnerDecisionNotReplayed(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(sf.events) != tc.wakes+1 {
-				t.Fatalf("GR-83: distinct later epoch must wake, got %d wakes", len(sf.events))
+				t.Fatalf("distinct later epoch must wake, got %d wakes", len(sf.events))
 			}
 		})
 	}
@@ -184,7 +184,7 @@ func assertPauseCase(t *testing.T, pauseMode, errMsg string) {
 	sf.failErr = nil
 	mustTickAt(t, w, clk, 200)
 	if len(sf.events) != 1 || sf.events[0].Key != "rev:H-0002:r1:e2" {
-		t.Fatalf("GR-83.1: expected single review wake across %s pause, got %+v", pauseMode, sf.events)
+		t.Fatalf("expected single review wake across %s pause, got %+v", pauseMode, sf.events)
 	}
 	// Obsolete decision retired when parent advances to round 2; new delivered wake then new review wake fire.
 	fs.snap.Handoffs[0].Round = 2
@@ -193,7 +193,7 @@ func assertPauseCase(t *testing.T, pauseMode, errMsg string) {
 	mustTickAt(t, w, clk, 300)
 	mustTickAt(t, w, clk, 310)
 	if len(sf.events) != 3 || sf.events[2].Key != "rev:H-0003:r2:e2" {
-		t.Fatalf("GR-83.1: expected new round review wake, got %+v", sf.events)
+		t.Fatalf("expected new round review wake, got %+v", sf.events)
 	}
 }
 
@@ -227,10 +227,10 @@ func TestPathSubstringsDoNotBypassOwnerHold(t *testing.T) {
 						launches = 2
 					}
 					if len(sf.events) != launches {
-						t.Fatalf("GR-83.2: budget=%d marker=%s expected %d launches, got %d log=%s", budget, m, launches, len(sf.events), logBuf.String())
+						t.Fatalf("budget=%d marker=%s expected %d launches, got %d log=%s", budget, m, launches, len(sf.events), logBuf.String())
 					}
 					if strings.Contains(logBuf.String(), "deferred (") {
-						t.Fatalf("GR-83.2: must not misclassify as deferral: %s", logBuf.String())
+						t.Fatalf("must not misclassify as deferral: %s", logBuf.String())
 					}
 				})
 			}
@@ -327,9 +327,9 @@ func runJSONExecCase(t *testing.T, fs *fakeStore, script string, maxRetries, wan
 		}
 	}
 	if cn.review != wantWakes {
-		t.Fatalf("GR-83.3: want %d review wakes, got %d log=%s", wantWakes, cn.review, logBuf.String())
+		t.Fatalf("want %d review wakes, got %d log=%s", wantWakes, cn.review, logBuf.String())
 	}
 	if strings.Contains(logBuf.String(), "raw secret stdout") {
-		t.Fatalf("GR-83.3: raw stdout leaked into watcher log: %s", logBuf.String())
+		t.Fatalf("raw stdout leaked into watcher log: %s", logBuf.String())
 	}
 }

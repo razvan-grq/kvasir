@@ -20,11 +20,11 @@ func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 
 	// Negative case: fake worker renews, edits foo.go, exits 0 without commit/report/deliver.
@@ -42,19 +42,19 @@ func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 		"KVASIR_HANDOFF_ID=H-0001", "KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1")
 	out, err := cmd.CombinedOutput()
 	if err == nil {
-		t.Fatalf("GR-78: expected nonzero INCOMPLETE_TURN exit, got 0:\n%s", out)
+		t.Fatalf("expected nonzero INCOMPLETE_TURN exit, got 0:\n%s", out)
 	}
 	if !strings.Contains(string(out), "INCOMPLETE_TURN") || !strings.Contains(string(out), "diagnostics") {
-		t.Fatalf("GR-78: expected INCOMPLETE_TURN and diagnostic path, got:\n%s", out)
+		t.Fatalf("expected INCOMPLETE_TURN and diagnostic path, got:\n%s", out)
 	}
 	wtFoo := filepath.Join(repo, ".kvasir", "worktrees", "kvasir__STM-0001__H-0001__e1", "foo.go")
 	data, err := os.ReadFile(wtFoo)
 	if err != nil || !strings.Contains(string(data), "partial edit") {
-		t.Fatalf("GR-78: dirty edit must be preserved, got %q err=%v", data, err)
+		t.Fatalf("dirty edit must be preserved, got %q err=%v", data, err)
 	}
 	diagFiles, err := os.ReadDir(filepath.Join(repo, ".kvasir", "sessions", "diagnostics"))
 	if err != nil || len(diagFiles) != 1 {
-		t.Fatalf("GR-79: expected 1 diagnostic record, got %v err=%v", diagFiles, err)
+		t.Fatalf("expected 1 diagnostic record, got %v err=%v", diagFiles, err)
 	}
 }
 
@@ -62,11 +62,11 @@ func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
 	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
 	repo := initFixtureGitRepo(t)
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 
 	done := filepath.Join(t.TempDir(), "done.sh")
@@ -87,7 +87,7 @@ func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
 	cmd.Env = append(os.Environ(), "KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=gemini", "KVASIR_STM=STM-0001",
 		"KVASIR_HANDOFF_ID=H-0001", "KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("GR-80 positive control failed: %v\n%s", err, out)
+		t.Fatalf("positive control failed: %v\n%s", err, out)
 	}
 }
 
@@ -149,11 +149,11 @@ func TestWatchRetriesOwnerFailureButNotIncompleteWorker(t *testing.T) {
 func setupBoundaryRepo(t *testing.T, bin string) string {
 	t.Helper()
 	repo := initFixtureGitRepo(t)
-	runLF003CLI(t, bin, repo, "init", "--branch", "main", "--write-config")
+	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runLF003CLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
 	writeFixtureContext(t, bin, repo)
-	runLF003CLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
 	return repo
 }
@@ -210,10 +210,10 @@ func assertBoundaryOwnerRetry(t *testing.T, bin string) {
 		t.Fatal(err)
 	}
 	if len(rec.events) != 2 || rec.events[0].Type != watch.WakeDelivered {
-		t.Fatalf("GR-78 boundary owner: want 2 delivered attempts, got %+v (log=%s)", rec.events, logBuf.String())
+		t.Fatalf("boundary owner: want 2 delivered attempts, got %+v (log=%s)", rec.events, logBuf.String())
 	}
 	if rec.errs[0] == nil || !strings.Contains(rec.errs[0].Error(), "error [INTERNAL]:") || rec.errs[1] == nil || !strings.Contains(rec.errs[1].Error(), "INCOMPLETE_OWNER_DECISION") {
-		t.Fatalf("GR-78 boundary owner: want INTERNAL then incomplete owner decision, got %v / %v", rec.errs[0], rec.errs[1])
+		t.Fatalf("boundary owner: want INTERNAL then incomplete owner decision, got %v / %v", rec.errs[0], rec.errs[1])
 	}
 }
 
@@ -254,10 +254,10 @@ func assertBoundaryWorkerIncomplete(t *testing.T, bin string) {
 		t.Fatal(err)
 	}
 	if len(rec.events) != 1 || rec.events[0].Type != watch.WakeReady {
-		t.Fatalf("GR-78 boundary worker: want 1 ready attempt, got %+v", rec.events)
+		t.Fatalf("boundary worker: want 1 ready attempt, got %+v", rec.events)
 	}
 	if rec.errs[0] == nil || !strings.Contains(rec.errs[0].Error(), "error [INCOMPLETE_TURN]:") || !strings.Contains(logBuf.String(), "incomplete turn") {
-		t.Fatalf("GR-78 boundary worker: expected INCOMPLETE_TURN and log, got err=%v log=%s", rec.errs[0], logBuf.String())
+		t.Fatalf("boundary worker: expected INCOMPLETE_TURN and log, got err=%v log=%s", rec.errs[0], logBuf.String())
 	}
 }
 
@@ -300,7 +300,7 @@ func commitFixtureFile(t *testing.T, repo, rel, msg string) {
 	}
 }
 
-func runLF003CLI(t *testing.T, bin, repo string, args ...string) {
+func runFixtureCLI(t *testing.T, bin, repo string, args ...string) {
 	t.Helper()
 	cmd := exec.Command(bin, append([]string{"--repo", repo}, args...)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -318,6 +318,6 @@ func writeFixtureContext(t *testing.T, bin, repo string) {
 	if err := os.WriteFile(br, []byte(`{"stm":"STM-0001","handoff_id":"H-0001","round":1,"objective_revision":1,"kind":"implement","assignment":"do"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runLF003CLI(t, bin, repo, "context", "publish-source", "--file", src)
-	runLF003CLI(t, bin, repo, "context", "publish-brief", "--file", br)
+	runFixtureCLI(t, bin, repo, "context", "publish-source", "--file", src)
+	runFixtureCLI(t, bin, repo, "context", "publish-brief", "--file", br)
 }

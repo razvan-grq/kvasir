@@ -125,7 +125,7 @@ func TestWatcherWakeGraceAndOwnerAndAlerts(t *testing.T) {
 		t.Fatalf("Tick 15: %v", err)
 	}
 	if len(fn.wakes) != 2 || fn.wakes[1].family != "claude" {
-		t.Fatalf("GR-19: at t=15 with stale LastNowNs want [gemini, claude], got %+v", fn.wakes)
+		t.Fatalf("at t=15 with stale LastNowNs want [gemini, claude], got %+v", fn.wakes)
 	}
 
 	// Incident halt notifies once per halt.Seq.

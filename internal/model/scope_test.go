@@ -77,14 +77,14 @@ func TestScopeOverlapContainmentAndTestPaths(t *testing.T) {
 	}
 	// Fail closed on unparseable paths in OverlapsPath.
 	if !busDir.OverlapsPath("../escape.go") {
-		t.Fatal("GR-04: OverlapsPath must fail closed (true) on invalid path")
+		t.Fatal("OverlapsPath must fail closed (true) on invalid path")
 	}
 	// ASCII-only folding keeps file-vs-file and dir-prefix consistent on Unicode long s.
 	longS := model.MustParseScopeEntry("ſrc")
 	srcFile := model.MustParseScopeEntry("src")
 	srcDir := model.MustParseScopeEntry("src/**")
 	if srcFile.Overlaps(longS) != srcDir.Overlaps(longS) {
-		t.Fatal("GR-05: file and dir/** must agree on non-ASCII case folding")
+		t.Fatal("file and dir/** must agree on non-ASCII case folding")
 	}
 
 	verifyTestPathRules(t)
@@ -112,7 +112,7 @@ func verifyTestPathRules(t *testing.T) {
 		t.Fatal("non-test file must not match verify.test_paths")
 	}
 
-	// KV-10 / L7: tests/sub/** is wholly contained in tests/**, whereas internal/bus/** is NOT wholly contained in **/*_test.go!
+	// KV-10: tests/sub/** is wholly contained in tests/**, whereas internal/bus/** is NOT wholly contained in **/*_test.go!
 	okReviewScope := []model.ScopeEntry{
 		model.MustParseScopeEntry("tests/integration/**"),
 		model.MustParseScopeEntry("internal/bus/fence_test.go"),

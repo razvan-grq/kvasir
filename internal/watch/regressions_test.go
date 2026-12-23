@@ -43,7 +43,7 @@ func TestReconcileStillReadyAfterClaimedPeerSettles(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("GR-46: no wake for still-ready A after B settled")
+	t.Fatal("no wake for still-ready A after B settled")
 }
 
 // A failed land asks for rework, and the reworked delivery asks for a new decision.
@@ -111,7 +111,7 @@ func TestBusyOwnerWakeRemainsPendingWithoutExhaustion(t *testing.T) {
 	after := len(sf.events)
 	sf.mu.Unlock()
 	if after == before {
-		t.Fatalf("GR-60: busy owner wake exhausted after %d attempts", before)
+		t.Fatalf("busy owner wake exhausted after %d attempts", before)
 	}
 }
 
@@ -127,7 +127,7 @@ func TestAlertsBypassSaturatedWorkerSlots(t *testing.T) {
 	}
 	close(sf.blockCh)
 	if len(sf.events) < 2 {
-		t.Fatalf("GR-61: expected both halt and escalated alerts despite cap=1, got %+v", sf.events)
+		t.Fatalf("expected both halt and escalated alerts despite cap=1, got %+v", sf.events)
 	}
 }
 
@@ -143,7 +143,7 @@ func TestHistoricalSettledReviewSkipped(t *testing.T) {
 	}
 	for _, e := range fn.events {
 		if e.Type == watch.WakeReviewSettled {
-			t.Fatalf("GR-62: historical review of settled parent should not wake owner: %+v", e)
+			t.Fatalf("historical review of settled parent should not wake owner: %+v", e)
 		}
 	}
 }
@@ -166,7 +166,7 @@ func TestRealExecNotifierTimeoutKillsSubprocess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("GR-63: ExecNotifier timeout did not terminate promptly (%s)", elapsed)
+		t.Fatalf("ExecNotifier timeout did not terminate promptly (%s)", elapsed)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestContextMissingReadyWakeRecoversAfterBriefPublished(t *testing.T) {
 	attemptsWhileMissing := len(sf.events)
 	sf.mu.Unlock()
 	if attemptsWhileMissing < 3 || attemptsWhileMissing >= 5 {
-		t.Fatalf("GR-64: expected bounded backoff retries (3-4 attempts), got %d", attemptsWhileMissing)
+		t.Fatalf("expected bounded backoff retries (3-4 attempts), got %d", attemptsWhileMissing)
 	}
 	sf.mu.Lock()
 	sf.failErr = nil // brief now published
@@ -207,6 +207,6 @@ func TestContextMissingReadyWakeRecoversAfterBriefPublished(t *testing.T) {
 	after := len(sf.events)
 	sf.mu.Unlock()
 	if after != before+1 {
-		t.Fatalf("GR-64: expected pending handoff A to wake once after brief published (before=%d after=%d)", before, after)
+		t.Fatalf("expected pending handoff A to wake once after brief published (before=%d after=%d)", before, after)
 	}
 }

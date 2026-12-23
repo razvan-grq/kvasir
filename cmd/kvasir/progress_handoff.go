@@ -152,7 +152,7 @@ func classifyDLQHandoff(stm model.Stimulus, h model.Handoff, hp *handoffProgress
 		return nil
 	}
 	if h.Kind == model.KindTiebreak && h.ParentID != nil {
-		// TR-18: a DLQ tiebreak falls back to the settled verify on the delivered parent.
+		// A DLQ tiebreak falls back to the settled verify on the delivered parent.
 		hp.State = stateBlocked
 		hp.Blocker = "tiebreak_dlq"
 		hp.Reason = "tiebreak exhausted reoffers into dlq; parent falls back to settled verify"

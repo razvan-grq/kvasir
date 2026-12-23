@@ -16,7 +16,7 @@ func HasActiveReview(impl Handoff, candidates []Handoff) bool {
 //   - When !impl.RequiresVerify: settled reviews do not gate landing impl regardless of verdict (L5).
 //   - When impl.RequiresVerify: requires a settled governing review r (the settled tiebreak if one
 //     exists for (impl.ID, impl.Round, impl.DeliveredCommit), else the settled verify — falling back
-//     to settled verify if tiebreak terminated in dlq per TR-18) with r.Verdict == "approve",
+//     to settled verify if tiebreak terminated in dlq) with r.Verdict == "approve",
 //     and NOT (verify rejected with fidelity >= "reproduced" while tiebreak approved with fidelity == "read").
 func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 	if !impl.RequiresVerify {
@@ -31,7 +31,7 @@ func ReviewGateSatisfied(impl Handoff, candidates []Handoff) bool {
 
 // ApprovingReviewCommits returns the non-null delivered_commit hashes of all settled approving
 // reviews (verify and/or tiebreak) for (impl.ID, impl.Round, impl.DeliveredCommit) in deterministic
-// verify-then-tiebreak order (KV-19.1, TR-16).
+// verify-then-tiebreak order (KV-19.1).
 func ApprovingReviewCommits(impl Handoff, candidates []Handoff) []CommitHash {
 	if impl.DeliveredCommit == nil {
 		return nil

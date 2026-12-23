@@ -25,7 +25,7 @@ func TestSessionKeyDoesNotCollapsePunctuation(t *testing.T) {
 	k1 := Key("/repo", "claude", "STM-1", RoleVerify, "H-1")
 	k2 := Key("/repo", "claude", "STM-1", RoleVerify, "H_1")
 	if k1 == k2 {
-		t.Fatalf("GR-52: H-1 and H_1 collapsed to identical key %q", k1)
+		t.Fatalf("H-1 and H_1 collapsed to identical key %q", k1)
 	}
 }
 
@@ -49,10 +49,10 @@ func TestInvocationTokenAndLiveChildBlockTakeover(t *testing.T) {
 	// Adapter exits (100 dead), but child (200) survives -> Clear & Acquire MUST refuse!
 	live[100] = false
 	if err := reg.Clear(e1.Key); !errors.Is(err, ErrSessionBusy) {
-		t.Fatalf("GR-50: Clear must refuse surviving ChildPID, got %v", err)
+		t.Fatalf("Clear must refuse surviving ChildPID, got %v", err)
 	}
 	if _, err := reg.Acquire(Entry{LogicalName: "s1", Family: "claude", Provider: "claude", Role: RoleOwner, Stm: "STM-1"}); !errors.Is(err, ErrSessionBusy) {
-		t.Fatalf("GR-50: Acquire must refuse surviving ChildPID, got %v", err)
+		t.Fatalf("Acquire must refuse surviving ChildPID, got %v", err)
 	}
 	// Child exits -> successor acquires; stale token Release MUST fail.
 	live[200] = false
@@ -61,7 +61,7 @@ func TestInvocationTokenAndLiveChildBlockTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := reg.Release(e1.Key, e1.InvocationID, "stale-sid"); !errors.Is(err, ErrStaleInvocation) {
-		t.Fatalf("GR-50: stale Release must fail with ErrStaleInvocation, got %v", err)
+		t.Fatalf("stale Release must fail with ErrStaleInvocation, got %v", err)
 	}
 	if err := reg.Release(e2.Key, e2.InvocationID, "fresh-sid"); err != nil {
 		t.Fatalf("successor Release failed: %v", err)
@@ -85,10 +85,10 @@ func TestCrossProcessCapacitySharedAcrossAdapters(t *testing.T) {
 	}
 	err := ad2.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-A", Kind: model.KindImplement, Round: 1})
 	if !errors.Is(err, ErrCapacityFull) {
-		t.Fatalf("GR-51: expected ErrCapacityFull across processes, got %v", err)
+		t.Fatalf("expected ErrCapacityFull across processes, got %v", err)
 	}
 	if fb.claims != 0 {
-		t.Fatalf("GR-51: must not consume Claim when shared slot is full (claims=%d)", fb.claims)
+		t.Fatalf("must not consume Claim when shared slot is full (claims=%d)", fb.claims)
 	}
 }
 
@@ -109,10 +109,10 @@ func TestOrdinaryFailureDoesNotDiscardSessionOrReplay(t *testing.T) {
 	_ = ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"})
 	entries, _ := reg.List()
 	if len(fr.calls) != 1 || entries[0].ProviderSessionID != "round1-session" {
-		t.Fatalf("GR-49: ordinary failure replayed (%d calls) or dropped session (%q)", len(fr.calls), entries[0].ProviderSessionID)
+		t.Fatalf("ordinary failure replayed (%d calls) or dropped session (%q)", len(fr.calls), entries[0].ProviderSessionID)
 	}
 	if len(fb.releases) != 0 {
-		t.Fatalf("GR-59: must not release claim after worker already started, releases=%v", fb.releases)
+		t.Fatalf("must not release claim after worker already started, releases=%v", fb.releases)
 	}
 }
 
@@ -128,13 +128,13 @@ func TestPreflightPreventsClaimAndReleasesUnstartableSwitch(t *testing.T) {
 	// Hinted handoff with missing brief is rejected BEFORE Claim (0 claims, 0 releases!).
 	err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-MISSING", Kind: model.KindImplement, Round: 2})
 	if !errors.Is(err, ErrContextMissing) || fb.claims != 0 || len(fb.releases) != 0 {
-		t.Fatalf("GR-59: preflight should block before claim (err=%v claims=%d releases=%v)", err, fb.claims, fb.releases)
+		t.Fatalf("preflight should block before claim (err=%v claims=%d releases=%v)", err, fb.claims, fb.releases)
 	}
 
 	// KV-12 switch: hint H-A passes preflight, Claim returns H-MISSING (no brief) -> MUST release H-MISSING!
 	err = ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "gemini", Stm: "STM-1", HandoffID: "H-A", Kind: model.KindImplement, Round: 1})
 	if !errors.Is(err, ErrContextMissing) || !slices.Contains(fb.releases, "H-MISSING") {
-		t.Fatalf("GR-59: unstartable returned claim must be released (err=%v releases=%v)", err, fb.releases)
+		t.Fatalf("unstartable returned claim must be released (err=%v releases=%v)", err, fb.releases)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestWorkerEnvIncludesPrimaryRepoAndContext(t *testing.T) {
 	}
 	wantEnv := EnvRepo + "=" + ad.primaryRepo
 	if !slices.Contains(fr.calls[0].env, wantEnv) {
-		t.Fatalf("GR-45: missing %q in %v", wantEnv, fr.calls[0].env)
+		t.Fatalf("missing %q in %v", wantEnv, fr.calls[0].env)
 	}
 	if !slices.ContainsFunc(fr.calls[0].env, func(s string) bool { return strings.HasPrefix(s, brief.EnvContextDir+"=") }) {
 		t.Fatalf("missing %s in %v", brief.EnvContextDir, fr.calls[0].env)
@@ -190,7 +190,7 @@ func TestRegistryFirstLockCreationRaceAndPropagatesError(t *testing.T) {
 		}
 	}
 	if failures > 0 {
-		t.Fatalf("GR-65: %d of 1600 concurrent first-use ReserveSlot calls failed", failures)
+		t.Fatalf("%d of 1600 concurrent first-use ReserveSlot calls failed", failures)
 	}
 
 	// Unrelated non-ENOENT error (lock path is a directory) must propagate immediately.
@@ -199,7 +199,7 @@ func TestRegistryFirstLockCreationRaceAndPropagatesError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := OpenRegistry(badRepo); err == nil {
-		t.Fatal("GR-65: expected non-ENOENT lock open error to propagate")
+		t.Fatal("expected non-ENOENT lock open error to propagate")
 	}
 }
 
@@ -233,7 +233,7 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 		_ = ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"})
 		entries, _ := reg.List()
 		if len(fr.calls) != 1 || entries[0].ProviderSessionID != "round1-session" {
-			t.Fatalf("GR-66 case %d: incidental output triggered rebuild (calls=%d sid=%q)", i, len(fr.calls), entries[0].ProviderSessionID)
+			t.Fatalf("case %d: incidental output triggered rebuild (calls=%d sid=%q)", i, len(fr.calls), entries[0].ProviderSessionID)
 		}
 	}
 
@@ -245,10 +245,10 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 	}}
 	ad.runner = frPos
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); !errors.Is(err, ErrIncompleteTurn) {
-		t.Fatalf("GR-66/GR-78: expected explicit provider loss to rebuild once and flag incomplete claim, got %v", err)
+		t.Fatalf("expected explicit provider loss to rebuild once and flag incomplete claim, got %v", err)
 	}
 	if len(frPos.calls) != 2 {
-		t.Fatalf("GR-66: expected 2 calls (resume + 1 rebuild), got %d", len(frPos.calls))
+		t.Fatalf("expected 2 calls (resume + 1 rebuild), got %d", len(frPos.calls))
 	}
 
 	// Obsolete decision (handoff no longer claimed by claude): zero rebuilds even on genuine provider loss.
@@ -259,7 +259,7 @@ func TestSessionLostIgnoresAgentOutputAndRebuildsOnProviderStderr(t *testing.T) 
 	ad.runner = frObs
 	_ = ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"})
 	if len(frObs.calls) != 1 {
-		t.Fatalf("GR-66: obsolete handoff must not rebuild (calls=%d)", len(frObs.calls))
+		t.Fatalf("obsolete handoff must not rebuild (calls=%d)", len(frObs.calls))
 	}
 }
 
@@ -279,15 +279,15 @@ func assertSessionLossNegativeCases(t *testing.T) {
 	}
 	for i, res := range neg {
 		if claudeProv.IsSessionLost(res) {
-			t.Fatalf("GR-66 negative %d falsely matched claude session loss: %+v", i, res)
+			t.Fatalf("negative %d falsely matched claude session loss: %+v", i, res)
 		}
 	}
 	matcher := claudeProv.(LossMatcher)
 	if matcher.IsSessionLostFor("round1-session", ExecResult{Err: errors.New("exit status 1"), Stderr: []byte("Error: No conversation found with session ID: other-session\n")}) {
-		t.Fatal("GR-66: mismatched session ID falsely matched")
+		t.Fatal("mismatched session ID falsely matched")
 	}
 	if codexProv.IsSessionLost(ExecResult{Err: errors.New("exit status 1"), Stderr: []byte("Error: No conversation found with session ID: round1-session\n")}) {
-		t.Fatal("GR-66: wrong provider format falsely matched codex")
+		t.Fatal("wrong provider format falsely matched codex")
 	}
 }
 
@@ -306,7 +306,7 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 	e.ProviderSessionID = "old-owner-sid"
 	_ = ad.invoke(t.Context(), &attemptRun{entry: e, dir: ad.primaryRepo, ev: watch.WakeEvent{Stm: "STM-1", Family: "claude"}}, "old decision")
 	if len(fr.calls) != 1 {
-		t.Fatalf("GR-69: settled stimulus replayed owner turn (%d calls)", len(fr.calls))
+		t.Fatalf("settled stimulus replayed owner turn (%d calls)", len(fr.calls))
 	}
 
 	// Case 2: active stimulus, stale delivered hint (handoff already settled) -> zero calls before launch.
@@ -317,10 +317,10 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 	}
 	fr.calls = nil
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}); err != nil {
-		t.Fatalf("GR-69: stale owner hint should discard cleanly, got %v", err)
+		t.Fatalf("stale owner hint should discard cleanly, got %v", err)
 	}
 	if len(fr.calls) != 0 {
-		t.Fatalf("GR-69: stale delivered hint still launched owner (%d calls)", len(fr.calls))
+		t.Fatalf("stale delivered hint still launched owner (%d calls)", len(fr.calls))
 	}
 
 	// Case 3: valid delivered decision with a saved owner session recovers via one rebuild.
@@ -338,10 +338,10 @@ func TestOwnerDecisionRevalidatedBeforeLaunchAndRebuild(t *testing.T) {
 	rebuilt.Handoffs[0].DeliveredCommit = &commit
 	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, rebuilt, rebuilt}}
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}); !errors.Is(err, ErrIncompleteOwnerDecision) {
-		t.Fatalf("GR-69: rebuilt session should report the unchanged delivered decision, got %v", err)
+		t.Fatalf("rebuilt session should report the unchanged delivered decision, got %v", err)
 	}
 	if len(frValid.calls) != 2 {
-		t.Fatalf("GR-69: expected 2 calls (resume + valid rebuild), got %d", len(frValid.calls))
+		t.Fatalf("expected 2 calls (resume + valid rebuild), got %d", len(frValid.calls))
 	}
 }
 
@@ -371,10 +371,10 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if Key(realRepo, "claude", "STM-1", RoleOwner, "") != Key(aliasRepo, "claude", "STM-1", RoleOwner, "") {
-		t.Fatal("GR-70: real path and symlink alias produced different keys")
+		t.Fatal("real path and symlink alias produced different keys")
 	}
 	if Key(realRepo, "claude", "STM-1", RoleOwner, "") == Key(forkRepo, "claude", "STM-1", RoleOwner, "") {
-		t.Fatal("GR-70: independent fork collapsed onto primary repo key")
+		t.Fatal("independent fork collapsed onto primary repo key")
 	}
 
 	regReal, cs := mustOpenRegistryAndCtx(t, realRepo)
@@ -402,14 +402,14 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("GR-70: first owner wake never entered runner")
+		t.Fatal("first owner wake never entered runner")
 	}
 	go func() { errs <- adAlias.HandleWake(t.Context(), ev) }()
 	errAlias := <-errs
 	close(release)
 	errReal := <-errs
 	if !errors.Is(errAlias, ErrSessionBusy) {
-		t.Fatalf("GR-70: alias owner invocation must fail with ErrSessionBusy, got alias=%v real=%v", errAlias, errReal)
+		t.Fatalf("alias owner invocation must fail with ErrSessionBusy, got alias=%v real=%v", errAlias, errReal)
 	}
 }
 
@@ -452,12 +452,12 @@ func TestSurvivingChildKeepsCapacity(t *testing.T) {
 	// Wrapper PID 10 dies while child PID 20 survives -> slot remains held.
 	pid = 30
 	if err := reg.ReserveSlot("claude", 1, "two", "owner:STM-2"); !errors.Is(err, ErrCapacityFull) {
-		t.Fatalf("GR-71: expected ErrCapacityFull while child 20 lives, got %v", err)
+		t.Fatalf("expected ErrCapacityFull while child 20 lives, got %v", err)
 	}
 	// Child exits -> next reservation succeeds without manual registry edits.
 	childAlive = false
 	if err := reg.ReserveSlot("claude", 1, "two", "owner:STM-2"); err != nil {
-		t.Fatalf("GR-71: expected slot recovery after child exit, got %v", err)
+		t.Fatalf("expected slot recovery after child exit, got %v", err)
 	}
 }
 
@@ -472,7 +472,7 @@ func TestSetChildPIDFailureKillsChild(t *testing.T) {
 	staleEntry := Entry{Key: "missing", InvocationID: "00000000-0000-4000-8000-00000000dead", LogicalName: "s"}
 	err := ad.invoke(t.Context(), &attemptRun{entry: staleEntry, dir: ad.primaryRepo}, "p")
 	if !canceled || err == nil {
-		t.Fatalf("GR-71: expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", canceled, err)
+		t.Fatalf("expected child cancel and error on SetChildPID failure (canceled=%v err=%v)", canceled, err)
 	}
 }
 
@@ -514,11 +514,11 @@ func TestInterruptedPIDPublicationReconcilesCapacity(t *testing.T) {
 	alive := true
 	next.aliveFn = func(p int) bool { return p == 30 || (p == 20 && alive) }
 	if err := next.ReserveSlot("claude", 1, "slot2", "owner:STM-2"); !errors.Is(err, ErrCapacityFull) {
-		t.Fatalf("GR-71: interrupted PID publication admitted competing task: %v", err)
+		t.Fatalf("interrupted PID publication admitted competing task: %v", err)
 	}
 	alive = false
 	if err := next.ReserveSlot("claude", 1, "slot2", "owner:STM-2"); err != nil {
-		t.Fatalf("GR-71: expected automatic recovery after child exit: %v", err)
+		t.Fatalf("expected automatic recovery after child exit: %v", err)
 	}
 }
 
@@ -552,15 +552,15 @@ func TestStartupGuardProtectsCapacityBeforeChildPIDPersisted(t *testing.T) {
 
 	next := mustOpenReg(t, repo)
 	if err := next.ReserveSlot("claude", 1, "slot-2", "owner:STM-2"); !errors.Is(err, ErrCapacityFull) {
-		t.Fatalf("GR-71: child running before ChildPID persisted did not hold slot: %v", err)
+		t.Fatalf("child running before ChildPID persisted did not hold slot: %v", err)
 	}
 	_ = child.Process.Kill()
 	_ = child.Wait()
 	if err := next.ReserveSlot("claude", 1, "slot-2", "owner:STM-2"); err != nil {
-		t.Fatalf("GR-71: slot did not recover after startup child exited: %v", err)
+		t.Fatalf("slot did not recover after startup child exited: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(repo, ".kvasir", "sessions", "slot-slot-startup.lock")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("GR-71: expected reaped startup lock file removed, got %v", err)
+		t.Fatalf("expected reaped startup lock file removed, got %v", err)
 	}
 }
 
@@ -577,7 +577,7 @@ func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"strict-sid"}`)}}}
 	ad, _, _ := setupAdapter(t, fb, fr, "claude")
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 1 {
-		t.Fatalf("GR-74: strict mode initial owner wake failed (err=%v calls=%d)", err, len(fr.calls))
+		t.Fatalf("strict mode initial owner wake failed (err=%v calls=%d)", err, len(fr.calls))
 	}
 
 	frRebuild := &fakeRunner{results: []ExecResult{
@@ -586,14 +586,14 @@ func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
 	}}
 	ad.runner = frRebuild
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(frRebuild.calls) != 2 {
-		t.Fatalf("GR-74: strict mode authorized rebuild failed (err=%v calls=%d)", err, len(frRebuild.calls))
+		t.Fatalf("strict mode authorized rebuild failed (err=%v calls=%d)", err, len(frRebuild.calls))
 	}
 
 	fb.snap.Bus.Mode = model.ModeIncident
 	frInc := &fakeRunner{}
 	ad.runner = frInc
 	if err := ad.HandleWake(t.Context(), ev); err != nil || len(frInc.calls) != 0 {
-		t.Fatalf("GR-74: incident mode must suppress owner wake (err=%v calls=%d)", err, len(frInc.calls))
+		t.Fatalf("incident mode must suppress owner wake (err=%v calls=%d)", err, len(frInc.calls))
 	}
 	assertStrictStaleAndResolved(t, ad, fb, ev)
 }
@@ -605,7 +605,7 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 	frStale := &fakeRunner{}
 	ad.runner = frStale
 	if err := ad.HandleWake(t.Context(), ev); err != nil || len(frStale.calls) != 0 {
-		t.Fatalf("GR-74: strict mode stale handoff must launch 0 times (err=%v calls=%d)", err, len(frStale.calls))
+		t.Fatalf("strict mode stale handoff must launch 0 times (err=%v calls=%d)", err, len(frStale.calls))
 	}
 	reg := mustOpenReg(t, ad.primaryRepo)
 	e, err := reg.Acquire(Entry{LogicalName: "s", Family: "claude", Role: RoleOwner, Stm: "STM-1"})
@@ -619,7 +619,7 @@ func assertStrictStaleAndResolved(t *testing.T, ad *WorkerAdapter, fb *fakeBus, 
 	ad.runner = frObs
 	_ = ad.invoke(t.Context(), &attemptRun{entry: e, dir: ad.primaryRepo, ev: ev}, "old")
 	if len(frObs.calls) != 1 {
-		t.Fatalf("GR-74: strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
+		t.Fatalf("strict mode resolved-before-replay must not rebuild (calls=%d)", len(frObs.calls))
 	}
 }
 
@@ -638,10 +638,10 @@ func TestGeminiPrintFlagBoundToPrompt(t *testing.T) {
 			t.Fatal(err)
 		}
 		if slices.Contains(args, "--print") {
-			t.Fatalf("GR-75: bare --print flag must not be emitted (takes next flag as prompt): %v", args)
+			t.Fatalf("bare --print flag must not be emitted (takes next flag as prompt): %v", args)
 		}
 		if !slices.Contains(args, "--print=-leading-dash reply ok") {
-			t.Fatalf("GR-75: prompt must be bound to --print=: %v", args)
+			t.Fatalf("prompt must be bound to --print=: %v", args)
 		}
 	}
 }
@@ -727,7 +727,7 @@ func TestEachProviderRebuildsOnceOnCapturedLossLine(t *testing.T) {
 			seedOwnerSessionID(t, reg, tc.fam, id)
 			ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: tc.fam, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 			if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 2 {
-				t.Fatalf("GR-76 (%s): expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
+				t.Fatalf("%s: expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
 			}
 			if !slices.Contains(fr.calls[0].args, id) || slices.Contains(fr.calls[1].args, id) {
 				t.Fatalf("expected a resume with %s followed by a fresh invocation", id)
@@ -774,15 +774,15 @@ func TestFailedResumePreservesStoredIDOnConflictingStdout(t *testing.T) {
 	seedOwnerSessionID(t, reg, "claude", "saved-id")
 	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, failure) || len(fr.calls) != 1 {
-		t.Fatalf("GR-66: first wake err=%v calls=%d", err, len(fr.calls))
+		t.Fatalf("first wake err=%v calls=%d", err, len(fr.calls))
 	}
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, failure) || len(fr.calls) != 2 {
-		t.Fatalf("GR-66: second wake err=%v calls=%d", err, len(fr.calls))
+		t.Fatalf("second wake err=%v calls=%d", err, len(fr.calls))
 	}
 	assertResumeArg(t, fr.calls[1].args, "saved-id")
 	entries, err := reg.List()
 	if err != nil || len(entries) != 1 || entries[0].ProviderSessionID != "saved-id" {
-		t.Fatalf("GR-66: stored ID changed on failed resume: %+v err=%v", entries, err)
+		t.Fatalf("stored ID changed on failed resume: %+v err=%v", entries, err)
 	}
 }
 
@@ -790,7 +790,7 @@ func assertResumeArg(t *testing.T, args []string, want string) {
 	t.Helper()
 	idx := slices.Index(args, "--resume")
 	if idx < 0 || idx+1 >= len(args) || args[idx+1] != want {
-		t.Fatalf("GR-66: expected --resume %s, got %v", want, args)
+		t.Fatalf("expected --resume %s, got %v", want, args)
 	}
 }
 
@@ -862,14 +862,14 @@ func TestRebuildStartupGuardHoldsCapacityAfterWrapperKill(t *testing.T) {
 	ad, ev := buildCrashAdapter(t, repo, nil)
 	pid := spawnKilledRebuildWrapper(t, repo)
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrCapacityFull) {
-		t.Fatalf("GR-71: competing wake during rebuild startup got %v, want ErrCapacityFull", err)
+		t.Fatalf("competing wake during rebuild startup got %v, want ErrCapacityFull", err)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("GR-71: competitor launched while rebuild child %d survived", pid)
+		t.Fatalf("competitor launched while rebuild child %d survived", pid)
 	}
 	waitPIDExit(t, pid)
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) {
-		t.Fatalf("GR-71: wake did not recover after rebuild child exited: %v", err)
+		t.Fatalf("wake did not recover after rebuild child exited: %v", err)
 	}
 }
 

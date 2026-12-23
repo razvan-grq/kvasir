@@ -97,11 +97,11 @@ func TestWorkerZeroExitRequiresClaimTransition(t *testing.T) {
 				t.Fatalf("got err=%v, want %v", err, tc.wantErr)
 			}
 			if len(fb.releases) != 0 {
-				t.Fatalf("GR-78: must never auto-release after started turn, releases=%v", fb.releases)
+				t.Fatalf("must never auto-release after started turn, releases=%v", fb.releases)
 			}
 			entries, _ := reg.List()
 			if len(entries) != 1 || entries[0].ActivePID != 0 || entries[0].ChildPID != 0 {
-				t.Fatalf("GR-78: slot must be freed after exit: %+v", entries)
+				t.Fatalf("slot must be freed after exit: %+v", entries)
 			}
 		})
 	}
@@ -129,7 +129,7 @@ func TestAttemptDiagnosticKeepsSignalsAndRedactsSecrets(t *testing.T) {
 	text := string(raw)
 	for _, forbid := range []string{secret, rawUUID, "RAW_TRANSCRIPT_SHOULD_NOT_APPEAR", "tok123"} {
 		if strings.Contains(text, forbid) {
-			t.Fatalf("GR-79: diagnostic leaked sensitive value %q: %s", forbid, text)
+			t.Fatalf("diagnostic leaked sensitive value %q: %s", forbid, text)
 		}
 	}
 	var parsed AttemptDiagnostic
@@ -142,13 +142,13 @@ func TestAttemptDiagnosticKeepsSignalsAndRedactsSecrets(t *testing.T) {
 func assertRedactedParsedDiag(t *testing.T, path string, parsed AttemptDiagnostic) {
 	t.Helper()
 	if parsed.Attempt != 2 || !parsed.Rebuilt || parsed.SignalState != "parsed" {
-		t.Fatalf("GR-79: unexpected metadata: %+v", parsed)
+		t.Fatalf("unexpected metadata: %+v", parsed)
 	}
 	if len(parsed.ToolDenials) != 1 || len(parsed.FailedCommands) != 1 || parsed.Usage == nil || parsed.Usage.InputTokens != 120 {
-		t.Fatalf("GR-79: unexpected extracted signals: %+v", parsed)
+		t.Fatalf("unexpected extracted signals: %+v", parsed)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("GR-79: expected mode 0600, got %v err=%v", info.Mode().Perm(), err)
+		t.Fatalf("expected mode 0600, got %v err=%v", info.Mode().Perm(), err)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestAttemptDiagnosticSignalStatesRetentionAndWriteFailure(t *testing.T) {
 	eDiag := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: "empty"}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true}}, "incomplete_claimed")
 	mDiag := buildAttemptDiagnostic(&attemptRun{entry: Entry{InvocationID: "mal"}, attempt: 1, startAt: testNow(), finishAt: testNow(), res: ExecResult{Started: true, Stdout: []byte("not json\n")}}, "incomplete_claimed")
 	if eDiag.SignalState != "empty" || mDiag.SignalState != "malformed" {
-		t.Fatalf("GR-79: unexpected signal states empty=%q mal=%q", eDiag.SignalState, mDiag.SignalState)
+		t.Fatalf("unexpected signal states empty=%q mal=%q", eDiag.SignalState, mDiag.SignalState)
 	}
 	assertDiagTruncationAndRetention(t, reg)
 	assertUnwritableDiagDoesNotHideResult(t)
@@ -173,7 +173,7 @@ func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 	}
 	rawBig, _ := os.ReadFile(pBig)
 	if len(rawBig) > maxDiagnosticBytes || !strings.Contains(string(rawBig), `"truncated":true`) {
-		t.Fatalf("GR-79: large diagnostic not bounded (len=%d)", len(rawBig))
+		t.Fatalf("large diagnostic not bounded (len=%d)", len(rawBig))
 	}
 	var wg sync.WaitGroup
 	for i := range maxDiagnosticFiles + 10 {
@@ -186,7 +186,7 @@ func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 	wg.Wait()
 	files, err := os.ReadDir(reg.DiagnosticsDir())
 	if err != nil || len(files) > maxDiagnosticFiles {
-		t.Fatalf("GR-79: expected <= %d diagnostic files, got %d err=%v", maxDiagnosticFiles, len(files), err)
+		t.Fatalf("expected <= %d diagnostic files, got %d err=%v", maxDiagnosticFiles, len(files), err)
 	}
 }
 
@@ -213,10 +213,10 @@ func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, settled}}
 	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 1 {
-		t.Fatalf("GR-79: diagnostic write error must not hide success or replay (err=%v calls=%d)", err, len(fr.calls))
+		t.Fatalf("diagnostic write error must not hide success or replay (err=%v calls=%d)", err, len(fr.calls))
 	}
 	if !strings.Contains(logBuf.String(), "failed to write diagnostic") {
-		t.Fatalf("GR-79: expected visible diagnostic write failure log, got %q", logBuf.String())
+		t.Fatalf("expected visible diagnostic write failure log, got %q", logBuf.String())
 	}
 }
 
@@ -237,15 +237,15 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		"Rework findings: [F-9]", "fix the cause, not only the reported case", "Add a regression test", "do NOT merge the target",
 		"list each required check you could not run", `deliver runs ["make" "quick"]`, "Do NOT call kvasir claim",
 	)
-	if strings.Contains(impl, "LF-003") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
-		t.Fatalf("GR-80 implement prompt leaked fixture literal:\n%s", impl)
+	if strings.Contains(impl, "LF-") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
+		t.Fatalf("implement prompt leaked fixture literal:\n%s", impl)
 	}
 	iCommit := strings.Index(impl, "git rev-parse HEAD")
 	iReport := strings.Index(impl, "kvasir context publish-report --file")
 	iDeliver := strings.Index(impl, "kvasir deliver --id H-7")
 	iStatus := strings.Index(impl, "Confirm the bus outcome via kvasir status")
 	if iCommit >= iReport || iReport >= iDeliver || iDeliver >= iStatus {
-		t.Fatalf("GR-80 implement prompt step ordering broken: %d %d %d %d", iCommit, iReport, iDeliver, iStatus)
+		t.Fatalf("implement prompt step ordering broken: %d %d %d %d", iCommit, iReport, iDeliver, iStatus)
 	}
 
 	revH := model.Handoff{ID: "H-8", Stm: "STM-9", Kind: model.KindVerify, Round: 1, ClaimEpoch: 5, WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("handler_test.go")}}
@@ -260,7 +260,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		"kvasir status", "Do NOT call kvasir claim",
 	)
 	if strings.Contains(rev, "secret impl rationale") {
-		t.Fatalf("GR-80 review prompt leaked rationale")
+		t.Fatalf("review prompt leaked rationale")
 	}
 }
 
@@ -287,7 +287,7 @@ func TestRebuildThenIncompleteTurnAndOwnerWake(t *testing.T) {
 
 	err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"})
 	if !errors.Is(err, ErrIncompleteTurn) || len(fr.calls) != 2 {
-		t.Fatalf("GR-78/GR-79: expected rebuild-then-incomplete (calls=%d err=%v)", len(fr.calls), err)
+		t.Fatalf("expected rebuild-then-incomplete (calls=%d err=%v)", len(fr.calls), err)
 	}
 	assertRebuildDiagPair(t, reg.DiagnosticsDir())
 
@@ -295,7 +295,7 @@ func TestRebuildThenIncompleteTurnAndOwnerWake(t *testing.T) {
 	fb.snap.Handoffs[0].Status = model.HandoffDelivered
 	ad.runner = &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"owner-sid"}`)}}}
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 2}); !errors.Is(err, ErrIncompleteOwnerDecision) || errors.Is(err, ErrIncompleteTurn) {
-		t.Fatalf("GR-78: owner wake must report the incomplete owner decision only: %v", err)
+		t.Fatalf("owner wake must report the incomplete owner decision only: %v", err)
 	}
 }
 
@@ -303,7 +303,7 @@ func assertRebuildDiagPair(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 2 {
-		t.Fatalf("GR-79: expected 2 attempt diagnostics for rebuild, got %v err=%v", entries, err)
+		t.Fatalf("expected 2 attempt diagnostics for rebuild, got %v err=%v", entries, err)
 	}
 	var sawOrig, sawRebuilt bool
 	for _, de := range entries {
@@ -312,7 +312,7 @@ func assertRebuildDiagPair(t *testing.T, dir string) {
 		sawRebuilt = sawRebuilt || isSecondRebuildDiag(d)
 	}
 	if !sawOrig || !sawRebuilt {
-		t.Fatalf("GR-79: expected original+rebuilt diagnostic pair (orig=%v rebuilt=%v)", sawOrig, sawRebuilt)
+		t.Fatalf("expected original+rebuilt diagnostic pair (orig=%v rebuilt=%v)", sawOrig, sawRebuilt)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestAttemptDiagnosticByteCapAllMetadata(t *testing.T) {
 			}
 			raw := readAndCheckDiagFile(t, p, tc.entry.InvocationID, tc.wantTrunc)
 			if len(raw) > maxDiagnosticBytes {
-				t.Fatalf("GR-79: %s wrote %d bytes > %d", tc.name, len(raw), maxDiagnosticBytes)
+				t.Fatalf("%s wrote %d bytes > %d", tc.name, len(raw), maxDiagnosticBytes)
 			}
 		})
 	}
@@ -368,21 +368,21 @@ func readAndCheckDiagFile(t *testing.T, p, wantInv string, wantTrunc bool) []byt
 	t.Helper()
 	st, err := os.Stat(p)
 	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("GR-79: bad file or mode: %v err=%v", st, err)
+		t.Fatalf("bad file or mode: %v err=%v", st, err)
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(raw) > maxDiagnosticBytes || !utf8.Valid(raw) {
-		t.Fatalf("GR-79: invalid/oversized diagnostic (len=%d utf8=%v)", len(raw), utf8.Valid(raw))
+		t.Fatalf("invalid/oversized diagnostic (len=%d utf8=%v)", len(raw), utf8.Valid(raw))
 	}
 	var parsed AttemptDiagnostic
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("GR-79: invalid JSON: %v", err)
+		t.Fatalf("invalid JSON: %v", err)
 	}
 	if parsed.InvocationID != wantInv || parsed.BusOutcome != "incomplete_claimed" || parsed.Truncated != wantTrunc {
-		t.Fatalf("GR-79: unexpected fields: inv=%q outcome=%q trunc=%v (want trunc=%v)", parsed.InvocationID, parsed.BusOutcome, parsed.Truncated, wantTrunc)
+		t.Fatalf("unexpected fields: inv=%q outcome=%q trunc=%v (want trunc=%v)", parsed.InvocationID, parsed.BusOutcome, parsed.Truncated, wantTrunc)
 	}
 	return raw
 }
@@ -412,7 +412,7 @@ func assertContainsAll(t *testing.T, label, hay string, wants ...string) {
 	t.Helper()
 	for _, want := range wants {
 		if !strings.Contains(hay, want) {
-			t.Fatalf("GR-80 %s prompt missing %q:\n%s", label, want, hay)
+			t.Fatalf("%s prompt missing %q:\n%s", label, want, hay)
 		}
 	}
 }

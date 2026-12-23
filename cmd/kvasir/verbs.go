@@ -408,7 +408,7 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 	var actor, mode, reason string
 	var confirm bool
 	if !parseSubFlags(opts, "resume", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&actor, "actor", "", "must explicitly pass human (GR-25)")
+		fs.StringVar(&actor, "actor", "", "must explicitly pass human")
 		fs.StringVar(&mode, "mode", "cruise", "cruise | strict")
 		fs.BoolVar(&confirm, "confirm", false, "confirm halt resolution")
 		fs.StringVar(&reason, "reason", "", "non-empty resume reason")
@@ -434,7 +434,7 @@ func cmdResume(ctx context.Context, opts globalOpts, args []string) int {
 func cmdReset(ctx context.Context, opts globalOpts, args []string) int {
 	var actor string
 	if !parseSubFlags(opts, "reset", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&actor, "actor", "", "must explicitly pass human (GR-25)")
+		fs.StringVar(&actor, "actor", "", "must explicitly pass human")
 	}) {
 		return bus.ExitUsage
 	}

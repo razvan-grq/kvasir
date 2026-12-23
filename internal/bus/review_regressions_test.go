@@ -152,7 +152,7 @@ func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("b.go")},
 		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
 	}); err != nil {
-		t.Fatalf("GR-19: delegate after drain elapsed failed: %v", err)
+		t.Fatalf("delegate after drain elapsed failed: %v", err)
 	}
 
 	// Probe 2: release backoff starts at fresh bus_now_ns, not previous event's time.
@@ -163,7 +163,7 @@ func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 		t.Fatalf("Release: %v", err)
 	}
 	if h.ReadySinceNs != wantNow || h.ReadyAfterNs != wantNow+30*1e9 {
-		t.Fatalf("GR-19: got ready_since=%d ready_after=%d, want %d / %d",
+		t.Fatalf("got ready_since=%d ready_after=%d, want %d / %d",
 			h.ReadySinceNs, h.ReadyAfterNs, wantNow, wantNow+30*1e9)
 	}
 	if _, err := b.ValidateTraceFile(ctx); err != nil {
@@ -194,7 +194,7 @@ func TestGitErrorRecordsNoFailedLand(t *testing.T) {
 	}
 	snap, _ := b.Status(ctx)
 	if snap.Handoffs[0].FailedLandBase != nil || snap.Stimuli[0].Status != model.StimulusActive {
-		t.Fatalf("GR-20: transient git error changed the slice: %+v", snap.Handoffs[0])
+		t.Fatalf("transient git error changed the slice: %+v", snap.Handoffs[0])
 	}
 	git.mergeErr = nil
 	if h, err := b.Land(ctx, "STM-1", "claude"); err != nil || h.Status != model.HandoffSettled {
@@ -221,10 +221,10 @@ func TestTxnCrashRecovery(t *testing.T) {
 	// Next verb entry replays txn.json cleanly with valid contiguous trace.
 	snap, err := b.Status(ctx)
 	if err != nil || len(snap.Handoffs) != 1 || snap.Handoffs[0].ID != "H-1" {
-		t.Fatalf("GR-21: expected replayed H-1, got %+v err=%v", snap.Handoffs, err)
+		t.Fatalf("expected replayed H-1, got %+v err=%v", snap.Handoffs, err)
 	}
 	if _, err := b.ValidateTraceFile(ctx); err != nil {
-		t.Fatalf("GR-21: trace invalid after recovery: %v", err)
+		t.Fatalf("trace invalid after recovery: %v", err)
 	}
 
 	b.git = lockProbe{probeGit: git, b: b, t: t}
@@ -272,14 +272,14 @@ func TestTornEventTailRecovery(t *testing.T) {
 		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
 		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
 	}); err != nil {
-		t.Fatalf("GR-36: Delegate after unterminated tail failed: %v", err)
+		t.Fatalf("Delegate after unterminated tail failed: %v", err)
 	}
 	// Case 2: terminated corrupt last line.
 	appendRaw(`{"seq":3,"ts_ns":10` + "\n")
 	if _, err := b.Status(ctx); err != nil {
-		t.Fatalf("GR-36: Status after terminated corrupt tail failed: %v", err)
+		t.Fatalf("Status after terminated corrupt tail failed: %v", err)
 	}
 	if _, err := b.ValidateTraceFile(ctx); err != nil {
-		t.Fatalf("GR-36: ValidateTraceFile failed after repair: %v", err)
+		t.Fatalf("ValidateTraceFile failed after repair: %v", err)
 	}
 }

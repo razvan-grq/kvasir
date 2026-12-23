@@ -25,12 +25,12 @@ func TestReviewGateKV18TruthTable(t *testing.T) {
 		DeliveredCommit: &c1,
 	}
 
-	// 1. L5: When RequiresVerify == false, even a settled rejecting review does NOT gate settle.
+	// 1. When RequiresVerify == false, even a settled rejecting review does NOT gate settle.
 	optImpl := impl
 	optImpl.RequiresVerify = false
 	rejVerify := makeReview("H-V1", pid, model.KindVerify, 1, c1, model.HandoffSettled, &reject, model.FidelityReproduced, &vc, []string{"tests/repro_test.go"})
 	if !model.ReviewGateSatisfied(optImpl, []model.Handoff{rejVerify}) {
-		t.Fatal("L5: optional rejecting review must not block settle when requires_verify == false")
+		t.Fatal("optional rejecting review must not block settle when requires_verify == false")
 	}
 
 	// 2. RequiresVerify == true with settled rejecting verify and no tiebreak -> unsatisfied; reproducer retained.
@@ -57,11 +57,11 @@ func TestReviewGateKV18TruthTable(t *testing.T) {
 		t.Fatalf("ApprovingReviewCommits = %v, want [%q]", commits, tc)
 	}
 
-	// 5. TR-18: Approving verify + tiebreak in dlq -> falls back to settled approving verify!
+	// 5. Approving verify + tiebreak in dlq -> falls back to settled approving verify!
 	appVerify := makeReview("H-V1", pid, model.KindVerify, 1, c1, model.HandoffSettled, &approve, model.FidelityRead, &vc, nil)
 	dlqTB := makeReview("H-T1", pid, model.KindTiebreak, 1, c1, model.HandoffDLQ, nil, model.FidelityNone, nil, nil)
 	if !model.ReviewGateSatisfied(impl, []model.Handoff{appVerify, dlqTB}) {
-		t.Fatal("TR-18: dlq tiebreak must fall back to settled approving verify")
+		t.Fatal("dlq tiebreak must fall back to settled approving verify")
 	}
 }
 
@@ -320,7 +320,7 @@ func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 	}
 	for _, v := range badVals {
 		if _, err := json.Marshal(v); err == nil {
-			t.Errorf("GR-03: expected json.Marshal(%T{}) zero value to fail", v)
+			t.Errorf("expected json.Marshal(%T{}) zero value to fail", v)
 		}
 	}
 
@@ -351,7 +351,7 @@ func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 		`"open_high_findings":0`,
 	} {
 		if !strings.Contains(wire, want) {
-			t.Errorf("GR-02: deliver Event JSON missing %s in %s", want, wire)
+			t.Errorf("deliver Event JSON missing %s in %s", want, wire)
 		}
 	}
 }
@@ -362,11 +362,11 @@ func TestWSJFAndGateOverflowSafety(t *testing.T) {
 	big := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 1}
 	two := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 2}
 	if big.CompareWSJF(two) <= 0 {
-		t.Fatal("GR-10: CompareWSJF overflowed on large int64 inputs")
+		t.Fatal("CompareWSJF overflowed on large int64 inputs")
 	}
 	// ApplyVerifyRejectGate saturates rather than wrapping negative.
 	got, err := model.ApplyVerifyRejectGate(1<<62, []model.Finding{{ID: "H", Severity: model.SeverityHigh}}, model.SeverityWeights{Low: 1, Medium: 1, High: 1 << 62})
 	if err != nil || got < 0 {
-		t.Fatalf("GR-11: ApplyVerifyRejectGate wrapped: got (%d, %v)", got, err)
+		t.Fatalf("ApplyVerifyRejectGate wrapped: got (%d, %v)", got, err)
 	}
 }

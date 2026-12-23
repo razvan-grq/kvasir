@@ -35,7 +35,7 @@ func TestConcurrentSourceAndBriefPublishKeepsAllRevisions(t *testing.T) {
 		}
 		seen[revs[i]]++
 		if seen[revs[i]] > 1 {
-			t.Fatalf("GR-53: duplicate revision %d in %v", revs[i], revs)
+			t.Fatalf("duplicate revision %d in %v", revs[i], revs)
 		}
 	}
 }
@@ -45,10 +45,10 @@ func TestBriefCheckRejectsSwappedIdentityAndKind(t *testing.T) {
 	mustPublishSource(t, cs, "obj", "case")
 	mustPublishBrief(t, cs, 1, "impl")
 	if _, _, err := cs.CheckBriefForAssignment("STM-1", "H-1", 1, model.KindVerify); err == nil {
-		t.Fatal("GR-54: expected wrong brief kind to be rejected")
+		t.Fatal("expected wrong brief kind to be rejected")
 	}
 	if _, _, err := cs.CheckBriefForAssignment("STM-1", "H-1", 1, model.KindImplement); err != nil {
-		t.Fatalf("GR-54: expected matching kind to succeed: %v", err)
+		t.Fatalf("expected matching kind to succeed: %v", err)
 	}
 }
 
@@ -64,11 +64,11 @@ func TestReportImmutableRetryAndConflict(t *testing.T) {
 	}
 	dup, err := cs.PublishReport(r)
 	if err != nil || dup.PublishedAtNs != first.PublishedAtNs {
-		t.Fatalf("GR-55: identical retry should be idempotent, got %+v err=%v", dup, err)
+		t.Fatalf("identical retry should be idempotent, got %+v err=%v", dup, err)
 	}
 	r.Rationale = "tampered"
 	if _, err := cs.PublishReport(r); !errors.Is(err, brief.ErrReportConflict) {
-		t.Fatalf("GR-55: conflicting report overwrite must return ErrReportConflict, got %v", err)
+		t.Fatalf("conflicting report overwrite must return ErrReportConflict, got %v", err)
 	}
 }
 
@@ -84,21 +84,21 @@ func TestVerifyReportAgainstBus(t *testing.T) {
 		},
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-NONE", Round: 1, Epoch: 1, Commit: c1}, false); err == nil {
-		t.Fatal("GR-48: undelegated handoff must be rejected")
+		t.Fatal("undelegated handoff must be rejected")
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-READY", Round: 1, Epoch: 1, Commit: c1}, false); err == nil {
-		t.Fatal("GR-48: unaccepted ready handoff must be rejected")
+		t.Fatal("unaccepted ready handoff must be rejected")
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-DELIV", Round: 1, Epoch: 1, Commit: c1}, false); err != nil {
-		t.Fatalf("GR-48: matching delivered tuple should pass: %v", err)
+		t.Fatalf("matching delivered tuple should pass: %v", err)
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-DELIV", Round: 1, Epoch: 2, Commit: c1}, false); err == nil {
-		t.Fatal("GR-48: superseded epoch must be rejected")
+		t.Fatal("superseded epoch must be rejected")
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-REJ", Round: 1, Epoch: 2, Commit: c2}, false); err == nil {
 		t.Fatal("settled rejection matched without permission")
 	}
 	if err := brief.VerifyReportAgainstBus(snap, brief.Report{Stm: "STM-1", HandoffID: "H-REJ", Round: 1, Epoch: 2, Commit: c2}, true); err != nil {
-		t.Fatalf("GR-48: prior rejecting review should pass when allowPriorRejection=true: %v", err)
+		t.Fatalf("prior rejecting review should pass when allowPriorRejection=true: %v", err)
 	}
 }

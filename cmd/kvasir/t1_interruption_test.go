@@ -56,7 +56,7 @@ type t1Fixture struct {
 	abortFile string
 }
 
-// TestT1InterruptionBeforeDelivery reproduces the T1-A01 interruption boundary with the real
+// TestT1InterruptionBeforeDelivery reproduces the interruption boundary with the real
 // built kvasir CLI, an isolated disposable git repo, and a scripted Go provider stub.
 func TestT1InterruptionBeforeDelivery(t *testing.T) {
 	bin := buildGoBinary(t, "kvasir", ".")
@@ -760,14 +760,13 @@ func assertT1WatchTimeoutGapsAndClear(t *testing.T, fx t1Fixture, marker t1Ready
 	assertT1SessionClearPreservesWork(t, fx, marker, e.LogicalName, wantDraft)
 }
 
-// assertT1TimeoutBaselinePins pins the observed baseline 2a40408 / T1-A01 observability gaps
-// (notes/STEP-4-TRIALS.md:724): watch --wake-timeout sends SIGKILL to the wake-worker process
-// group, so no attempt diagnostic is written and dead active/child PIDs remain in registry.json
-// until session clear. Update these pins intentionally if Step 2/4 adds SIGKILL cleanup.
+// assertT1TimeoutBaselinePins pins the observed baseline 2a40408 observability gaps: watch --wake-timeout
+// sends SIGKILL to the wake-worker process group, so no attempt diagnostic is written and dead
+// active/child PIDs remain in registry.json until session clear. Update these pins intentionally if Step 2/4 adds SIGKILL cleanup.
 func assertT1TimeoutBaselinePins(t *testing.T, fx t1Fixture) session.Entry {
 	t.Helper()
 	if diags := listDiagFiles(t, fx.repo); len(diags) != 0 {
-		t.Fatalf("baseline 2a40408 pin (T1-A01 SIGKILL gap): expected 0 diagnostics after SIGKILL wake timeout, got %v", diags)
+		t.Fatalf("baseline 2a40408 pin (SIGKILL gap): expected 0 diagnostics after SIGKILL wake timeout, got %v", diags)
 	}
 	entries := listSessionEntries(t, fx)
 	if len(entries) != 1 {
@@ -775,7 +774,7 @@ func assertT1TimeoutBaselinePins(t *testing.T, fx t1Fixture) session.Entry {
 	}
 	e := entries[0]
 	if e.ActivePID <= 0 || e.ChildPID <= 0 || e.ProviderSessionID != "" {
-		t.Fatalf("baseline 2a40408 pin (T1-A01 SIGKILL gap): expected stale active/child PIDs and empty provider_id, got %+v", e)
+		t.Fatalf("baseline 2a40408 pin (SIGKILL gap): expected stale active/child PIDs and empty provider_id, got %+v", e)
 	}
 	if platform.PIDAlive(e.ActivePID) || platform.PIDAlive(e.ChildPID) {
 		t.Fatalf("expected recorded PIDs to be dead after SIGKILL (active=%d child=%d)", e.ActivePID, e.ChildPID)

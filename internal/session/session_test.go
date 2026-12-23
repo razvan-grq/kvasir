@@ -309,7 +309,7 @@ func TestLostSessionRebuildAndReviewPromptNoRationale(t *testing.T) {
 		ClaimedBy: famPtr("claude"), BaseCommit: "c1",
 	}}
 	if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "claude", Stm: "STM-1"}); !errors.Is(err, ErrIncompleteTurn) {
-		t.Fatalf("expected rebuild to run and GR-78 to flag still-claimed handoff, got %v", err)
+		t.Fatalf("expected rebuild to run and flag the still-claimed handoff, got %v", err)
 	}
 	if len(fr.calls) != 2 {
 		t.Fatalf("expected 2 invocations (expired resume + fresh rebuild), got %d", len(fr.calls))

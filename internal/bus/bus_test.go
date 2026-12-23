@@ -136,7 +136,7 @@ func runApprovingVerify(t *testing.T, b *bus.Bus, git *fakeGit, pid model.Handof
 	}
 }
 
-// TestLandRejectsMidRunReworkAndReview tests the TR-03 (E_0) and TR-16 (B_0) re-checks before the target moves.
+// TestLandRejectsMidRunReworkAndReview tests the claim epoch and child budget re-checks before the target moves.
 func TestLandRejectsMidRunReworkAndReview(t *testing.T) {
 	t.Parallel()
 	for name, during := range map[string]func(*testing.T, *bus.Bus, *fakeGit){
@@ -164,9 +164,9 @@ func TestLandRejectsMidRunReworkAndReview(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// L14: a reworked ready record holds no lease.
+			// A reworked ready record holds no lease.
 			if h := snap.Handoffs[0]; h.Status == model.HandoffReady && (h.ClaimedBy != nil || h.ClaimedAtNs != nil || h.LeaseExpiresAtNs != nil) {
-				t.Fatalf("L14: reworked ready handoff must clear lease fields, got %+v", h)
+				t.Fatalf("reworked ready handoff must clear lease fields, got %+v", h)
 			}
 			assertValidTrace(t, dir)
 		})
@@ -228,7 +228,7 @@ func requireLandGivesUp(t *testing.T, configured time.Duration, want string) {
 	}
 }
 
-// TestLandRefusesRedCommitQueuedRetry verifies TR-22: a queued land sees the failed land.
+// TestLandRefusesRedCommitQueuedRetry verifies that a queued land sees the failed land.
 func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 	t.Parallel()
 	b, _, git, runner, dir := openTestBus(t, func(o *bus.Options) {
@@ -270,7 +270,7 @@ func TestLandRefusesRedCommitQueuedRetry(t *testing.T) {
 		t.Fatalf("first red land should record failed_land_base cleanly, got %v", err1)
 	}
 	if bus.ExitCodeOf(err2) != bus.ExitConflict {
-		t.Fatalf("TR-22: queued second land must refuse with ExitConflict (5), got %v", err2)
+		t.Fatalf("queued second land must refuse with ExitConflict (5), got %v", err2)
 	}
 	assertValidTrace(t, dir)
 }
@@ -289,29 +289,29 @@ func TestPreClaimExpireSweepHaltResetAndRace(t *testing.T) {
 	})
 	_, _ = b.Claim(ctx, "gemini")
 
-	// L4: Advance past TTL; claim by gemini fails (already in tried_families) but pre-claim expire stands!
+	// Advance past TTL; claim by gemini fails (already in tried_families) but pre-claim expire stands!
 	clk.Advance(150 * time.Second)
 	if _, err := b.Claim(ctx, "gemini"); bus.ExitCodeOf(err) != bus.ExitNotFound {
 		t.Fatalf("expected ExitNotFound for tried family, got %v", err)
 	}
 	snap, _ := b.Status(ctx)
 	if snap.Handoffs[0].Status != model.HandoffReady || snap.Handoffs[0].ReofferCount != 1 {
-		t.Fatalf("L4: pre-claim expire must persist even on refused claim, got %+v", snap.Handoffs[0])
+		t.Fatalf("pre-claim expire must persist even on refused claim, got %+v", snap.Handoffs[0])
 	}
 
-	// L9: Two halts in incident overwrite bus.halt while events.jsonl keeps both.
+	// Two halts in incident overwrite bus.halt while events.jsonl keeps both.
 	if _, err := b.Halt(ctx, "claude", nil, "first"); err != nil {
 		t.Fatalf("first Halt: %v", err)
 	}
 	h2, err := b.Halt(ctx, "gemini", nil, "second")
 	if err != nil || h2.Halt == nil || h2.Halt.Reason != "second" {
-		t.Fatalf("L9: second Halt mismatch: %+v, %v", h2.Halt, err)
+		t.Fatalf("second Halt mismatch: %+v, %v", h2.Halt, err)
 	}
 	if _, err := b.Resume(ctx, model.ActorHuman, model.ModeCruise, true, "cleared"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
 
-	// L8: Human reset rebases clock without error.
+	// Human reset rebases clock without error.
 	clk.Set(500_000_000_000)
 	if _, err := b.Reset(ctx, model.ActorHuman); err != nil {
 		t.Fatalf("Reset: %v", err)

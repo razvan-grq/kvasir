@@ -33,10 +33,10 @@ func TestIncompleteTurnNotRetriedUntilReoffer(t *testing.T) {
 		}
 	}
 	if len(sf.events) != 1 {
-		t.Fatalf("GR-78: expected single wake with no retry loop, got %d", len(sf.events))
+		t.Fatalf("expected single wake with no retry loop, got %d", len(sf.events))
 	}
 	if !strings.Contains(logBuf.String(), "incomplete turn") || strings.Contains(logBuf.String(), "handled wake") {
-		t.Fatalf("GR-78: watcher log must report incomplete turn clearly, got %q", logBuf.String())
+		t.Fatalf("watcher log must report incomplete turn clearly, got %q", logBuf.String())
 	}
 	assertIncompleteReadyAndReoffer(t, clk, sf.failErr, &logBuf)
 	_ = bus.ExitConflict
@@ -57,7 +57,7 @@ func assertIncompleteReadyAndReoffer(t *testing.T, clk *fakeClock, failErr error
 		t.Fatal(err)
 	}
 	if len(sf2.events) != 1 {
-		t.Fatalf("GR-78: incomplete turn key must not re-dispatch automatically, got %d", len(sf2.events))
+		t.Fatalf("incomplete turn key must not re-dispatch automatically, got %d", len(sf2.events))
 	}
 	// Existing lease-expiry/reoffer rules remain authoritative: incremented ReofferCount re-enables wake.
 	fs2.snap.Handoffs[0].ReofferCount++
@@ -66,7 +66,7 @@ func assertIncompleteReadyAndReoffer(t *testing.T, clk *fakeClock, failErr error
 		t.Fatal(err)
 	}
 	if len(sf2.events) != 2 {
-		t.Fatalf("GR-78: reoffer after expiry must dispatch normally, got %d", len(sf2.events))
+		t.Fatalf("reoffer after expiry must dispatch normally, got %d", len(sf2.events))
 	}
 }
 
@@ -94,7 +94,7 @@ func TestOwnerRetryIgnoresIncompleteMarkers(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.Contains(logBuf.String(), "incomplete turn") {
-				t.Fatalf("GR-78: owner error misclassified as incomplete turn: %s", logBuf.String())
+				t.Fatalf("owner error misclassified as incomplete turn: %s", logBuf.String())
 			}
 			n.failErr = nil
 			clk.now.Store(200e9)
@@ -102,7 +102,7 @@ func TestOwnerRetryIgnoresIncompleteMarkers(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(n.events) != 2 {
-				t.Fatalf("GR-78: expected owner retry (2 attempts), got %d", len(n.events))
+				t.Fatalf("expected owner retry (2 attempts), got %d", len(n.events))
 			}
 		})
 	}
@@ -135,7 +135,7 @@ func TestWorkerOrdinaryErrorWithMarkersRetries(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(n.events) != tc.wantCount {
-				t.Fatalf("GR-78: got %d attempts, want %d", len(n.events), tc.wantCount)
+				t.Fatalf("got %d attempts, want %d", len(n.events), tc.wantCount)
 			}
 		})
 	}
