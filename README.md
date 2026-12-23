@@ -94,6 +94,7 @@ kvasir usage
 kvasir usage --stm STM-0001
 kvasir --json usage --stm STM-0001
 kvasir --json usage --identity --stm STM-0001
+kvasir usage --compare
 ```
 
 Each attempt has a start record. A missing outcome means completion is unknown. A rebuild creates another attempt under the same invocation ID. Check both the provider exit code and the adapter result. A successful process exit alone cannot confirm that a worker delivered its work.
@@ -103,6 +104,8 @@ Add `--identity` to compare the requested and reported models. For example, a la
 Kvasir records the requested effort and whether a turn starts fresh, resumes or rebuilds a session. It fingerprints the prompt supplied to the adapter and the root-level `AGENTS.md` and `GUIDE.md` available in the launch directory. These SHA-256 values let you compare inputs. They cannot establish which files a provider read. Unavailable observations stay unknown. Keep these records local. Hashes can link repeated inputs.
 
 The default view omits identity details. With `--identity`, missing metadata from older attempts remains unknown. Kvasir reports a served model only when a Claude result names a single [recognized model](internal/session/identity.go). New model IDs stay unknown until added to that list. Requested model names with unsupported display characters and values that match credential or session ID patterns are withheld.
+
+`--compare` groups the attempts by role, family, requested model and effort. It shows how many slices passed their first review, the rework rounds, the minutes and the reported cost. The counts are small and the tasks differ, so treat a gap as a question to look into.
 
 The view distinguishes reported zeroes from missing counters. A v1 outcome has no usage data. A v2 outcome includes usage. A v3 outcome includes model observations and may also include usage. Check whether each observation is per-turn, cumulative or ambiguous. Adding these numbers across attempts can count the same work twice. A reported USD amount is the provider's observation. Kvasir does not estimate prices or calculate a bill.
 

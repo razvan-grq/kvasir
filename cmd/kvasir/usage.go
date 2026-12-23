@@ -100,7 +100,7 @@ type usageCounterView struct {
 	Limitations              []string `json:"limitations"`
 }
 
-func cmdUsage(_ context.Context, opts globalOpts, args []string) int {
+func cmdUsage(ctx context.Context, opts globalOpts, args []string) int {
 	p := newPrinter(opts)
 	flags, code := parseUsageFlags(opts, p, args)
 	if code >= 0 {
@@ -118,12 +118,16 @@ func cmdUsage(_ context.Context, opts globalOpts, args []string) int {
 			Fix:     "Inspect or quarantine the corrupt record under .kvasir/executions.",
 		}, nil)
 	}
+	if flags.compare {
+		return compareUsage(ctx, opts, attempts, flags.stm)
+	}
 	return p.ok(view, formatUsageHuman(view), usageNextStep(view))
 }
 
 type usageFlags struct {
 	stm      string
 	identity bool
+	compare  bool
 }
 
 func parseUsageFlags(opts globalOpts, p printer, args []string) (usageFlags, int) {
@@ -132,6 +136,7 @@ func parseUsageFlags(opts globalOpts, p printer, args []string) (usageFlags, int
 	fs := flag.NewFlagSet("kvasir usage", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&flags.identity, "identity", false, "show launch and reported identity")
+	fs.BoolVar(&flags.compare, "compare", false, "compare launch settings by review result, time and cost")
 	fs.StringVar(&flags.stm, "stm", "", "filter attempts by stimulus ID")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -141,6 +146,9 @@ func parseUsageFlags(opts globalOpts, p printer, args []string) (usageFlags, int
 	}
 	if fs.NArg() != 0 {
 		return usageFlags{}, p.usageErr("usage accepts no positional arguments", "Run: kvasir usage --help")
+	}
+	if flags.compare && flags.identity {
+		return usageFlags{}, p.usageErr("choose --compare or --identity", "Run: kvasir usage --help")
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "stm" {

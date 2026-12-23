@@ -122,6 +122,7 @@ func TestUsageInvalidArgsAndStmIDs(t *testing.T) {
 	badArgs := [][]string{
 		{"extra"},
 		{"--bogus"},
+		{"--compare", "--identity"},
 		{"--stm", ""},
 		{"--stm", "../etc"},
 		{"--stm", ".hidden"},

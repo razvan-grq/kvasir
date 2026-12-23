@@ -10,19 +10,22 @@ func usageHelpText() string {
 	return `kvasir usage — read-only view of local provider attempts, observed usage, and gaps
 
 USAGE
-  kvasir [global flags] usage [--stm <ID>] [--identity]
+  kvasir [global flags] usage [--stm <ID>] [--identity | --compare]
 
 DESCRIPTION
   Reads durable attempt records under .kvasir/executions/ without modifying files,
   acquiring bus/merge locks, reading session diagnostics, or invoking providers.
   Helps distinguish recorded outcomes from unknown completion after interruptions
   or session rebuilds without implying exact billing or summing ambiguous scopes.
+  --compare also takes the bus lock briefly to read review verdicts.
 
 FLAGS
+  --compare      Compare model and effort settings by first review, rework, minutes and cost
   --identity     Include requested and reported models, launch mode and instruction hashes
   --stm string   Optional stimulus ID filter (letters, digits, '.', '_', '-')
 
 EXAMPLES
+  kvasir usage --compare               See which setting passes its first review and what it takes
   kvasir usage --identity              Compare launch settings and reported identity
   kvasir usage                         Show all recorded attempts grouped by stimulus
   kvasir usage --stm STM-0001          Filter attempts to one stimulus
