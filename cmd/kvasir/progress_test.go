@@ -871,6 +871,26 @@ func requireLaunchBlocker(t *testing.T, repo, code string) {
 	}
 }
 
+// Status names who has to act on a review, and is silent about one that no longer matters.
+func TestStatusOfReviewThatStopped(t *testing.T) {
+	stm := model.Stimulus{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}
+	parent := model.Handoff{Stm: stm.ID, ID: "H-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1}
+	review := model.Handoff{Stm: stm.ID, ID: "V-1", ParentID: &parent.ID, Kind: model.KindVerify, Status: model.HandoffAsked, Round: 1}
+	env := &inspectEnv{snap: bus.Snapshot{Handoffs: []model.Handoff{parent, review}}}
+	var hp handoffProgress
+	classifyDeliveredHandoff(env, stm, parent, &hp)
+	if hp.State != stateWaiting || hp.ResponsibleFamily != stm.Owner || hp.ResponsibleRole != string(session.RoleOwner) {
+		t.Errorf("a paused review waits for its owner: %+v", hp)
+	}
+
+	stm.Status, parent.Status, parent.Round, review.Status = model.StimulusSettled, model.HandoffSettled, 2, model.HandoffDLQ
+	env.snap.Handoffs = []model.Handoff{parent, review}
+	hp = handoffProgress{}
+	if b := classifyDLQHandoff(env, stm, review, &hp); b != nil || hp.State != stateIdle {
+		t.Errorf("an old review of a settled stimulus: blocker=%+v progress=%+v", b, hp)
+	}
+}
+
 // A question shows up as blocked work with the command that answers it, and the answer lets the
 // same worker continue.
 func TestStatusShowsOpenQuestion(t *testing.T) {

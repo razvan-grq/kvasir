@@ -150,7 +150,7 @@ func classifyHandoffActivity(env *inspectEnv, h model.Handoff, hp *handoffProgre
 }
 
 func classifyDLQHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
-	if stm.Status != model.StimulusActive {
+	if stm.Status != model.StimulusActive && !h.Kind.IsReview() {
 		hp.State = stateBlocked
 		hp.Blocker = "handoff_dlq"
 		return nil
@@ -464,7 +464,7 @@ func markExpiredClaim(h model.Handoff, holder model.FamilyID, hp *handoffProgres
 
 func classifyDeliveredHandoff(env *inspectEnv, stm model.Stimulus, h model.Handoff, hp *handoffProgress) *blockerDetail {
 	if activeRev, ok := findActiveReview(h, env.snap.Handoffs); ok {
-		return classifyDeliveredWithActiveReview(env, activeRev, hp)
+		return classifyDeliveredWithActiveReview(env, stm.Owner, activeRev, hp)
 	}
 	hp.ResponsibleFamily = stm.Owner
 	hp.ResponsibleRole = string(session.RoleOwner)
@@ -567,14 +567,17 @@ func ownerDiagnosticBlocker(stm model.Stimulus, h model.Handoff, rec diagRecord,
 	return b
 }
 
-func classifyDeliveredWithActiveReview(env *inspectEnv, activeRev model.Handoff, hp *handoffProgress) *blockerDetail {
+func classifyDeliveredWithActiveReview(env *inspectEnv, owner model.FamilyID, activeRev model.Handoff, hp *handoffProgress) *blockerDetail {
 	hp.State = stateWaiting
-	if activeRev.ClaimedBy != nil {
+	hp.ResponsibleRole = string(activeRev.Kind)
+	switch {
+	case activeRev.Status == model.HandoffAsked:
+		hp.ResponsibleFamily, hp.ResponsibleRole = owner, string(session.RoleOwner)
+	case activeRev.ClaimedBy != nil:
 		hp.ResponsibleFamily = *activeRev.ClaimedBy
-	} else if env.cfgErr == nil {
+	case env.cfgErr == nil:
 		hp.ResponsibleFamily, _, _ = env.nextFamily(activeRev)
 	}
-	hp.ResponsibleRole = string(activeRev.Kind)
 	hp.Reason = fmt.Sprintf("waiting on active %s handoff %s (status=%s, r%d/e%d)",
 		activeRev.Kind, activeRev.ID, activeRev.Status, activeRev.Round, activeRev.ClaimEpoch)
 	hp.NextAction = fmt.Sprintf("Inspect active %s handoff %s in 'kvasir status'", activeRev.Kind, activeRev.ID)
