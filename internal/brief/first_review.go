@@ -3,6 +3,7 @@ package brief
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 
 	"github.com/razvan-grq/kvasir/internal/bus"
@@ -18,6 +19,7 @@ type FirstReviewView struct {
 	Report    *Report          `json:"report"`    // nil when the first reviewer published none
 	Decisions []Decision       `json:"decisions"` // made since the first review began
 	Questions []model.Question `json:"questions"` // asked by the first reviewer
+	Earlier   []model.Question `json:"earlier"`   // asked in an earlier claim of the second review, after it saw the first one
 }
 
 // FirstReview returns the settled first review of the delivery that second reviews.
@@ -34,15 +36,35 @@ func FirstReview(snap bus.Snapshot, second model.Handoff) (model.Handoff, error)
 }
 
 // SplitDecisions separates the decisions made before the first review began from later ones.
+// A review that paused or was reoffered began with its first claim, not with its last one.
 func SplitDecisions(all []Decision, first model.Handoff) (before, since []Decision) {
+	began := *first.ClaimedAtNs
+	if first.FirstClaimedAtNs != nil {
+		began = *first.FirstClaimedAtNs
+	}
 	for _, d := range all {
-		if d.RecordedAt < *first.ClaimedAtNs {
+		if d.RecordedAt < began {
 			before = append(before, d)
 		} else {
 			since = append(since, d)
 		}
 	}
 	return before, since
+}
+
+// ownFindingsPath is kept apart from reports, where a second file for the same claim makes the
+// delivery ambiguous.
+func ownFindingsPath(second model.Handoff, epoch model.ClaimEpoch) string {
+	return path.Join(string(second.Stm), "own-findings", fmt.Sprintf("%s-r%d-e%d.json", second.ID, second.Round, epoch))
+}
+
+// SawFirstReview reports whether the claim of the second review at epoch was shown the first one.
+func (s *Store) SawFirstReview(second model.Handoff, epoch model.ClaimEpoch) (bool, error) {
+	_, err := s.root.Stat(ownFindingsPath(second, epoch))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ShowFirstReview saves the second reviewer's own findings and returns the first review. Own
@@ -57,7 +79,7 @@ func (s *Store) ShowFirstReview(snap bus.Snapshot, second model.Handoff, own Rep
 	}
 	own.Stm, own.HandoffID, own.Round, own.Epoch, own.Commit = second.Stm, second.ID, second.Round, second.ClaimEpoch, second.BaseCommit
 	if err := s.withStmLock(second.Stm, func() error {
-		rel := path.Join(string(second.Stm), "reports", fmt.Sprintf("%s-r%d-e%d-own.json", second.ID, second.Round, second.ClaimEpoch))
+		rel := ownFindingsPath(second, second.ClaimEpoch)
 		var saved Report
 		if err := s.readJSON(rel, &saved); err == nil {
 			return nil // Keep what was written before the first review was shown.
@@ -69,6 +91,15 @@ func (s *Store) ShowFirstReview(snap bus.Snapshot, second model.Handoff, own Rep
 	view := FirstReviewView{HandoffID: first.ID, Family: *first.ClaimedBy, Verdict: *first.Verdict, Commit: *first.DeliveredCommit, Questions: first.Questions}
 	if r, err := s.MatchAcceptedReport(ReportKey(first, *first.DeliveredCommit)); err == nil {
 		view.Report = &r
+	}
+	for _, q := range second.Questions {
+		saw, err := s.SawFirstReview(second, q.ClaimEpoch)
+		if err != nil {
+			return FirstReviewView{}, err
+		}
+		if saw {
+			view.Earlier = append(view.Earlier, q)
+		}
 	}
 	decisions, err := s.LoadDecisions(second.Stm)
 	if err != nil {

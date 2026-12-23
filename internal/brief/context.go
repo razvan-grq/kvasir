@@ -535,7 +535,7 @@ func (s *Store) openLockFile(rel string) (*os.File, error) {
 }
 
 func (s *Store) ensureStmDirs(stm model.StimulusID) error {
-	for _, sub := range []string{"", "revisions", "briefs", "reports"} {
+	for _, sub := range []string{"", "revisions", "briefs", "reports", "own-findings"} {
 		rel := string(stm)
 		if sub != "" {
 			rel = path.Join(rel, sub)

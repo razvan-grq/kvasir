@@ -318,7 +318,7 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 	b.WriteString(notes)
 	if h.Kind == model.KindTiebreak {
 		fmt.Fprintf(&b, "This is the second review. Do not look for the first one until your own is finished. Then write your findings to a report JSON outside tracked files and run: kvasir context first-review --id %s --actor %s --epoch %d --file <own-review.json>\n", h.ID, family, h.ClaimEpoch)
-		b.WriteString("It saves your findings and then shows the first review and any decision made since. Check each of its findings yourself, and look again wherever you disagree. " +
+		b.WriteString("It saves your findings and then shows the first review, any decision made since, and what an earlier attempt at this review asked after reading it. Check each of its findings yourself, and look again wherever you disagree. " +
 			"The owner acts on your final report, so its findings must be the one complete list of issues from both reviews. " +
 			"Give each an id, summary, expected behavior, reproducer and proposed fix (the fix field). Say in the rationale which review found it, and which findings you dropped and why. " +
 			"If the first review has no report, say under uncertainties that the two could not be reconciled. " +

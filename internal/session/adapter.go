@@ -362,6 +362,10 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	if err != nil {
 		return "", "", err
 	}
+	h, err = a.hideReconciliation(h)
+	if err != nil {
+		return "", "", err
+	}
 	answers := answeredQuestions(snap, h)
 	if h.Kind.IsReview() {
 		rc, err := a.reviewContext(snap, h)
@@ -386,11 +390,34 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	return ctxDir, BuildImplementPrompt(h, family, src, br, append(decisions, answers...), cfg.QuickCmd, ctxDir, wtDir) + a.pausedNote(h), nil
 }
 
+// hideReconciliation drops the questions that second review h asked after it saw the first one.
+// They can quote its verdict, and a new session has to review on its own before it reads them.
+func (a *WorkerAdapter) hideReconciliation(h model.Handoff) (model.Handoff, error) {
+	if h.Kind != model.KindTiebreak {
+		return h, nil
+	}
+	var kept []model.Question
+	for _, q := range h.Questions {
+		saw, err := a.ctxStore.SawFirstReview(h, q.ClaimEpoch)
+		if err != nil {
+			return h, err
+		}
+		if !saw {
+			kept = append(kept, q)
+		}
+	}
+	h.Questions = kept
+	return h, nil
+}
+
 // answeredQuestions returns the answers that h's worker has to follow, in the form of decisions.
 // A reviewer does not get those of the other review, which could give away its findings.
 func answeredQuestions(snap bus.Snapshot, h model.Handoff) []brief.Decision {
 	var out []brief.Decision
 	for _, x := range snap.Handoffs {
+		if x.ID == h.ID {
+			x = h
+		}
 		if x.Stm != h.Stm || (x.ID != h.ID && x.Kind.IsReview() && h.Kind.IsReview()) {
 			continue
 		}

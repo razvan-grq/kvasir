@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -505,7 +506,8 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 		}
 		began := decide("keep the old flag")
 		decide("the first reviewer is right")
-		snap.Handoffs[1].ClaimedAtNs = &began
+		again := decide("it paused and went on")
+		snap.Handoffs[1].FirstClaimedAtNs, snap.Handoffs[1].ClaimedAtNs = &began, &again
 		second := model.Handoff{
 			ID: "H-0003", Stm: "STM-0776", ParentID: snap.Handoffs[1].ParentID, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1, BaseCommit: snap.Handoffs[1].BaseCommit,
 		}
@@ -514,10 +516,43 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertContainsAll(t, "second review", prompt, "Finish the whole review", "keep the old flag", "kvasir context first-review --id H-0003 --actor codex --epoch 1", "proposed fix")
-		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right"} {
+		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right", "it paused and went on"} {
 			if strings.Contains(prompt, leak) {
 				t.Errorf("the prompt gives away the first review: %q", leak)
 			}
 		}
+		requireFreshSecondReview(t, ad, cs, snap, second)
+	}
+}
+
+// requireFreshSecondReview lets the second reviewer ask once before and once after it has seen
+// the first review. Only the first question may reach the prompt of the next claim.
+func requireFreshSecondReview(t *testing.T, ad *WorkerAdapter, cs *brief.Store, snap bus.Snapshot, second model.Handoff) {
+	t.Helper()
+	const early, late = "is empty input valid?", "the first review rejects, do you agree?"
+	next := func(question string) string {
+		second.Questions = append(second.Questions, model.Question{
+			ClaimEpoch: second.ClaimEpoch, Family: "codex", Question: question, Answer: "yes", AnsweredBy: model.ActorHuman,
+		})
+		second.ClaimEpoch++
+		ad.bus.(*fakeBus).snap.Handoffs = append(slices.Clone(snap.Handoffs), second)
+		_, prompt, err := ad.prepareWorkerPrompt(t.Context(), "codex", second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt
+	}
+	assertContainsAll(t, "early question", next(early), early, "stopped to ask a question")
+	if _, err := cs.ShowFirstReview(snap, second, brief.Report{Rationale: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := next(late)
+	assertContainsAll(t, "late question", prompt, early)
+	if strings.Contains(prompt, late) || strings.Contains(prompt, "stopped to ask a question") {
+		t.Errorf("the prompt gives away what followed the first review:\n%s", prompt)
+	}
+	view, err := cs.ShowFirstReview(snap, second, brief.Report{Rationale: "mine again"})
+	if err != nil || len(view.Earlier) != 1 || view.Earlier[0].Question != late {
+		t.Errorf("after the new review: %+v, %v", view.Earlier, err)
 	}
 }

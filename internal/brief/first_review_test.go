@@ -1,6 +1,8 @@
 package brief
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -46,7 +48,21 @@ func TestFirstReviewIsShownForOwnFindings(t *testing.T) {
 		t.Fatalf("with a report: %+v, %v", view, err)
 	}
 	var saved Report
-	if err := s.readJSON("STM-1/reports/T-1-r1-e1-own.json", &saved); err != nil || saved.Rationale != "mine" || !slices.Equal(saved.Findings, own.Findings) {
+	if err := s.readJSON("STM-1/own-findings/T-1-r1-e1.json", &saved); err != nil || saved.Rationale != "mine" || !slices.Equal(saved.Findings, own.Findings) {
 		t.Fatalf("own findings were not kept: %+v, %v", saved, err)
+	}
+
+	// The saved findings are not a second report, so an interrupted review can still continue.
+	final := ReportKey(second, "r2")
+	final.Rationale, final.Results = "both", "red"
+	if _, err := s.PublishReport(final); err != nil {
+		t.Fatal(err)
+	}
+	data, err := s.root.ReadFile(reportRelPath(final))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckContinuationReport(second, "r2", fmt.Sprintf("%x", sha256.Sum256(data))); err != nil {
+		t.Errorf("continuing after the first review was shown: %v", err)
 	}
 }
