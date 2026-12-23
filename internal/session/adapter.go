@@ -372,7 +372,11 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	if err != nil {
 		return "", "", err
 	}
-	return ctxDir, BuildImplementPrompt(h, family, src, br, ctxDir, wtDir), nil
+	decisions, err := a.ctxStore.LoadDecisions(h.Stm)
+	if err != nil {
+		return "", "", err
+	}
+	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, ctxDir, wtDir), nil
 }
 
 // attemptRun is one invocation. The caller sets the fields above attempt.

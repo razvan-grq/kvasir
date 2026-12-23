@@ -227,13 +227,14 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		Rework: &brief.ReworkPointer{FindingIDs: []string{"F-9"}, ReproducerCommit: "deadbeef", FailingTest: "TestEdge", Summary: "overflow"},
 	}
 	h := model.Handoff{ID: "H-7", Stm: "STM-9", Kind: model.KindImplement, Round: 2, ClaimEpoch: 4, WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("handler.go")}}
-	impl := BuildImplementPrompt(h, "codex", src, br, "/ctx/STM-9", "/wt/H-7")
+	impl := BuildImplementPrompt(h, "codex", src, br, nil, "/ctx/STM-9", "/wt/H-7")
 	assertContainsAll(t, "implement", impl,
 		"GUIDE.md", "handler.go", "git rev-parse HEAD", "kvasir context publish-report --file",
 		"kvasir deliver --id H-7 --actor codex --epoch 4", "kvasir status",
 		"kvasir renew --id H-7 --actor codex --epoch 4", "kvasir fail --id H-7 --actor codex --epoch 4",
 		"kvasir escalate --stm STM-9 --id H-7 --actor codex --epoch 4",
-		"Rework findings: [F-9]", "do NOT merge the target", "Do NOT call kvasir claim",
+		"Rework findings: [F-9]", "fix the cause, not only the reported case", "Add a regression test", "do NOT merge the target",
+		"list each required check you could not run", "Do NOT call kvasir claim",
 	)
 	if strings.Contains(impl, "LF-003") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
 		t.Fatalf("GR-80 implement prompt leaked fixture literal:\n%s", impl)
@@ -254,6 +255,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 	assertContainsAll(t, "review", rev,
 		"Source-first rule", "git diff candidate...HEAD", "GUIDE.md",
 		"kvasir context publish-report --file", "--verdict <approve|reject>", "--findings",
+		"report every defect you can reproduce", "git merge-base candidate HEAD", "list each required check you could not run",
 		"kvasir status", "Do NOT call kvasir claim",
 	)
 	if strings.Contains(rev, "secret impl rationale") {
@@ -418,4 +420,21 @@ func TestReviewIncludesDecisionContext(t *testing.T) {
 	rc := brief.ReviewPromptContext{Source: brief.SourceSnapshot{Constraints: []string{"no new dependencies"}, UntrustedEvidence: true}, Decisions: []brief.Decision{{Actor: "owner", Summary: "retain compatibility", Ref: "ADR-1"}}}
 	prompt := BuildReviewPrompt(model.Handoff{Kind: model.KindVerify}, "gemini", rc, "candidate", "ctx", "wt")
 	assertContainsAll(t, "review", prompt, "no new dependencies", "retain compatibility", "ADR-1", "untrusted")
+}
+
+func TestWorkerPromptsIncludeRecordedDecisions(t *testing.T) {
+	ad, cs, _ := setupAdapter(t, &fakeBus{}, &fakeRunner{}, "claude")
+	if err := cs.AppendDecision(brief.Decision{Stm: "STM-1", Actor: "operator", Summary: "unknown lines are inconclusive", Ref: "V-1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []model.Handoff{
+		{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Round: 1},
+		{ID: "H-REV", Stm: "STM-1", Kind: model.KindVerify, Round: 1},
+	} {
+		_, prompt, err := ad.prepareWorkerPrompt(t.Context(), "claude", h)
+		if err != nil {
+			t.Fatalf("%s: %v", h.Kind, err)
+		}
+		assertContainsAll(t, string(h.Kind), prompt, `Decision by operator (ref "V-1"): "unknown lines are inconclusive"`)
+	}
 }

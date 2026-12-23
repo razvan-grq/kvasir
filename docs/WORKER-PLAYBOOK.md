@@ -20,7 +20,7 @@ Context lives under `<primaryRepo>/.kvasir/context/<stm>/` and confers **zero bu
 - `source.json` — provenance, untrusted external text, owner objective, constraints, acceptance cases, skill refs (archived under `revisions/`).
 - `briefs/<handoff>-r<round>.json` — objective revision, assignment, deliverables, and `rework` pointer (finding IDs, reproducer commit, failing test).
 - `reports/<handoff>-r<round>-e<epoch>-<commit>.json` — rationale, tests run, results, uncertainties, and finding notes.
-- `decisions.jsonl` — explicit owner/operator decisions.
+- `decisions.jsonl` — explicit owner/operator decisions. Every implement, verify and tiebreak prompt includes them.
 
 ## 4. Roles & Workflows
 
@@ -42,11 +42,12 @@ Each role runs in a named provider session. The adapter stores the provider's ow
 2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it and the model stays the same):**
    - **Claude Code note:** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
-   - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed `land` the bus pins `base_commit` to the current target. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
+   - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed `land` the bus pins `base_commit` to the current target. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery. Fix the cause of each finding, look for the same fault nearby, and leave a regression test.
    - Run tests, commit on your worktree branch, publish your report keyed by `(handoff, round, epoch, commit)`, then run `kvasir deliver` with explicit `--fidelity` and `--permanence` stating the evidence you actually have. Both flags are required and have no default. To check a specific passing run at delivery, [capture a receipt](../README.md#record-a-check-before-delivery) after committing and include its ID with `--check`.
 3. **Verifier / Tiebreaker (`<family>-<repo>-<stm>-verify-<id>` / `...-tiebreak-<id>`, fresh per review handoff):**
    - **Source-first rule:** Read `source.json`, acceptance cases, review brief, and the delivered git diff **before** reading the implementer's rationale. Initial review prompts intentionally omit implementation rationale.
    - Any test file you add MUST be status `A` (added) under `verify.test_paths` (`KV-17`).
+   - Finish the whole review and report every defect you can reproduce. Do not reject for a problem that is already in the base or comes from your environment, unless the source asks to fix it. List it under `uncertainties`, along with any required check you could not run.
    - Publish your review report with finding IDs, expected behavior, and reproducers, then `kvasir deliver --verdict approve|reject` with explicit `--fidelity` and `--permanence`.
 
 <a id="5-least-privilege-headless-setup--preflight-gr-58"></a>
