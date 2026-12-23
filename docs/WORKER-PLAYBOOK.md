@@ -39,7 +39,7 @@ Each role runs in a named provider session. The adapter stores the provider's ow
    - On `delivered`, `review_settled`, `dlq`, or `failed_land` wakes, **never** call `claim`. Inspect live state (`kvasir status`) and accepted delivery reports, then `delegate` review/tiebreak, `rework` (pointing the brief at rejection findings + reproducer), `land`, or `escalate`.
    - `land` merges the slice onto the current target, runs the checks and publishes the result in one step. If it reports that the target moved during the checks, run it again.
    - A failed `land` leaves the slice `delivered` and records the target commit it was tested on as `failed_land_base`. Never retry it unchanged. Publish a brief with the conflict or check failure and `rework` it, or `escalate` when no rounds are left.
-2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it):**
+2. **Implementer (`<family>-<repo>-<stm>-implement-<id>`, reused across rework where provider supports it and the model stays the same):**
    - **Claude Code note:** Claude Code scopes sessions to the working directory (`cwd`). Because each rework claim uses a new worktree path (`…__e<epoch>`), `claude --resume <id>` there fails with `No conversation found with session ID: <id>` and the adapter rebuilds a fresh session. Implementer session continuity across rework therefore does not hold for Claude; rely on `source.json`, `briefs/<id>-r<round>.json`, and the prior rejection report instead.
    - Read `source.json` and `briefs/<id>-r<round>.json`. Verify `objective_revision` matches `source.json`.
    - Implement strictly within `write_scope`. **On rework**, keep the prior delivery in history. After a failed `land` the bus pins `base_commit` to the current target. If it is absent from your branch, run `git merge --no-edit <base_commit>` with that exact hash before testing. Resolve conflicts only within scope. Check `git diff <base_commit>..HEAD` before delivery.
@@ -78,6 +78,7 @@ wake_tier = 2                        # default tier for this family; default 2
 3 = { model = "opus",   effort = "high" }
 
 [roles.tiers]                        # tier per handoff kind, any family
+rework = 3                           # lowest tier for an implement handoff from round 2 on
 verify = 3
 tiebreak = 3
 
@@ -86,6 +87,8 @@ tier = 1
 ```
 
 After its claim, `kvasir wake-worker` picks the tier in this order: `--tier`, then `capabilities.<capability>.tier`, then `roles.tiers.<kind>`, then the family's `wake_tier`, then `2`. Owner turns have no claim and start at the family's `wake_tier`.
+
+`roles.tiers.rework` lets first attempts run on a cheaper tier. When an implement handoff comes back for round 2 or later, after a rejection or a failed `land`, it runs at least at that tier. It never lowers a tier, and `--tier` still wins. Without it, rework keeps the tier of the first attempt. A wake on a different model starts a new provider session, so the worker relies on the brief and the rejection report. A change of effort alone keeps the session. Leave it unset unless your own rounds show that rework fails on the first tier.
 
 The chosen tier's values go to the CLI: `--model`/`--effort` for `claude` and `agy`, and `--model` plus `--config model_reasoning_effort="…"` for `codex`. A missing tier or field keeps the CLI's default. `--model` and `--effort` on `wake-worker` override one value for every turn of that wake. The worker sees its tier in `KVASIR_TIER`, and the attempt diagnostic records `tier`, `model` and `effort`.
 

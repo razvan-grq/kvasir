@@ -76,14 +76,13 @@ func (a *WorkerAdapter) Continue(ctx context.Context, req ContinuationRequest) e
 	}
 	defer func() { _ = a.registry.ReleaseSlot(slotID) }()
 
-	entry, err := a.acquireContinuation(req, target, slotID)
+	entry, err := a.acquireContinuation(req, target, slotID, a.launchFor(cfg, req.Family, &target.handoff))
 	if err != nil {
 		return err
 	}
 	// The tracked invocation releases the session itself; this covers every
 	// refusal before it and is a no-op (stale token) afterwards.
 	defer func() { _ = a.registry.Release(entry.Key, entry.InvocationID, "") }()
-	entry.Launch = a.launchFor(cfg, req.Family, &target.handoff)
 	return a.launchContinuation(ctx, req, target, entry)
 }
 
@@ -98,7 +97,7 @@ func (a *WorkerAdapter) continuationConfig(ctx context.Context, family model.Fam
 	return cfg, a.preflightLauncher(cfg, family)
 }
 
-func (a *WorkerAdapter) acquireContinuation(req ContinuationRequest, target continuationTarget, slotID string) (Entry, error) {
+func (a *WorkerAdapter) acquireContinuation(req ContinuationRequest, target continuationTarget, slotID string, launch LaunchOptions) (Entry, error) {
 	h := target.handoff
 	role := roleForKind(h.Kind)
 	entry, err := a.registry.acquireIdle(Entry{
@@ -112,6 +111,7 @@ func (a *WorkerAdapter) acquireContinuation(req ContinuationRequest, target cont
 		WorktreeDir: target.dir,
 		Epoch:       h.ClaimEpoch,
 		SlotID:      slotID,
+		Launch:      launch,
 	})
 	if err != nil {
 		return Entry{}, err

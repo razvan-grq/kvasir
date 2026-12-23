@@ -969,10 +969,15 @@ func TestLaunchForTierPrecedence(t *testing.T) {
 				"3": {Model: "big", Effort: "high"},
 			}},
 		},
-		Roles:        model.RolesConfig{Tiers: model.KindTiers{Verify: model.Tier3}},
-		Capabilities: map[model.Capability]model.CapabilityConfig{"logs": {Tier: model.Tier1}, "core": {}},
+		Roles: model.RolesConfig{Tiers: model.KindTiers{Verify: model.Tier3, Rework: model.Tier2}},
+		Capabilities: map[model.Capability]model.CapabilityConfig{
+			"logs": {Tier: model.Tier1}, "core": {}, "locks": {Tier: model.Tier3},
+		},
 	}
-	impl := &model.Handoff{Kind: model.KindImplement, Capability: "core"}
+	rework := func(c model.Capability) *model.Handoff {
+		return &model.Handoff{Kind: model.KindImplement, Capability: c, Round: 2}
+	}
+	impl := &model.Handoff{Kind: model.KindImplement, Capability: "core", Round: 1}
 	verify := &model.Handoff{Kind: model.KindVerify, Capability: "core"}
 	logsVerify := &model.Handoff{Kind: model.KindVerify, Capability: "logs"}
 	cases := []struct {
@@ -986,6 +991,11 @@ func TestLaunchForTierPrecedence(t *testing.T) {
 		{"roles.tiers.verify", LaunchOptions{}, verify, LaunchOptions{Tier: 3, Model: "big", Effort: "high"}},
 		{"capability beats kind", LaunchOptions{}, logsVerify, LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
 		{"--tier beats capability", LaunchOptions{Tier: 2}, logsVerify, LaunchOptions{Tier: 2, Model: "mid"}},
+		{"rework raises wake_tier", LaunchOptions{}, rework("core"), LaunchOptions{Tier: 2, Model: "mid"}},
+		{"rework raises a low capability", LaunchOptions{}, rework("logs"), LaunchOptions{Tier: 2, Model: "mid"}},
+		{"rework never lowers a tier", LaunchOptions{}, rework("locks"), LaunchOptions{Tier: 3, Model: "big", Effort: "high"}},
+		{"--tier beats rework", LaunchOptions{Tier: 1}, rework("core"), LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
+		{"round 2 review keeps its tier", LaunchOptions{}, &model.Handoff{Kind: model.KindVerify, Capability: "logs", Round: 2}, LaunchOptions{Tier: 1, Model: "small", Effort: "low"}},
 		{"--effort overrides one value", LaunchOptions{Effort: "max"}, verify, LaunchOptions{Tier: 3, Model: "big", Effort: "max"}},
 	}
 	for _, tc := range cases {

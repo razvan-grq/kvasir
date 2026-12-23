@@ -61,19 +61,22 @@ func TestDecodeConfigRejectsBadTiers(t *testing.T) {
 }
 
 func TestDecodeConfigCapabilityAndKindTiers(t *testing.T) {
-	doc := withClaudeTiers(t, "", "") + "\n[roles.tiers]\nverify = 3\n\n[capabilities.logs]\ntier = 1\n"
+	doc := withClaudeTiers(t, "", "") + "\n[roles.tiers]\nverify = 3\nrework = 3\n\n[capabilities.logs]\ntier = 1\n"
 	cfg, err := worktree.DecodeConfig(doc, "main")
 	if err != nil {
 		t.Fatalf("valid kind and capability tiers rejected: %v", err)
 	}
-	if got := cfg.WorkTier("claude", "core", model.KindVerify); got != model.Tier3 {
+	if got := cfg.WorkTier("claude", &model.Handoff{Capability: "core", Kind: model.KindVerify}); got != model.Tier3 {
 		t.Fatalf("verify tier = %d, want 3", got)
 	}
-	if got := cfg.WorkTier("claude", "logs", model.KindVerify); got != model.Tier1 {
+	if got := cfg.WorkTier("claude", &model.Handoff{Capability: "logs", Kind: model.KindVerify}); got != model.Tier1 {
 		t.Fatalf("logs verify tier = %d, want capability tier 1", got)
 	}
-	if got := cfg.WorkTier("claude", "core", model.KindImplement); got != model.DefaultWakeTier {
+	if got := cfg.WorkTier("claude", &model.Handoff{Capability: "core", Kind: model.KindImplement, Round: 1}); got != model.DefaultWakeTier {
 		t.Fatalf("implement tier = %d, want default 2", got)
+	}
+	if got := cfg.WorkTier("claude", &model.Handoff{Capability: "core", Kind: model.KindImplement, Round: 2}); got != model.Tier3 {
+		t.Fatalf("rework tier = %d, want 3", got)
 	}
 	// A capability that sets only tier still inherits [roles] rankings.
 	if got := cfg.Ranked("logs", model.KindImplement); len(got) == 0 {
@@ -81,6 +84,7 @@ func TestDecodeConfigCapabilityAndKindTiers(t *testing.T) {
 	}
 	for name, bad := range map[string]string{
 		"kind tier out of range":       withClaudeTiers(t, "", "") + "\n[roles.tiers]\nverify = 0\ntiebreak = 7\n",
+		"rework tier out of range":     withClaudeTiers(t, "", "") + "\n[roles.tiers]\nrework = 4\n",
 		"capability tier out of range": withClaudeTiers(t, "", "") + "\n[capabilities.logs]\ntier = -1\n",
 	} {
 		if _, err := worktree.DecodeConfig(bad, "main"); err == nil {

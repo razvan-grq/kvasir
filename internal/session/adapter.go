@@ -62,10 +62,7 @@ func (a *WorkerAdapter) SetLaunchOverride(o LaunchOptions) { a.override = o }
 // launchFor resolves the tier for family's turn on h (nil for owner turns) and its
 // model and effort, applying the adapter's override.
 func (a *WorkerAdapter) launchFor(cfg model.Config, family model.FamilyID, h *model.Handoff) LaunchOptions {
-	tier := cfg.WorkTier(family, "", "")
-	if h != nil {
-		tier = cfg.WorkTier(family, h.Capability, h.Kind)
-	}
+	tier := cfg.WorkTier(family, h)
 	if t := model.Tier(a.override.Tier); t.Valid() {
 		tier = t
 	}
@@ -161,11 +158,11 @@ func (a *WorkerAdapter) handleOwnerWake(ctx context.Context, ev watch.WakeEvent)
 		Stm:         ev.Stm,
 		WorktreeDir: a.primaryRepo,
 		SlotID:      slotID,
+		Launch:      a.launchFor(cfg, ev.Family, nil),
 	})
 	if err != nil {
 		return err
 	}
-	entry.Launch = a.launchFor(cfg, ev.Family, nil)
 	// Recheck live bus state after acquiring slot and session lock.
 	freshSnap, err := a.bus.Status(ctx)
 	if err != nil {
@@ -291,13 +288,13 @@ func (a *WorkerAdapter) runAssigned(ctx context.Context, family model.FamilyID, 
 		WorktreeDir: wtDir,
 		Epoch:       h.ClaimEpoch,
 		SlotID:      slotID,
+		Launch:      launch,
 	})
 	if err != nil {
 		// Never queue a claimed task behind a busy session.
 		releaseClaim("session busy")
 		return err
 	}
-	entry.Launch = launch
 	_ = a.registry.BindWorktree(entry.Key, entry.InvocationID, wtDir, h.ClaimEpoch)
 	ev := watch.WakeEvent{
 		Type: watch.WakeReady, Family: family, Stm: h.Stm, HandoffID: h.ID,

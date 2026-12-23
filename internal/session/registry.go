@@ -74,8 +74,18 @@ type Entry struct {
 	ChildPID          int              `json:"child_pid,omitzero"`
 	ActiveStartedNs   int64            `json:"active_started_ns,omitzero"`
 	UpdatedAtNs       int64            `json:"updated_at_ns"`
-	// Launch is the tier, model and effort resolved for this wake. It is not persisted.
-	Launch LaunchOptions `json:"-"`
+	// Launch is the tier, model and effort requested for the latest wake.
+	Launch LaunchOptions `json:"launch,omitzero"`
+}
+
+// resumableID returns the stored provider session if a wake launched with next may resume it.
+// A wake on another model starts a new session. An entry without a tier was stored before
+// launches were recorded, so its session is kept.
+func (e Entry) resumableID(next LaunchOptions) string {
+	if e.Launch.Tier != 0 && e.Launch.Model != next.Model {
+		return ""
+	}
+	return e.ProviderSessionID
 }
 
 // CapacitySlot tracks one live execution slot shared across all wake-worker processes.
@@ -435,7 +445,7 @@ func (r *Registry) Acquire(meta Entry) (Entry, error) {
 		}
 		now := time.Now().UTC().UnixNano()
 		if exists {
-			meta.ProviderSessionID = cur.ProviderSessionID
+			meta.ProviderSessionID = cur.resumableID(meta.Launch)
 		}
 		meta.RepoPath = r.repoPath
 		meta.InvocationID = tok

@@ -275,7 +275,7 @@ func (r *Registry) acquireIdle(meta Entry) (Entry, error) {
 			if err := r.admitContinuation(cur, meta.Provider); err != nil {
 				return err
 			}
-			meta.ProviderSessionID = cur.ProviderSessionID
+			meta.ProviderSessionID = cur.resumableID(meta.Launch)
 		}
 		now := time.Now().UTC().UnixNano()
 		meta.RepoPath = r.repoPath

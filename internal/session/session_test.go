@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -242,6 +243,45 @@ func TestWakeForAClaimsBAndOwnerNeverClaimsAndReleaseOnFailure(t *testing.T) {
 	}
 	if fb.claims != claimsBefore {
 		t.Fatalf("owner wake must never call Claim (before=%d after=%d)", claimsBefore, fb.claims)
+	}
+}
+
+func TestReworkTierStartsNewSessionThenResumesIt(t *testing.T) {
+	fb := &fakeBus{
+		cfg: model.Config{
+			Families: map[model.FamilyID]model.FamilyConfig{"codex": {MaxWIP: 1, Tiers: map[string]model.TierConfig{
+				"2": {Model: "mid"}, "3": {Model: "big"},
+			}}},
+			Roles: model.RolesConfig{Tiers: model.KindTiers{Implement: model.Tier2, Rework: model.Tier3}},
+		},
+		snap: bus.Snapshot{Stimuli: []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}}},
+	}
+	fr := &fakeRunner{}
+	ad, cs, _ := setupAdapter(t, fb, fr, "codex")
+	for i, want := range []struct{ model, resumed string }{
+		{"mid", ""},
+		{"big", ""},
+		{"big", "thread-2"},
+	} {
+		round := i + 1
+		if round > 1 {
+			if _, err := cs.PublishBrief(brief.Brief{Stm: "STM-1", HandoffID: "H-A", Round: round, ObjectiveRevision: 1, Kind: model.KindImplement, Assignment: "rework"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h := model.Handoff{ID: "H-A", Stm: "STM-1", Kind: model.KindImplement, Capability: "core", Round: round, ClaimEpoch: model.ClaimEpoch(round), Status: model.HandoffDelivered}
+		fb.claimRet, fb.snap.Handoffs = h, []model.Handoff{h}
+		fr.results = []ExecResult{{Started: true, Stdout: fmt.Appendf(nil, `{"thread_id":"thread-%d"}`, round)}}
+		if err := ad.HandleWake(t.Context(), watch.WakeEvent{Type: watch.WakeReady, Family: "codex", Stm: "STM-1"}); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		args := fr.calls[i].args
+		if !containsInOrder(args, []string{"--model", want.model}) {
+			t.Errorf("round %d: want model %s, got %v", round, want.model, args)
+		}
+		if slices.Contains(args, "resume") != (want.resumed != "") || (want.resumed != "" && !slices.Contains(args, want.resumed)) {
+			t.Errorf("round %d: want resumed session %q, got %v", round, want.resumed, args)
+		}
 	}
 }
 

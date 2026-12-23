@@ -136,8 +136,10 @@ type RolesConfig struct {
 }
 
 // KindTiers maps handoff kinds to tiers ([roles.tiers]); TierUnset means no preference.
+// Rework is the lowest tier an implement handoff runs at from round 2 on.
 type KindTiers struct {
 	Implement Tier `json:"implement,omitzero" toml:"implement"`
+	Rework    Tier `json:"rework,omitzero" toml:"rework"`
 	Verify    Tier `json:"verify,omitzero" toml:"verify"`
 	Tiebreak  Tier `json:"tiebreak,omitzero" toml:"tiebreak"`
 }
@@ -160,7 +162,7 @@ func (k KindTiers) validate() error {
 	for _, kt := range []struct {
 		name string
 		t    Tier
-	}{{"implement", k.Implement}, {"verify", k.Verify}, {"tiebreak", k.Tiebreak}} {
+	}{{"implement", k.Implement}, {"rework", k.Rework}, {"verify", k.Verify}, {"tiebreak", k.Tiebreak}} {
 		if kt.t != TierUnset && !kt.t.Valid() {
 			return fmt.Errorf("roles.tiers.%s must be 1, 2 or 3 (got %d)", kt.name, kt.t)
 		}
@@ -295,17 +297,20 @@ func (c Config) EffectiveVerifyMinEvidence() Evidence {
 	return DefaultVerifyEvidenceFloor
 }
 
-// WorkTier resolves the tier family uses for a handoff of (capability, kind):
-// capabilities.<capability>.tier, else roles.tiers.<kind>, else the family's wake_tier, else 2.
-// Owner turns pass an empty capability and kind and get the family's wake tier.
-func (c Config) WorkTier(family FamilyID, capability Capability, kind HandoffKind) Tier {
-	if t := c.Capabilities[capability].Tier; capability != "" && t.Valid() {
-		return t
+// WorkTier resolves the tier family uses for h: capabilities.<capability>.tier, else
+// roles.tiers.<kind>, else the family's wake_tier, else 2. An implement handoff in round 2
+// or later is raised to roles.tiers.rework if that is higher.
+// Owner turns pass nil and get the family's wake tier.
+func (c Config) WorkTier(family FamilyID, h *Handoff) Tier {
+	wake := c.Families[family].EffectiveWakeTier()
+	if h == nil {
+		return wake
 	}
-	if t := c.Roles.Tiers.ForKind(kind); t.Valid() {
-		return t
+	tier := cmp.Or(c.Capabilities[h.Capability].Tier, c.Roles.Tiers.ForKind(h.Kind), wake)
+	if h.Kind == KindImplement && h.Round > 1 {
+		tier = max(tier, c.Roles.Tiers.Rework)
 	}
-	return c.Families[family].EffectiveWakeTier()
+	return tier
 }
 
 // Ranked resolves ranked(capability, kind) per KV-06, returning a defensive copy.
