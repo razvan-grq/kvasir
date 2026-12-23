@@ -125,6 +125,8 @@ The receipt under `.kvasir/evidence/` records the commit, claim, times, outcome,
 
 Add `--check "$check_id"` to your normal `kvasir deliver` command to require a passing receipt for that exact claim and commit. You still supply the evidence levels and any verdict. The option checks the local receipt at delivery time. It does not change the bus record, judge whether the test is adequate or protect against a writer who can alter local files.
 
+To run the same quick check before every implementation delivery, set [`quick_cmd`](docs/WORKER-PLAYBOOK.md#quick-check-before-a-review) in `kvasir.toml`.
+
 ## Continue an interrupted claim
 
 First inspect `kvasir status`, `kvasir session list` and `kvasir --json usage --stm STM-1`. Confirm that the original worker has stopped and the same family still holds an unexpired claim. Find the Kvasir invocation ID of the last started attempt that ended with `incomplete_claimed` or `provider_error`. Check the full commit at the clean claim HEAD and the SHA-256 of the original report bytes under `.kvasir/context/STM-1/reports/`.

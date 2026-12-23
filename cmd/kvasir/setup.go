@@ -115,7 +115,7 @@ func (c setupChecks) launchers(repo string, cfg model.Config) {
 	for _, cmd := range []struct {
 		name string
 		argv []string
-	}{{"integration_cmd", cfg.IntegrationCmd}, {"notify_cmd", cfg.NotifyCmd}} {
+	}{{"integration_cmd", cfg.IntegrationCmd}, {"quick_cmd", cfg.QuickCmd}, {"notify_cmd", cfg.NotifyCmd}} {
 		if len(cmd.argv) == 0 {
 			continue
 		}

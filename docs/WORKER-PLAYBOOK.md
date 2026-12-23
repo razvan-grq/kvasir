@@ -163,6 +163,21 @@ Adapter-owned, redacted, bounded diagnostics are stored under `<primaryRepo>/.kv
   No re-delivery or bus edits are required.
 - **Concurrency caveat:** `git update-ref` CAS checks the target commit SHA only—it does not lock worktree checkout membership against an independent concurrent `git checkout <target_branch>` started between the worktree check and ref update. Avoid attaching `target_branch` in external shells while `kvasir land` is running.
 
+### Quick check before a review
+
+`quick_cmd` in `kvasir.toml` is an optional command, for example lint plus the fastest tests:
+
+```toml
+quick_cmd = ["sh", "-c", "go vet ./... && go test -short ./..."]
+```
+
+`kvasir deliver` runs it in the claim worktree before it accepts an implementation. If it fails, the delivery is refused with `QUICK_CHECK_FAILED`, the claim stays with the worker, and no review starts. Reviews do not run it. The command comes from the target branch, so a slice cannot change its own check.
+
+- Keep it under two minutes. It runs inside the worker's `deliver` call, so the time limit of the worker's shell and the claim's lease both apply. `integration_timeout_s` is the upper limit.
+- The claim worktree must be clean and at the delivered commit. Keep build output ignored or outside the worktree.
+- It does not replace `integration_cmd`, which still runs in full at `land`.
+- It is a CLI check outside the frozen `KV-06` field list. The bus does not record it.
+
 ### Slow checks and containers
 
 `land` runs `integration_cmd` inside the owner's turn, one stimulus at a time. Before a round in a repository whose checks take minutes or start containers:

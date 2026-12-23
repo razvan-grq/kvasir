@@ -186,6 +186,9 @@ func cmdDeliver(ctx context.Context, opts globalOpts, args []string) int {
 	if check != nil && !checkDelivery(ctx, opts.repo, *check, b, ga, req) {
 		return claimConflict(p, "a matching passed receipt and clean commit are required for --check")
 	}
+	if err := quickCheck(ctx, b, ga, req); err != nil {
+		return p.fail(err, "Fix what the check reports, commit it, and deliver the new commit from a clean claim worktree.")
+	}
 	h, err := b.Deliver(ctx, req)
 	if err != nil {
 		return p.fail(err, "")

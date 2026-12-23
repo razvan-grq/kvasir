@@ -228,14 +228,14 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		Rework: &brief.ReworkPointer{FindingIDs: []string{"F-9"}, ReproducerCommit: "deadbeef", FailingTest: "TestEdge", Summary: "overflow"},
 	}
 	h := model.Handoff{ID: "H-7", Stm: "STM-9", Kind: model.KindImplement, Round: 2, ClaimEpoch: 4, WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("handler.go")}}
-	impl := BuildImplementPrompt(h, "codex", src, br, nil, "/ctx/STM-9", "/wt/H-7")
+	impl := BuildImplementPrompt(h, "codex", src, br, nil, []string{"make", "quick"}, "/ctx/STM-9", "/wt/H-7")
 	assertContainsAll(t, "implement", impl,
 		"GUIDE.md", "handler.go", "git rev-parse HEAD", "kvasir context publish-report --file",
 		"kvasir deliver --id H-7 --actor codex --epoch 4", "kvasir status",
 		"kvasir renew --id H-7 --actor codex --epoch 4", "kvasir fail --id H-7 --actor codex --epoch 4",
 		"kvasir escalate --stm STM-9 --id H-7 --actor codex --epoch 4",
 		"Rework findings: [F-9]", "fix the cause, not only the reported case", "Add a regression test", "do NOT merge the target",
-		"list each required check you could not run", "Do NOT call kvasir claim",
+		"list each required check you could not run", `deliver runs ["make" "quick"]`, "Do NOT call kvasir claim",
 	)
 	if strings.Contains(impl, "LF-003") || strings.Contains(impl, "clamp.go") || strings.Contains(impl, "ClampPercent") {
 		t.Fatalf("GR-80 implement prompt leaked fixture literal:\n%s", impl)

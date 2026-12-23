@@ -266,9 +266,13 @@ func (l LimitsConfig) allPositive() bool {
 
 // Config models kvasir.toml after KV-06 parsing and validation.
 // Note: holdout_cmd MUST NEVER appear in Config / kvasir.toml (KV-06).
+//
+// QuickCmd is an optional check that the CLI runs before it delivers an implementation.
+// It is outside the KV-06 field list, and the bus does not know about it.
 type Config struct {
 	TargetBranch      string                          `json:"target_branch" toml:"target_branch"`
 	IntegrationCmd    []string                        `json:"integration_cmd" toml:"integration_cmd"`
+	QuickCmd          []string                        `json:"quick_cmd,omitzero" toml:"quick_cmd"`
 	NotifyCmd         []string                        `json:"notify_cmd,omitzero" toml:"notify_cmd"`
 	RiskPaths         []ScopeEntry                    `json:"risk_paths" toml:"risk_paths"`
 	RiskMinEvidence   *Evidence                       `json:"risk_min_evidence,omitzero" toml:"risk_min_evidence"`
@@ -363,6 +367,9 @@ func (c Config) validateCoreFields(expectedTargetBranch string) error {
 	}
 	if len(c.IntegrationCmd) == 0 || c.IntegrationCmd[0] == "" {
 		return errors.New("integration_cmd must be non-empty")
+	}
+	if len(c.QuickCmd) > 0 && c.QuickCmd[0] == "" {
+		return errors.New("quick_cmd[0] must not be empty when quick_cmd is set")
 	}
 	if len(c.NotifyCmd) > 0 && c.NotifyCmd[0] == "" {
 		return errors.New("notify_cmd[0] must not be empty when notify_cmd is set")

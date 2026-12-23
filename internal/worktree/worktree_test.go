@@ -103,6 +103,10 @@ func TestDecodeConfigGuards(t *testing.T) {
 		t.Fatal("expected holdout_cmd in kvasir.toml to be rejected")
 	}
 
+	if _, err := worktree.DecodeConfig("quick_cmd = [\"\"]\n"+base, "main"); err == nil {
+		t.Fatal("expected a quick_cmd without a program to be rejected")
+	}
+
 	// KV-06: explicitly empty capability role override MUST be rejected.
 	emptyOv := base + "\n[capabilities.core]\nverify = []\n"
 	if _, err := worktree.DecodeConfig(emptyOv, "main"); err == nil {

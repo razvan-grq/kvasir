@@ -354,11 +354,11 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 		return "", "", err
 	}
 	wtDir := worktreeDir(a.primaryRepo, h.Stm, h.ID, h.ClaimEpoch)
+	cfg, err := a.bus.LoadConfig(ctx)
+	if err != nil {
+		return "", "", err
+	}
 	if h.Kind.IsReview() {
-		cfg, err := a.bus.LoadConfig(ctx)
-		if err != nil {
-			return "", "", err
-		}
 		rc, err := a.ctxStore.BuildReviewPromptContext(h.Stm, h.ID, h.Round, h.BaseCommit)
 		if err != nil {
 			return "", "", err
@@ -377,7 +377,7 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 	if err != nil {
 		return "", "", err
 	}
-	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, ctxDir, wtDir), nil
+	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, cfg.QuickCmd, ctxDir, wtDir), nil
 }
 
 // testChangesNote tells the reviewer which existing tests the delivery touched. A failed
