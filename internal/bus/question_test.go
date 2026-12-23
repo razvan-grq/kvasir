@@ -43,7 +43,10 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 	mustOK(nil, err)
 	h, err := b.Claim(ctx, "gemini")
 	mustOK(h, err)
-	began := *h.ClaimedAtNs
+	began := h.FirstClaimedSeq
+	if began == 0 {
+		t.Fatal("the first claim is not recorded")
+	}
 	h, err = ask(2, "which?")
 	refused("a question for a claim that does not exist", h, err)
 	h, err = b.Renew(ctx, "H-1", "gemini", 1)
@@ -79,7 +82,7 @@ func TestQuestionPausesHandoffUntilAnswered(t *testing.T) {
 		h, err = b.Claim(ctx, "gemini")
 		mustOK(h, err)
 		want := model.Question{ClaimEpoch: n, Family: "gemini", Tier: 1, Question: "json or toml?", Answer: "json", AnsweredBy: model.ActorHuman}
-		if h.ClaimEpoch != n+1 || h.ReofferCount != 0 || len(h.TriedFamilies) != 0 || h.Questions[n-1] != want || *h.FirstClaimedAtNs != began {
+		if h.ClaimEpoch != n+1 || h.ReofferCount != 0 || len(h.TriedFamilies) != 0 || h.Questions[n-1] != want || h.FirstClaimedSeq != began {
 			t.Fatalf("after answer %d: %+v", n, h)
 		}
 	}

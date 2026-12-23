@@ -111,7 +111,7 @@ func cmdContext(ctx context.Context, opts globalOpts, args []string) int {
 	case "first-review":
 		return ctxFirstReview(ctx, opts, p, cs, args[1:])
 	case "decision":
-		return ctxDecision(opts, p, cs, args[1:])
+		return ctxDecision(ctx, opts, p, cs, args[1:])
 	case "check":
 		return ctxCheck(opts, p, cs, args[1:])
 	case "match-report":
@@ -223,7 +223,7 @@ func ctxFirstReview(ctx context.Context, opts globalOpts, p printer, cs *brief.S
 	return p.ok(view, "saved your own findings; first review:\n"+string(text), "")
 }
 
-func ctxDecision(opts globalOpts, p printer, cs *brief.Store, args []string) int {
+func ctxDecision(ctx context.Context, opts globalOpts, p printer, cs *brief.Store, args []string) int {
 	var stm, actor, summary, ref string
 	if !parseSubFlags(opts, "context decision", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&stm, "stm", "", "stimulus ID")
@@ -233,7 +233,16 @@ func ctxDecision(opts globalOpts, p printer, cs *brief.Store, args []string) int
 	}) {
 		return bus.ExitUsage
 	}
-	d := brief.Decision{Stm: model.StimulusID(stm), Actor: model.Actor(actor), Summary: summary, Ref: ref}
+	b, _, err := openBus(opts)
+	if err != nil {
+		return p.fail(err, "Run from primary repo or set KVASIR_REPO.")
+	}
+	defer func() { _ = b.Close() }()
+	snap, err := b.Status(ctx)
+	if err != nil {
+		return p.fail(err, "")
+	}
+	d := brief.Decision{Stm: model.StimulusID(stm), Actor: model.Actor(actor), Summary: summary, Ref: ref, BusSeq: snap.Bus.Seq}
 	if err := cs.AppendDecision(d); err != nil {
 		return p.usageErr(err.Error(), "")
 	}

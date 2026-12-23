@@ -498,16 +498,20 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		decide := func(summary string) int64 {
-			if err := cs.AppendDecision(brief.Decision{Stm: "STM-0776", Actor: "gemini", Summary: summary}); err != nil {
+		// The first review was claimed at event 5. Its claim time is far ahead, as after a clock
+		// that went back, and must not matter.
+		snap.Handoffs[1].FirstClaimedSeq, snap.Handoffs[1].ClaimedAtNs = 5, new(time.Now().Add(time.Hour).UnixNano())
+		for _, d := range []brief.Decision{
+			{BusSeq: 4, Summary: "keep the old flag"},
+			{BusSeq: 5, Summary: "the first reviewer is right"},
+			{BusSeq: 9, Summary: "it paused and went on"},
+			{Summary: "recorded without an order"},
+		} {
+			d.Stm, d.Actor = "STM-0776", "gemini"
+			if err := cs.AppendDecision(d); err != nil {
 				t.Fatal(err)
 			}
-			return time.Now().UnixNano()
 		}
-		began := decide("keep the old flag")
-		decide("the first reviewer is right")
-		again := decide("it paused and went on")
-		snap.Handoffs[1].FirstClaimedAtNs, snap.Handoffs[1].ClaimedAtNs = &began, &again
 		second := model.Handoff{
 			ID: "H-0003", Stm: "STM-0776", ParentID: snap.Handoffs[1].ParentID, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1, BaseCommit: snap.Handoffs[1].BaseCommit,
 		}
@@ -516,7 +520,7 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertContainsAll(t, "second review", prompt, "Finish the whole review", "keep the old flag", "kvasir context first-review --id H-0003 --actor codex --epoch 1", "proposed fix")
-		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right", "it paused and went on"} {
+		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right", "it paused and went on", "recorded without an order"} {
 			if strings.Contains(prompt, leak) {
 				t.Errorf("the prompt gives away the first review: %q", leak)
 			}

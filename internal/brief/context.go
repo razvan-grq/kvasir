@@ -98,6 +98,7 @@ type Decision struct {
 	Summary    string           `json:"summary"`
 	Ref        string           `json:"ref,omitzero"`
 	RecordedAt int64            `json:"recorded_at_ns"`
+	BusSeq     model.Seq        `json:"bus_seq,omitzero"` // last bus event when it was recorded
 }
 
 // ReviewPromptContext intentionally omits implementation rationale so reviewers and

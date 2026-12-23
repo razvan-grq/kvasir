@@ -189,6 +189,10 @@ func TestCLIContextSurvivesDoctorAndPrune(t *testing.T) {
 	assertJSONOK(t, mustRunOK(t, base, "context", "publish-source", "--file", srcFile))
 	assertJSONOK(t, mustRunOK(t, base, "context", "publish-brief", "--file", brFile))
 	assertJSONOK(t, mustRunOK(t, base, "context", "check", "--stm", "STM-CTX", "--id", "H-CTX", "--round", "1"))
+	// The order of decisions and claims decides what a second reviewer may see.
+	if out := mustRunOK(t, base, "context", "decision", "--stm", "STM-CTX", "--actor", "claude", "--summary", "keep it"); !strings.Contains(out, `"bus_seq":1`) {
+		t.Fatalf("decision without the last bus event: %s", out)
+	}
 	assertJSONOK(t, mustRunOK(t, base, "doctor"))
 	assertJSONOK(t, mustRunOK(t, base, "prune"))
 	assertJSONOK(t, mustRunOK(t, base, "session", "list"))

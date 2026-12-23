@@ -28,7 +28,7 @@ func FirstReview(snap bus.Snapshot, second model.Handoff) (model.Handoff, error)
 		h := snap.Handoffs[i]
 		if h.Kind == model.KindVerify && h.Status == model.HandoffSettled && h.ParentID != nil && second.ParentID != nil &&
 			*h.ParentID == *second.ParentID && h.BaseCommit == second.BaseCommit && h.Round == second.Round &&
-			h.ClaimedBy != nil && h.ClaimedAtNs != nil && h.Verdict != nil && h.DeliveredCommit != nil {
+			h.ClaimedBy != nil && h.Verdict != nil && h.DeliveredCommit != nil {
 			return h, nil
 		}
 	}
@@ -36,14 +36,12 @@ func FirstReview(snap bus.Snapshot, second model.Handoff) (model.Handoff, error)
 }
 
 // SplitDecisions separates the decisions made before the first review began from later ones.
-// A review that paused or was reoffered began with its first claim, not with its last one.
+// A review that paused or was reoffered began with its first claim, not with its last one. The
+// order comes from bus events, since clocks can go back. Without that order, a decision counts
+// as later, which only delays when the second reviewer sees it.
 func SplitDecisions(all []Decision, first model.Handoff) (before, since []Decision) {
-	began := *first.ClaimedAtNs
-	if first.FirstClaimedAtNs != nil {
-		began = *first.FirstClaimedAtNs
-	}
 	for _, d := range all {
-		if d.RecordedAt < began {
+		if d.BusSeq != 0 && d.BusSeq < first.FirstClaimedSeq {
 			before = append(before, d)
 		} else {
 			since = append(since, d)
