@@ -21,13 +21,7 @@ func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	cfgPath := filepath.Join(repo, "kvasir.toml")
 	cfgBytes, _ := os.ReadFile(cfgPath)
-	updated := strings.Replace(string(cfgBytes), "threshold = 100", "threshold = 0", 1)
-	if !strings.Contains(updated, "threshold = 0") {
-		updated = strings.Replace(string(cfgBytes), "threshold = 40", "threshold = 0", 1)
-	}
-	if !strings.Contains(updated, "threshold = 0") {
-		updated = strings.Replace(string(cfgBytes), "threshold = 50", "threshold = 0", 1)
-	}
+	updated := strings.Replace(string(cfgBytes), "max_unverified_files = 8", "max_unverified_files = 0", 1)
 	_ = os.WriteFile(cfgPath, []byte(updated), 0o644)
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
 	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0776", "--actor", "gemini")

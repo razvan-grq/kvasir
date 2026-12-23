@@ -104,8 +104,7 @@ func openProbeBus(t *testing.T) (*Bus, *probeClock, *probeGit) {
 			BaseBackoffS: 5, WakeGraceS: 10, IntegrationTimeoutS: 30, DrainTriggerReoffers: 6,
 		},
 		Gate: model.GateConfig{
-			LeakNum: 1, LeakDen: 2, Threshold: 40, MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
-			Weights: model.SeverityWeights{Low: 10, Medium: 40, High: 100},
+			MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
 		},
 		Families: map[model.FamilyID]model.FamilyConfig{
 			"claude": {MaxWIP: 2, WakeCmd: []string{"c"}},

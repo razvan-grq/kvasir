@@ -103,6 +103,12 @@ func TestDecodeConfigGuards(t *testing.T) {
 		t.Fatal("expected holdout_cmd in kvasir.toml to be rejected")
 	}
 
+	// An old threshold = 0 required a review for every delivery, so it must not be ignored.
+	old := strings.Replace(base, "[gate]\n", "[gate]\nthreshold = 0\n", 1)
+	if _, err := worktree.DecodeConfig(old, "main"); err == nil || !strings.Contains(err.Error(), "max_unverified_files = 0") {
+		t.Fatalf("gate.threshold: got %v, want an error naming its replacement", err)
+	}
+
 	if _, err := worktree.DecodeConfig("quick_cmd = [\"\"]\n"+base, "main"); err == nil {
 		t.Fatal("expected a quick_cmd without a program to be rejected")
 	}

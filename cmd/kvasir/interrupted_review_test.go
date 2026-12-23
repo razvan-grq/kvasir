@@ -193,7 +193,7 @@ func writeT1RecoveryConfig(t *testing.T, fx t1Fixture) {
 	cfg := worktree.DefaultStarterConfigTOML("main")
 	cfg = strings.Replace(cfg, `integration_cmd = ["go", "test", "./..."]`, `integration_cmd = ["go", "test", "-count=1", "./..."]`, 1)
 	cfg = strings.Replace(cfg, `verify_min_evidence = { fidelity = "read", permanence = "none" }`, `verify_min_evidence = { fidelity = "reproduced", permanence = "automated" }`, 1)
-	cfg = strings.Replace(cfg, "threshold = 40", "threshold = 0", 1)
+	cfg = strings.Replace(cfg, "max_unverified_files = 8", "max_unverified_files = 0", 1)
 	cfg = strings.Replace(cfg, "wake_grace_s = 15", "wake_grace_s = 1", 1)
 	// Owner actions are driven explicitly by the test; keep claude's wake_cmd read-only so
 	// running the real CLI watcher never invokes a provider stub for the delivered parent.

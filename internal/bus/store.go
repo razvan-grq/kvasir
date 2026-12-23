@@ -58,9 +58,6 @@ func (t *txnRecord) putJSON(relPath string, v any) error {
 }
 
 func (t *txnRecord) putBus(b model.Bus) error {
-	if b.Gates == nil {
-		b.Gates = make(map[model.Capability]model.GateState)
-	}
 	return t.putJSON(busFileName, b)
 }
 
@@ -266,16 +263,10 @@ func (s *store) loadBus() (model.Bus, error) {
 	if err := s.readJSON(busFileName, &b); err != nil {
 		return model.Bus{}, err
 	}
-	if b.Gates == nil {
-		b.Gates = make(map[model.Capability]model.GateState)
-	}
 	return b, nil
 }
 
 func (s *store) saveBus(b model.Bus) error {
-	if b.Gates == nil {
-		b.Gates = make(map[model.Capability]model.GateState)
-	}
 	return s.writeJSONAtomic(busFileName, b)
 }
 

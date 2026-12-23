@@ -51,21 +51,10 @@ In `cruise` mode, any one of these triggers a review (`KV-07`):
 - it contains a binary file
 - it is a rework round
 - it exceeds the line or file limit
-- the running score of reported findings reaches the threshold
 
-`strict` mode reviews every implementation.
+`strict` mode reviews every implementation. So does `max_unverified_files = 0` in `kvasir.toml`, for any delivery that changes a file.
 
-### The running score
-
-Each capability has a score. A delivery first shrinks the old score by a fixed ratio, then adds points for each finding the worker reported. A rejected review adds points too. A required review sets the score back to zero.
-
-With the defaults (low 10, medium 40, threshold 40, half kept each time):
-
-- One medium finding is enough.
-- Four low findings in one delivery are enough.
-- One low finding per delivery is never enough, because the score stays below 20.
-
-**Open question:** is the score worth keeping? The other triggers are plain yes-or-no checks and are easier to explain. Before changing `KV-07`, check how often the score alone has triggered a review.
+Reported findings do not affect this. An earlier version added them up into a running score. In recorded rounds no implementer reported a finding, so the score never added up to anything, and yes-or-no checks are easier to explain.
 
 ## Overload and retries
 
@@ -116,7 +105,7 @@ Adding families does not help when landing or human review is the slowest step. 
 
 | Question | Data needed | In `events.jsonl` today? |
 |---|---|---|
-| Is the review score useful? | Findings, severity and which trigger caused the review | Findings yes, trigger no |
+| Which review triggers are useful? | The trigger for each review and what the review found | Findings yes, trigger no |
 | Which family suits which work? | Outcome per delivery, family and capability | Yes |
 | Do two reviewers miss the same bugs? | Several reviews of one change, with confirmed bugs | Only partly |
 | Are changes the right size? | `setup_ms`, `slice_files`, `slice_loc`, `first_pass` | Yes |

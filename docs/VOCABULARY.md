@@ -18,7 +18,6 @@ Name things after what they do. If a comparison helps, explain the mechanism fir
 | Waits longer after each failed attempt, then sets the task aside | `KV-15` | Backoff and dead-letter queues |
 | Pauses new work so an overloaded bus can recover | `KV-16` | Circuit breakers |
 | Always reviews risky paths | `KV-07` | Code owners, pain reflexes |
-| Lets several small findings add up to a review | `KV-07` | How nerve cells add up signals |
 | Requires a review when a change is large | `KV-07` | Small batches in lean manufacturing |
 | Lets any family stop the bus | `KV-08` | The stop cord on a production line |
 | Checks changed files against the declared scope | `KV-10`, `KV-17` | Declaring intent before acting |

@@ -33,7 +33,7 @@ func (l *TOMLConfigLoader) Load(ctx context.Context, targetBranch string) (model
 }
 
 // DecodeConfig parses kvasir.toml with unknown-key tolerance (CS-08), rejects top-level
-// holdout_cmd (KV-06), rejects explicitly empty capability role overrides,
+// holdout_cmd and gate.threshold (KV-06), rejects explicitly empty capability role overrides,
 // and validates against targetBranch.
 func DecodeConfig(data, targetBranch string) (model.Config, error) {
 	var cfg model.Config
@@ -43,6 +43,10 @@ func DecodeConfig(data, targetBranch string) (model.Config, error) {
 	}
 	if md.IsDefined("holdout_cmd") {
 		return model.Config{}, errors.New("KV-06: holdout_cmd MUST NOT appear in kvasir.toml; move it to <UserConfigDir>/kvasir/holdouts.toml")
+	}
+	// Ignoring the removed key would silently drop reviews: 0 used to require one for every delivery.
+	if md.IsDefined("gate", "threshold") {
+		return model.Config{}, errors.New("KV-06: gate.threshold was removed; delete it, and set gate.max_unverified_files = 0 if every change needs a review")
 	}
 	if err := rejectEmptyCapabilityOverrides(md, cfg); err != nil {
 		return model.Config{}, err
@@ -163,12 +167,8 @@ integration_timeout_s = 600
 drain_trigger_reoffers = 6
 
 [gate]
-leak_num = 1
-leak_den = 2
-threshold = 40
 max_unverified_loc = 400
-max_unverified_files = 8
-weights = { low = 10, medium = 40, high = 100 }
+max_unverified_files = 8 # 0 = review every change
 
 [families.claude]
 max_wip = 2

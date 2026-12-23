@@ -711,7 +711,7 @@ func (b *Bus) commitDeliver(
 		return errConflict("KV-17", "evidence %+v below floor %+v", req.Evidence, minEv)
 	}
 	if err := validateFindings(req.Findings); err != nil {
-		return errConflict("KV-07", "%v", err)
+		return errConflict("KV-25", "%v", err)
 	}
 	c := req.DeliveredCommit
 	h.DeliveredCommit = &c
@@ -729,8 +729,16 @@ func (b *Bus) commitDeliver(
 		toStatus = model.HandoffSettled
 	}
 	h.Status = toStatus
-	if err := b.updateGateOnDeliver(state, cfg, h, overlapsRisk); err != nil {
-		return err
+	if h.Kind == model.KindImplement {
+		h.RequiresVerify = cfg.Gate.RequiresReview(model.GateInput{
+			Mode:              state.Mode,
+			Round:             h.Round,
+			SliceLOC:          h.SliceLOC,
+			HasBinary:         h.HasBinary,
+			SliceFiles:        h.SliceFiles,
+			TouchesKvasirTOML: model.TouchesKvasirConfig(h.WriteScope, h.TouchedWrite),
+			OverlapsRiskPaths: overlapsRisk,
+		})
 	}
 	all, err := b.store.listHandoffs(false)
 	if err != nil {
@@ -754,37 +762,6 @@ func (b *Bus) commitDeliver(
 		return err
 	}
 	*out = *h
-	return nil
-}
-
-func (b *Bus) updateGateOnDeliver(state *model.Bus, cfg model.Config, h *model.Handoff, overlapsRisk bool) error {
-	cur := state.Gates[h.Capability].V
-	if h.Kind == model.KindImplement {
-		in := model.GateInput{
-			Mode:              state.Mode,
-			Round:             h.Round,
-			SliceLOC:          h.SliceLOC,
-			HasBinary:         h.HasBinary,
-			SliceFiles:        h.SliceFiles,
-			TouchesKvasirTOML: model.TouchesKvasirConfig(h.WriteScope, h.TouchedWrite),
-			OverlapsRiskPaths: overlapsRisk,
-			Findings:          h.Findings,
-		}
-		fire, nextV, err := model.EvaluateImplementGate(cur, cfg.Gate, in)
-		if err != nil {
-			return err
-		}
-		h.RequiresVerify = fire
-		state.Gates[h.Capability] = model.GateState{V: nextV}
-		return nil
-	}
-	if h.Kind == model.KindVerify && h.Verdict != nil && *h.Verdict == model.VerdictReject {
-		nextV, err := model.ApplyVerifyRejectGate(cur, h.Findings, cfg.Gate.Weights)
-		if err != nil {
-			return err
-		}
-		state.Gates[h.Capability] = model.GateState{V: nextV}
-	}
 	return nil
 }
 

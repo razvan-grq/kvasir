@@ -51,7 +51,7 @@ You give a request to one AI family. That request is a **stimulus**, and the fam
 - **Write scope and read scope:** the files a task may change, and the files it relies on. The bus refuses a delivery that changed anything outside the write scope (`KV-10`, `KV-17`).
 - **Evidence:** how a worker knows that something is true. `fidelity` says how real the check was, and `permanence` says what keeps it true (`KV-09`).
 - **Finding:** a problem reported with a delivery or review, marked `low`, `medium` or `high`.
-- **Gate:** the rule that decides whether a delivery needs a review. It also keeps a running score of findings that shrinks with each delivery. See [when a second family must review](FORMAL-MODEL.md#when-a-second-family-must-review).
+- **Gate:** the rule that decides whether a delivery needs a review. See [when a second family must review](FORMAL-MODEL.md#when-a-second-family-must-review).
 - **Rework:** the owner sends a delivery back for another round.
 - **Land:** merge the change onto the current target, run the checks and publish exactly the commit that passed (`KV-19`).
 - **Settled, escalated:** the two ways a stimulus ends. It landed, or it needs a person.

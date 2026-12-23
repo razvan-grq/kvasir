@@ -222,8 +222,8 @@ func TestSandboxTemp(t *testing.T) {
     if len(stimuli) > 1:
         cfg = cfg.replace("max_active_stimuli = 1", "max_active_stimuli = 4")
     # The rehearsal covers the review route, so every slice needs one.
-    assert "threshold = 40" in cfg
-    cfg = cfg.replace("threshold = 40", "threshold = 0")
+    assert "max_unverified_files = 8" in cfg
+    cfg = cfg.replace("max_unverified_files = 8", "max_unverified_files = 0")
     if rework:
         cfg = cfg.replace('implement = ["gemini"]', 'implement = ["claude"]')
         cfg = cfg.replace('verify = ["claude", "codex"]', 'verify = ["gemini", "codex"]')

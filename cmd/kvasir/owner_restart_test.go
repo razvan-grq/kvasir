@@ -475,7 +475,7 @@ func setupOwnerFixture(t *testing.T, bin, stub string) ownerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated := strings.Replace(string(cfg), "threshold = 0", "threshold = 40", 1)
+	updated := strings.Replace(string(cfg), "max_unverified_files = 0", "max_unverified_files = 8", 1)
 	updated = strings.Replace(updated, "integration_timeout_s = 600", "integration_timeout_s = "+ownerIntegrationTimeoutS, 1)
 	writeT1File(t, cfgPath, updated)
 	commitOwnerFile(t, fx, fx.repo, "kvasir.toml")

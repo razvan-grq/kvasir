@@ -28,12 +28,8 @@ integration_timeout_s = 600
 drain_trigger_reoffers = 6
 
 [gate]
-leak_num = 1
-leak_den = 2
-threshold = 40
 max_unverified_loc = 400
-max_unverified_files = 8
-weights = { low = 10, medium = 40, high = 100 }
+max_unverified_files = 8 # 0 = review every change
 
 [families.codex]
 max_wip = 1

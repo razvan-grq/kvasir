@@ -23,14 +23,13 @@ type HaltRecord struct {
 
 // Bus models .kvasir/bus.json (PROTOCOL-V2.md §3).
 type Bus struct {
-	Seq          Seq                      `json:"seq"`
-	TargetBranch string                   `json:"target_branch"`
-	Mode         Mode                     `json:"mode"`
-	LastNowNs    int64                    `json:"last_now_ns"`
-	DrainUntilNs int64                    `json:"drain_until_ns"`
-	ResumedAtNs  int64                    `json:"resumed_at_ns"`
-	Gates        map[Capability]GateState `json:"gates"`
-	Halt         *HaltRecord              `json:"halt"`
+	Seq          Seq         `json:"seq"`
+	TargetBranch string      `json:"target_branch"`
+	Mode         Mode        `json:"mode"`
+	LastNowNs    int64       `json:"last_now_ns"`
+	DrainUntilNs int64       `json:"drain_until_ns"`
+	ResumedAtNs  int64       `json:"resumed_at_ns"`
+	Halt         *HaltRecord `json:"halt"`
 }
 
 // Stimulus models .kvasir/stimuli/<stm>.json (PROTOCOL-V2.md §3).

@@ -1,5 +1,5 @@
 // Package model defines Kvasir Protocol 0.2.0's pure, zero-IO domain types,
-// algebraic evidence lattice (KV-09), integer escalation gate (KV-07),
+// algebraic evidence lattice (KV-09), review gate (KV-07),
 // zero-allocation lexical path scopes (KV-10), and review-gate predicates (KV-18).
 package model
 
@@ -277,10 +277,10 @@ func (v *Verdict) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// Severity classifies a Finding's impact weight for the KV-07 escalation gate.
+// Severity classifies a Finding's impact (KV-25).
 type Severity string
 
-// Valid finding severities (KV-07).
+// Valid finding severities (KV-25).
 const (
 	SeverityLow    Severity = "low"
 	SeverityMedium Severity = "medium"

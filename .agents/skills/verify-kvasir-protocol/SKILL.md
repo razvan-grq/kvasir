@@ -106,10 +106,10 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
 ### Sync Record, Model Simplifications & Explicit Scope Boundaries (`TR-07`, `TR-11`, `TR-12`, `TR-15`, `TR-18`..`TR-28`)
 
 - **Synced against:**
-  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 164 lines, sha256 `7ba5e2ecf1e167b4bcf941de295ea1914772601940cc808198bd01f796db9aed`, enforced automatically by `spec/tla/verify.sh`).
+  - `spec/PROTOCOL-V2.md` (`0.2.0`, `Status: In review`, 160 lines, sha256 `447ca2656eeec3205b9c2d243675b106da7f09b44ab0c26b277af770f221ba5b`, enforced automatically by `spec/tla/verify.sh`).
   - `spec/tla/KvasirProtocol.tla` (sha256 `06c6e4f36ebe007fce5c658a12adac5aea7c6e978fe7954288d558cbb2c4792e`).
   - `spec/tla/KvasirParallel.tla` (sha256 `8dfababf3ec76ee469b5c9510488626e6d379d3d86a3841d3429001a86aff30e`).
-  - `spec/tla/verify.sh` (sha256 `587c2724d20fddd3ab6596ea2572bff416b62e5127a0063bfd2b991474629a36`).
+  - `spec/tla/verify.sh` (sha256 `f8024c128f3931128e5d698d8cc5531b684ad6ddd7573e6480201e2a627352aa`).
   - `internal/bus/integrate.go` lands, `control.go` pins the rework base and shifts timestamps, `lifecycle.go` checks both ancestors, and `trace.go` replays events.
 - **State-space reductions in the model (`TR-19`):**
   1. **`ReviewOutcomes` equivalence reduction (`TR-19(a)`):** Restricts `verify` to 3 of 4 `(verdict, fidelity)` pairs (omitting `("approve", "read")`) and `tiebreak` to 3 of 4 (omitting `("reject", "read")`), since `KV-18` inspects `fidelity` only on a rejecting `verify` and an approving `tiebreak`.
@@ -122,7 +122,7 @@ TLC_TIMEOUT_SEC=1200 bash spec/tla/verify.sh  # Override default 900s per-check 
   2. **Review `write_scope = {}` (`TR-19(c)`, `L7`):** Reviews use `write_scope = {}` in TLA+, so `KV-10` containment of review test scopes in `verify.test_paths` is covered in Step 3 Go scope tests.
   3. **Dual liveness fairness verification (`TR-07`, `L2`, `TR-26`):** `Next` permits `escalate` in every spec-legal state; `verify.sh` checks all 4 liveness configs under *both* `Spec` (`WF_vars(OwnerFairStep)`, fixed strategy without forced-escalation masking) and `SpecLiteral` (`KV-24` literal per-verb `WF_vars` + stuck-only `OwnerEscalateFairness`, guarded by `Mut20`).
   4. **Fault episode bounds (`TR-13`, `TR-21`):** Safety configs allow unbounded `halt`/`resume`, `drain`, and `SIGKILL` episodes; liveness configs bound each to 1 episode (with `pending_head` crash recovery covered in safety by the suites with `Crash` on and in liveness by `KvasirLivenessLandCrash.cfg`).
-  5. **Watcher & Go/OS layer (`TR-11`):** `watch` wake timers (`SM-5` / `MutNoOwnerWake`), integer leaky-gate arithmetic (`KV-07`), $\Phi \times \Gamma$ lattice `join` laws (`KV-09`), case-folded path/glob matching (`KV-10`), `rework` git diff containment (`KV-17`, `L6`), `human` `reset` clock rebasing (`KV-16`, `L8`), OS `flock` + `fsync` durability (`KV-03`), and `events.jsonl` trace validation (`KV-25`) are covered in Step 3.
+  5. **Watcher & Go/OS layer (`TR-11`):** `watch` wake timers (`SM-5` / `MutNoOwnerWake`), review triggers (`KV-07`), $\Phi \times \Gamma$ lattice `join` laws (`KV-09`), case-folded path/glob matching (`KV-10`), `rework` git diff containment (`KV-17`, `L6`), `human` `reset` clock rebasing (`KV-16`, `L8`), OS `flock` + `fsync` durability (`KV-03`), and `events.jsonl` trace validation (`KV-25`) are covered in Step 3.
 
 ## Reading a Failure & Updating Sync
 

@@ -96,7 +96,6 @@ func (b *Bus) Init(ctx context.Context, targetBranch string) (model.Bus, error) 
 			TargetBranch: targetBranch,
 			Mode:         model.ModeCruise,
 			LastNowNs:    now,
-			Gates:        make(map[model.Capability]model.GateState),
 		}
 		return b.store.saveBus(out)
 	})

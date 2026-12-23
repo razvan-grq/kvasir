@@ -356,17 +356,12 @@ func TestZeroValueEnumMarshalRejectedAndEventWireKeys(t *testing.T) {
 	}
 }
 
-func TestWSJFAndGateOverflowSafety(t *testing.T) {
+func TestWSJFOverflowSafety(t *testing.T) {
 	t.Parallel()
 	// A large cost_of_delay must not wrap int64 in CompareWSJF.
 	big := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 1}
 	two := model.Priority{CostOfDelay: 1<<62 + 1, DurationEst: 2}
 	if big.CompareWSJF(two) <= 0 {
 		t.Fatal("CompareWSJF overflowed on large int64 inputs")
-	}
-	// ApplyVerifyRejectGate saturates rather than wrapping negative.
-	got, err := model.ApplyVerifyRejectGate(1<<62, []model.Finding{{ID: "H", Severity: model.SeverityHigh}}, model.SeverityWeights{Low: 1, Medium: 1, High: 1 << 62})
-	if err != nil || got < 0 {
-		t.Fatalf("ApplyVerifyRejectGate wrapped: got (%d, %v)", got, err)
 	}
 }

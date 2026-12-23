@@ -55,8 +55,7 @@ func hungWorkerConfig() model.Config {
 			IntegrationTimeoutS: 60, DrainTriggerReoffers: 6,
 		},
 		Gate: model.GateConfig{
-			LeakNum: 1, LeakDen: 2, Threshold: 40, MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
-			Weights: model.SeverityWeights{Low: 10, Medium: 40, High: 100},
+			MaxUnverifiedLOC: 400, MaxUnverifiedFiles: 8,
 		},
 		Families: map[model.FamilyID]model.FamilyConfig{
 			"claude": {MaxWIP: 1, WakeCmd: []string{"claude-wake"}},

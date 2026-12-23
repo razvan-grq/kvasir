@@ -26,8 +26,8 @@ func TestSelfHostedReviewPolicy(t *testing.T) {
 			Mode: model.ModeCruise, Round: 1, SliceLOC: 5, SliceFiles: 1,
 			OverlapsRiskPaths: model.ScopeOverlapsAnyPath(cfg.RiskPaths, []string{path}),
 		}
-		if got, _, err := model.EvaluateImplementGate(0, cfg.Gate, small); err != nil || got != want {
-			t.Errorf("small change to %s needs review = %v, %v, want %v", path, got, err, want)
+		if got := cfg.Gate.RequiresReview(small); got != want {
+			t.Errorf("small change to %s needs review = %v, want %v", path, got, want)
 		}
 	}
 }
