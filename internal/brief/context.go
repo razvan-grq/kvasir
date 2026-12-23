@@ -73,6 +73,7 @@ type FindingNote struct {
 	Expected   string `json:"expected"`
 	Reproducer string `json:"reproducer"`
 	Summary    string `json:"summary"`
+	Fix        string `json:"fix,omitzero"` // Proposed change. The second review fills this in.
 }
 
 // Report captures a worker's delivery report keyed strictly by (handoff, round, epoch, commit).
@@ -582,6 +583,11 @@ func briefRelPath(stm model.StimulusID, hid model.HandoffID, round int) string {
 // ReportKey returns a report holding only the fields that identify h's report on commit.
 func ReportKey(h model.Handoff, commit model.CommitHash) Report {
 	return Report{Stm: h.Stm, HandoffID: h.ID, Round: h.Round, Epoch: h.ClaimEpoch, Commit: commit}
+}
+
+// ReportPath returns the file that holds h's report on commit, whether or not it exists.
+func (s *Store) ReportPath(h model.Handoff, commit model.CommitHash) string {
+	return filepath.Join(s.baseDir, filepath.FromSlash(reportRelPath(ReportKey(h, commit))))
 }
 
 func reportRelPath(r Report) string {

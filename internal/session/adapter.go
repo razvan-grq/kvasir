@@ -366,7 +366,11 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 		if rc.Brief.Kind != h.Kind {
 			return "", "", fmt.Errorf("brief kind %q != assigned kind %q", rc.Brief.Kind, h.Kind)
 		}
-		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, a.testChangesNote(ctx, cfg, h.BaseCommit), ctxDir, wtDir), nil
+		reconcile, err := a.reconcileNote(ctx, h)
+		if err != nil {
+			return "", "", err
+		}
+		return ctxDir, BuildReviewPrompt(h, family, rc, cfg.TargetBranch, a.testChangesNote(ctx, cfg, h.BaseCommit)+reconcile, ctxDir, wtDir), nil
 	}
 	// Verify embedded stm, handoff, round, kind, and objective_revision.
 	src, br, err := a.ctxStore.CheckBriefForAssignment(h.Stm, h.ID, h.Round, h.Kind)
@@ -378,6 +382,32 @@ func (a *WorkerAdapter) prepareWorkerPrompt(ctx context.Context, family model.Fa
 		return "", "", err
 	}
 	return ctxDir, BuildImplementPrompt(h, family, src, br, decisions, cfg.QuickCmd, ctxDir, wtDir), nil
+}
+
+// reconcileNote tells the second reviewer how to merge the first review into its own. It
+// comes after the instructions for an independent review, so that one is finished first.
+func (a *WorkerAdapter) reconcileNote(ctx context.Context, h model.Handoff) (string, error) {
+	if h.Kind != model.KindTiebreak || h.ParentID == nil {
+		return "", nil
+	}
+	snap, err := a.bus.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	parent, ok := findHandoffForStm(snap.Handoffs, h.Stm, *h.ParentID)
+	if !ok {
+		return "", fmt.Errorf("reviewed handoff %s is not on the bus", *h.ParentID)
+	}
+	first := model.GoverningReview(parent, snap.Handoffs)
+	if first == nil || first.ClaimedBy == nil || first.Verdict == nil || first.DeliveredCommit == nil {
+		return "", fmt.Errorf("the first review of %s is not on the bus", parent.ID)
+	}
+	return fmt.Sprintf("Then reconcile with the first review: %s by %s, verdict %s, commit %s, report %s. "+
+		"Write down your own findings before you open it. Check each of its findings yourself, and look again wherever you disagree. "+
+		"The owner acts on your report, so its findings must be the one complete list of issues from both reviews. "+
+		"Give each an id, summary, expected behavior, reproducer and proposed fix (the fix field), and say in the rationale which review found it and which findings you dropped and why. "+
+		"Propose fixes only. Do not change the code under review. If you add tests, use other file names than the first review did, since both land when both approve.\n",
+		first.ID, *first.ClaimedBy, *first.Verdict, *first.DeliveredCommit, a.ctxStore.ReportPath(*first, *first.DeliveredCommit)), nil
 }
 
 // testChangesNote tells the reviewer which existing tests the delivery touched. A failed
@@ -613,7 +643,11 @@ func (a *WorkerAdapter) ownerPrompt(snap bus.Snapshot, ev watch.WakeEvent, ctxDi
 		prompt += "If a finding is of a kind that a review reported before, also ask in the rework brief for a lint rule or test that catches that kind, with a failure message that says how to fix it.\n"
 	}
 	if impl.ParentID != nil && impl.Kind.IsReview() {
+		first := impl.Kind == model.KindVerify
 		impl, _ = findHandoffForStm(snap.Handoffs, ev.Stm, *impl.ParentID)
+		if first && impl.NeedsSecondReview() {
+			prompt += fmt.Sprintf("This is the first review of a complex change. Whatever its verdict, delegate the second one before you land or rework: publish a brief of kind tiebreak, then run kvasir delegate --kind tiebreak --parent %s. The second reviewer comes from another vendor, reconciles both reviews and proposes one list of issues and fixes.\n", impl.ID)
+		}
 	}
 	if notes := a.ctxStore.DeliveryNotes(impl, snap.Handoffs); len(notes) > 0 {
 		prompt += fmt.Sprintf("Left unchecked or uncertain, from the reports: %q. Before you land, settle each one or record a decision to accept it.\n", notes)

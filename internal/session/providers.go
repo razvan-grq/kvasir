@@ -26,7 +26,7 @@ type InvocationRequest struct {
 }
 
 // Provider builds non-interactive CLI invocations without ever resuming "latest"
-// or inspecting another family's private directory (KV-02).
+// or inspecting another vendor's private directory (KV-02).
 type Provider interface {
 	Name() string
 	Binary() string
@@ -289,7 +289,7 @@ func BuildImplementPrompt(h model.Handoff, family model.FamilyID, src brief.Sour
 
 // BuildReviewPrompt formats a self-contained verifier/tiebreaker prompt WITHOUT implementation
 // rationale, preserving the source-first rule and exact completion steps.
-func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPromptContext, targetBranch, testChanges, contextDir, worktreeDir string) string {
+func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPromptContext, targetBranch, notes, contextDir, worktreeDir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Role: %s (%s) for %s handoff %s round %d epoch %d.\n", h.Kind, family, h.Stm, h.ID, h.Round, h.ClaimEpoch)
 	fmt.Fprintf(&b, "Worktree: %s\nContext dir: %s (objective_revision=%d)\n", worktreeDir, contextDir, rc.Brief.ObjectiveRevision)
@@ -308,10 +308,10 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 		fmt.Fprintf(&b, "Assignment: %s\n", rc.Brief.Assignment)
 	}
 	b.WriteString("Source-first rule: assess source snapshot, acceptance cases, and complete delivered diff (git diff " + targetBranch + "...HEAD) BEFORE consulting implementation rationale.\n")
-	b.WriteString(testChanges)
 	b.WriteString("Guidance: read GUIDE.md in the worktree if present (plus repo rules such as AGENTS.md) and your brief. Follow these steps even if GUIDE.md is absent:\n")
 	b.WriteString("1. Add only authorized test files within write scope, run relevant tests, and derive your verdict strictly from executed evidence.\n")
 	fmt.Fprintf(&b, "Finish the whole review and report every defect you can reproduce, not only the first. Before you reject, check whether the problem already exists at git merge-base %s HEAD or comes from your environment. If so, and the source does not ask for it to be fixed, list it under uncertainties and do not reject for it.\n", targetBranch)
+	b.WriteString(notes)
 	b.WriteString("2. Commit scoped test changes and obtain the full commit SHA: git add -- <scoped-test-files>, git commit -m \"<summary>\" -- <scoped-test-files>, git rev-parse HEAD. Keep report drafts out of Git.\n")
 	fmt.Fprintf(&b, "3. Write a matching report JSON (stm=%s, handoff_id=%s, round=%d, epoch=%d, commit=<full-sha>, rationale, tests_run, results, uncertainties, findings; under uncertainties, list each required check you could not run and why) outside tracked files and run: kvasir context publish-report --file <report.json>\n", h.Stm, h.ID, h.Round, h.ClaimEpoch)
 	fmt.Fprintf(&b, "4. Deliver with your evidence-based verdict: kvasir deliver --id %s --actor %s --epoch %d --commit <full-sha> --verdict <approve|reject> --fidelity <none|read|reproduced|live> --permanence <none|manual|automated|runtime> --findings '<JSON array>'\n", h.ID, family, h.ClaimEpoch)

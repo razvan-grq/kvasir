@@ -473,3 +473,41 @@ func TestOwnerPromptShowsWhatReportsLeaveUnchecked(t *testing.T) {
 		}
 	}
 }
+
+// The first review of a complex change is never the last word, so the owner is told to ask for
+// the second, and its reviewer is told to finish an own review before opening the first.
+func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
+	const ask = "delegate the second one before you land or rework"
+	for _, isComplex := range []bool{false, true} {
+		snap := settledReviewSnap(model.ModeCruise, model.VerdictReject, true)
+		snap.Handoffs[0].Complex, snap.Handoffs[0].ChildBudget = isComplex, 1
+		ad, cs, _ := setupAdapter(t, &fakeBus{snap: snap}, &fakeRunner{}, "codex")
+		prompt, ok := ad.ownerPrompt(snap, settledReviewEvent(), "ctx")
+		if !ok || strings.Contains(prompt, ask) != isComplex {
+			t.Errorf("complex=%v: owner prompt:\n%s", isComplex, prompt)
+		}
+		if _, err := cs.PublishSource(brief.SourceSnapshot{
+			Stm: "STM-0776", Provenance: "local://test", OwnerObjective: "Fix", AcceptanceCases: []string{"ok"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cs.PublishBrief(brief.Brief{
+			Stm: "STM-0776", HandoffID: "H-0003", Round: 1, ObjectiveRevision: 1, Kind: model.KindTiebreak, Assignment: "second review",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		second := model.Handoff{
+			ID: "H-0003", Stm: "STM-0776", ParentID: snap.Handoffs[1].ParentID, Kind: model.KindTiebreak, Round: 1, ClaimEpoch: 1, BaseCommit: snap.Handoffs[1].BaseCommit,
+		}
+		_, prompt, err := ad.prepareWorkerPrompt(t.Context(), "codex", second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := snap.Handoffs[1]
+		assertContainsAll(t, "second review", prompt, "Finish the whole review", "H-0002 by claude, verdict reject",
+			cs.ReportPath(first, *first.DeliveredCommit), "Write down your own findings before you open it", "proposed fix")
+		if strings.Index(prompt, "Finish the whole review") > strings.Index(prompt, "Then reconcile") {
+			t.Error("the prompt asks for reconciling before the reviewer's own review")
+		}
+	}
+}
