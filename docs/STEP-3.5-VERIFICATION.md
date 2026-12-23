@@ -1,6 +1,6 @@
 # Step 3.5 (A–C) Verification Evidence & Cross-Family Review Handoff
 
-> **Historical record.** It records checks on the Step 3.5 candidate in December 2026. Paths under `notes/` are local evidence that is not in the repository. It is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
+> **Historical record.** It records checks on the Step 3.5 candidate in December 2026. Some of the evidence is local and not in the repository. The record is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
 
 > **Current test names.** In [the session regression suite](../internal/session/regressions_test.go), GR-45 is now covered by `TestWorkerEnvIncludesPrimaryRepoAndContext` and GR-59 by `TestPreflightPreventsClaimAndReleasesUnstartableSwitch`. The table below retains the original names.
 
@@ -30,16 +30,16 @@
   - `internal/watch`: `82.4%`
   - `internal/worktree`: `68.6%`
 - `CGO_ENABLED=0 go test -count=50 -run TestConcurrentSourceAndBriefPublishKeepsAllRevisions ./internal/brief` → **`PASS` (`50/50`)**
-- `sh notes/step35/check-cli.sh` *(local preserved CLI fixture)* → **`exit 0`** (undelegated `match-report` rejected with `REPORT_UNACCEPTED`; worker in changed worktree receives primary `KVASIR_REPO` and executes `kvasir renew` cleanly)
+- Local CLI fixture (not in the repository) → **`exit 0`** (undelegated `match-report` rejected with `REPORT_UNACCEPTED`; worker in changed worktree receives primary `KVASIR_REPO` and executes `kvasir renew` cleanly)
 
 ## 3. Permanent Regression Coverage Matrix (GR-45..GR-63)
 
 | Finding | Scenario Proven | Test Location | Result |
 |---|---|---|---|
-| `GR-45` | Primary `KVASIR_REPO` exported on every launch/resume; worker in claim worktree renews primary bus without `--repo` | `internal/session/regressions_test.go` `TestGR45PrimaryRepoExported`, `sh notes/step35/check-cli.sh` | `PASS` |
+| `GR-45` | Primary `KVASIR_REPO` exported on every launch/resume; worker in claim worktree renews primary bus without `--repo` | `internal/session/regressions_test.go` `TestGR45PrimaryRepoExported`, local CLI fixture | `PASS` |
 | `GR-46` | Still-ready hint A wakes after claimed peer B settles (without restart or hot loop) | `internal/watch/regressions_test.go` `TestReconcileStillReadyAfterClaimedPeerSettles` | `PASS` |
 | `GR-47` | Historical `FailedLandCommit`/`FailedSettleHead` stop hiding new actionable `TestedCommit` | `internal/watch/regressions_test.go` `TestReconcileLandAndSettleAfterHeadAdvances` | `PASS` |
-| `GR-48` | `context match-report` rejects undelegated/unaccepted/superseded tuples against live bus (`REPORT_UNACCEPTED`), permits prior settled rejection with `--allow-prior-rejection` | `internal/brief/regressions_test.go` `TestVerifyReportAgainstBus`, `sh notes/step35/check-cli.sh` | `PASS` |
+| `GR-48` | `context match-report` rejects undelegated/unaccepted/superseded tuples against live bus (`REPORT_UNACCEPTED`), permits prior settled rejection with `--allow-prior-rejection` | `internal/brief/regressions_test.go` `TestVerifyReportAgainstBus`, local CLI fixture | `PASS` |
 | `GR-49` | Ordinary non-zero exit keeps stored `ProviderSessionID` and does NOT replay; explicit session-loss re-verifies ownership/epoch/brief before rebuilding | `internal/session/regressions_test.go` `TestOrdinaryFailureDoesNotDiscardSessionOrReplay`, `internal/session/session_test.go` `TestLostSessionRebuildAndReviewPromptNoRationale` | `PASS` |
 | `GR-50` | Invocation token rejects stale `Release` (`ErrStaleInvocation`); surviving `ChildPID` blocks `Clear` and `Acquire` even after adapter exits | `internal/session/regressions_test.go` `TestInvocationTokenAndLiveChildBlockTakeover` | `PASS` |
 | `GR-51` | Cross-process `capacity.json` slot reservation prevents concurrent adapters from over-claiming (`ErrCapacityFull`, 0 extra claims) | `internal/session/regressions_test.go` `TestCrossProcessCapacitySharedAcrossAdapters` | `PASS` |
@@ -58,12 +58,12 @@
 
 ## 4. Live fixture result and remaining coverage gaps
 
-- **LF-004 · PASS · Step 3.5 C and GR-58 closed on 2026-12-20.** On macOS arm64, `4b6783aefa35c305f2ef0755fac4a2ce8cfc43b1` ran Codex 0.179.0, Claude Code 2.1.353 and agy 1.6.1 with scoped launchers. All three passed fresh/resume preflight. Codex delivered a deliberately partial patch. Claude rejected it with a failing test, Codex repaired it and a fresh Claude session approved. Gemini settled and landed `b2dde2c` in the disposable repository 711.2 s after delegation. Clean landed tests and `doctor` passed (17 events). The supervisor reported zero relays or rescues. Evidence is local in `notes/fixtures/LF-004/`.
+- **LF-004 · PASS · Step 3.5 C and GR-58 closed on 2026-12-20.** On macOS arm64, `4b6783aefa35c305f2ef0755fac4a2ce8cfc43b1` ran Codex 0.179.0, Claude Code 2.1.353 and agy 1.6.1 with scoped launchers. All three passed fresh/resume preflight. Codex delivered a deliberately partial patch. Claude rejected it with a failing test, Codex repaired it and a fresh Claude session approved. Gemini settled and landed `b2dde2c` in the disposable repository 711.2 s after delegation. Clean landed tests and `doctor` passed (17 events). The supervisor reported zero relays or rescues. Evidence is kept locally.
 - **GR-81 and GR-81.1 closed on `abb100a`.** Offline retests confirmed safe refusal when the target branch is checked out, preservation of user changes, and recovery after a failed cleanup write or uncertain ref update. Leave the target free throughout landing as described in the [worker playbook](WORKER-PLAYBOOK.md). Verify the integrated commit before #776.
 - **Windows runtime behavior (`GR-56`):**
   - Only `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...` was verified on this macOS host; Windows descendant cleanup remains unsupported until a Job Object is implemented.
 - **Simulated-only coverage still relying on unit fakes (explicitly noted for reverification):**
-  - End-to-end multi-process `kvasir watch` + real `kvasir wake-worker` crashing mid-settle/mid-land and exercising full owner recovery against an actual Git repo (watcher-level recovery is tested in `internal/watch/regressions_test.go`; CLI worktree/renew/match-report path is tested in `sh notes/step35/check-cli.sh`).
+  - End-to-end multi-process `kvasir watch` + real `kvasir wake-worker` crashing mid-settle/mid-land and exercising full owner recovery against an actual Git repo (watcher-level recovery is tested in `internal/watch/regressions_test.go`; CLI worktree/renew/match-report path is tested in the local CLI fixture).
   - Provider-specific real stderr strings for `IsSessionLost` across live Codex/Claude/Agy versions have not been exercised against live servers.
   - Crash injection between archive write and `current.json` rename in `internal/brief` (parallel publication under `.lock` + `syncDir` is proved by `TestConcurrentSourceAndBriefPublishKeepsAllRevisions`, and archive-max scanning recovers orphaned archive numbers by code inspection, not a fault-injection test).
   - Dedicated test asserting zero `Renew` calls during a hung `ExecNotifier` turn (no renewal loop exists in `internal/watch` or `internal/session`) and end-to-end subprocess tests for every `failSessionErr` exit code (`75`/`78`/`5`/`4` are currently verified at unit/code level).

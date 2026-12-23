@@ -261,7 +261,7 @@ The jkscli seed has 51 events: enough to define these fields, not to fit any par
 
 ### 4.11 Next Steps
 
-1. **TLA+ model** of the handoff lifecycle (§1 tuple, §2.2 guards, §4.4). Invariants: single holder; a stale epoch never commits (`C-13`); epochs are monotonic; at most one completion per handoff; waves satisfy Bernstein's conditions. Liveness: L1, L2. **Mutations that must fail:** drop the epoch check on completion; drop the epoch increment on claim; remove `expire`; allow unbounded `renew`. Tools: `backnotprop/pstack` `create-formal-verification-skill` and `apache/cassandra` `tla-plus` (see `useful-skills.md` §6).
+1. **TLA+ model** of the handoff lifecycle (§1 tuple, §2.2 guards, §4.4). Invariants: single holder; a stale epoch never commits (`C-13`); epochs are monotonic; at most one completion per handoff; waves satisfy Bernstein's conditions. Liveness: L1, L2. **Mutations that must fail:** drop the epoch check on completion; drop the epoch increment on claim; remove `expire`; allow unbounded `renew`. Tools: `backnotprop/pstack` `create-formal-verification-skill` and `apache/cassandra` `tla-plus`.
 2. **Property tests** for the pure functions in §4.3 and §4.7.
 3. **Simulations** of §4.5.3 and §4.8 with synthetic parameters, before real data exists.
 4. **Add a math-object column** ($\mu$) to `VOCABULARY.md`, so §4.9's gaps can be read off directly.

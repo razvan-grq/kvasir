@@ -38,7 +38,7 @@ Governing principles:
 - [SPEC-1.1] **State what must be true, not how to get there.** Remove unnecessary step-by-step walkthroughs when an invariant on valid states or transitions states the requirement directly.
 - [SPEC-1.2] **Separate protocol requirements from implementation internals.** State what a conforming bus/actor must guarantee (`CGO_ENABLED=0` static binary or file-lock semantics only where part of the system boundary), without prescribing internal package/variable names.
 - [SPEC-1.3] **No unenforceable behavior in normative `MUST` rules.** Do not write `MUST` on self-reported or unobservable agent internals that the bus cannot validate; either enforce it mechanically at a boundary, label it as an audited actor claim, or make it a `SHOULD` recommendation.
-- [SPEC-1.4] **No proposal framing, rationale, history, or "TBD" inside normative sections.** Keep deferrals and review history strictly in non-normative sections or `docs/` (or local `notes/`).
+- [SPEC-1.4] **No proposal framing, rationale, history, or "TBD" inside normative sections.** Keep deferrals and review history strictly in non-normative sections or `docs/`.
 - [SPEC-1.5] **Don't specify what can't be defined or calibrated yet** (such as Wave C adaptive statistical formulas before telemetry exists). Log the inputs now and defer the mechanism cleanly.
 
 ### 2. Precise normative language

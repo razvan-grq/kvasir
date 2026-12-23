@@ -5,12 +5,12 @@ Use [trial-v1.schema.json](trial-v1.schema.json) for both internal and optional 
 ## Local workflow
 
 1. Before work, assign opaque IDs and record the project, task and study plan. Keep local mappings to commits, model names, briefs, event ranges and report paths in an ignored private file. Freeze candidate and budget before showing a patch to reviewers.
-2. Append complete records to local `notes/measurements/trials.jsonl`. A single recorder owns the file. Record failures before delegation too. Use the same schema for every project. Keep the narrative journal for decisions, provenance and any qualitative limitations.
+2. Append complete records to a local `trials.jsonl` that Git ignores. A single recorder owns the file. Record failures before delegation too. Use the same schema for every project. Keep the narrative journal for decisions, provenance and any qualitative limitations.
 3. Validate a self-contained stream with the offline [validator](validate.cjs). It uses Node.js with Ajv 8 available to Node. No change to the Go build is required.
 
 ```sh
 node spec/measurements/validate.cjs spec/measurements/examples/s4-001.jsonl
-node spec/measurements/validate.cjs notes/measurements/trials.jsonl
+node spec/measurements/validate.cjs path/to/trials.jsonl
 node --test spec/measurements/validate.test.cjs
 ```
 

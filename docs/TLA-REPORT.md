@@ -1,6 +1,6 @@
 # Kvasir Protocol v0.1.2 — Step 2 Formal Verification Report (`docs/TLA-REPORT.md`)
 
-> **Historical record.** It records the Step 2 model-checking run against protocol 0.1.2. The model has changed since; see the history of [`spec/tla/`](../spec/tla/). References to `notes/` point to local review ledgers that are not in the repository. It is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
+> **Historical record.** It records the Step 2 model-checking run against protocol 0.1.2. The model has changed since; see the history of [`spec/tla/`](../spec/tla/). The review ledgers behind the `TR` and `L` finding IDs are local and not in the repository. The record is not updated as the code changes. See the [roadmap](../TODO.md) for open items and the [documentation index](README.md) for current documents.
 
 - **Author:** `antigravity` | **Timestamp:** `2026-12-19T19:06+02:00` | **Commit:** *(pre-repo)* | **Status:** `verified` (`6/6` safety + `5/5` strategy liveness + `5/5` literal `KV-24` liveness PASS against frozen `PROTOCOL-V2.md` `0.1.2`; `20/20` single-guard mutation controls FAIL on exact exit code `12`/`13` + violation line under `-workers 1 -fp 1` & `20/20` PASS with toggle OFF)
 - **Verified against:**
@@ -13,12 +13,12 @@
 
 ## 1. Executive Summary & `0.1.0` → `0.1.1` → `0.1.2` Protocol Convergence
 
-Step 2 model-checked Kvasir's coordination bus kernel (`KV-01`..`KV-25`) in TLA+, incorporating cross-family findings `TR-01`..`TR-28` from local `notes/TLA-REVIEW.md` §§1–11:
+Step 2 model-checked Kvasir's coordination bus kernel (`KV-01`..`KV-25`) in TLA+, incorporating cross-family findings `TR-01`..`TR-28`:
 
 1. **Two-phase `merge.lock` → `bus.lock` `Settle` and `Land` (`TR-02`, `TR-22`, `KV-03`, `KV-19`):** Both `settle` (`SettleBegin` → `SettleCommit` / `MergeRefuse`) and `land` (`LandBegin` → `LandCommit` / `MergeRefuse`) acquire bus-wide `merge.lock` **first** (with zero pre-`merge.lock` fail-fast check), then under `bus.lock` verify guards and record snapshots (`E_0 = h.claim_epoch`, `B_0 = h.child_budget`, `H_0 = head(kvasir/<stm>/integration)` for `settle`; `I = head(kvasir/<stm>/integration)`, `T = head(bus.target_branch)` for `land`; releasing both locks and refusing on failure), release `bus.lock` while merging and running `integration_cmd`/`holdout_cmd` under `merge.lock`, and re-acquire `bus.lock` for the commit re-check and `pending_head` CAS update.
-2. **Protocol patches `0.1.1` (`TR-03`, `TR-04`, `TR-16`, `TR-18`) and `0.1.2` (`L1`..`L14` / `TR-22`, `TR-23`, `TR-07`, `TR-12`, `Obs-Rework-Lease`, `SPEC-REVIEW` §13.4 & §15.2):**
+2. **Protocol patches `0.1.1` (`TR-03`, `TR-04`, `TR-16`, `TR-18`) and `0.1.2` (`L1`..`L14` / `TR-22`, `TR-23`, `TR-07`, `TR-12`, `Obs-Rework-Lease`):**
    - **`0.1.1`** closed three `settle` commit re-check gaps (`TR-03` mid-`settle` `rework` ABA; `TR-04` mid-`settle` rejecting `tiebreak`; `TR-16` mid-`settle` approving review commit dropped) via `E_0` and `B_0` fencing, plus `KV-18`'s `settled` `tiebreak` wording (`TR-18`).
-   - **`0.1.2`** (frozen Step 3 baseline per owner decisions §§8 & 11) reordered `KV-19` items 1 & 2 so `merge.lock` is acquired *before* verifying guards and snapshotting `(E_0, B_0, H_0)` / `(I, T)` under `bus.lock` (`L1` / `TR-22` & `TR-23`), and absorbed all 13 carried wording items (`L2`..`L14`) directly into `spec/PROTOCOL-V2.md` (161 lines preserved).
+   - **`0.1.2`** (frozen Step 3 baseline per owner decisions) reordered `KV-19` items 1 & 2 so `merge.lock` is acquired *before* verifying guards and snapshotting `(E_0, B_0, H_0)` / `(I, T)` under `bus.lock` (`L1` / `TR-22` & `TR-23`), and absorbed all 13 carried wording items (`L2`..`L14`) directly into `spec/PROTOCOL-V2.md` (161 lines preserved).
    - Step 3 Go implements `spec/PROTOCOL-V2.md` **`0.1.2`** plus the out-of-TLA+-model Go/OS verification layers documented in §5.0 (`TR-25`). All 11 baseline suites (`18,543,583` combined distinct states across `6` safety + `5` liveness graphs, with liveness verified under **both** strategy `Spec` and literal `KV-24` `SpecLiteral` per `TR-26`, `16/16` passing runs) and all `20/20` single-guard failing-mutation controls (`Mut01`..`Mut20` under `-workers 1 -fp 1` + `20/20` toggle-offs) verify cleanly.
 
 ---
@@ -100,7 +100,7 @@ Every liveness config (`spec/tla/baselines/KvasirLiveness*.cfg`) checks all 13 i
 
 ### 5.1 Complete `0.1.2` Ledger Resolution (`L1`..`L14` & `TR-03`..`TR-29`)
 
-All 14 owner-approved ledger items (`L1`..`L14`) are resolved in frozen `spec/PROTOCOL-V2.md` **`0.1.2`**, and all TLA+ suite items (`TR-26`..`TR-28`) are verified in `spec/tla/` (editorial polish `TR-29` is parked for any post-Step-3 spec revision per owner decision §11):
+All 14 owner-approved ledger items (`L1`..`L14`) are resolved in frozen `spec/PROTOCOL-V2.md` **`0.1.2`**, and all TLA+ suite items (`TR-26`..`TR-28`) are verified in `spec/tla/` (editorial polish `TR-29` is parked for any post-Step-3 spec revision per owner decision):
 
 | Ledger / ID | Rule / Line(s) in `0.1.2` | Resolution & Verification |
 |---|---|---|
@@ -110,16 +110,16 @@ All 14 owner-approved ledger items (`L1`..`L14`) are resolved in frozen `spec/PR
 | `L1` (`TR-22`, `TR-23`) | `KV-19` items 1 & 2 (lines `137`–`138`) | Symmetric lock order: acquire `merge.lock` first, then under `bus.lock` verify guards and record `(E_0, B_0, H_0)` or `(I, T)` (releasing both locks and refusing on failure), then release `bus.lock`; guarded by `Mut19` (`LandedHeadNeverFailedLand`). |
 | `L2` (`TR-07`, `TR-26`) | `KV-24` (line `148`) | Weak fairness on `stm.owner` and `human` `escalate` applies only when no non-`escalate` `stm.owner` verb is enabled; verified across all 5 liveness configs under *both* `Spec` (`OwnerFairStep`) and `SpecLiteral` (`KV-24` literal per-verb fairness + `Mut20` control). |
 | `L3` (`TR-12`) | `KV-24` (line `148`) | States finite stimulus arrivals via `open` bounding higher-priority `KV-12` arrivals for **L1**. |
-| `L4` (`§13.4 #1`) | Header & `KV-12` (lines `4`, `124`) | Pre-`claim` `expire` transitions stand whatever `claim`'s outcome. |
-| `L5` (`§13.4 #2`) | `KV-18` (line `135`) | When `h.requires_verify` is `false`, `settled` reviews for `(h.id, h.round)` do not gate `settle(h)` regardless of `verdict`. |
-| `L6` (`§13.4 #3`) | `KV-17` (line `134`) | Notes `h.base_commit` is unchanged on `rework` and states the actor obligation not to merge `kvasir/<stm>/integration` into a reworked slice branch. |
-| `L7` (`§13.4 #4`) | `KV-10` (line `89`) | States `stm.owner` sets review `write_scope` at `delegate` (before reviewer writes files) to `file` or `dir/**` (such as a directory prefix under `verify.test_paths`, or `[]`). |
-| `L8` (`§13.4 #5`) | `KV-16` (line `128`) | Clarifies `human` `reset` rebases `bus.last_now_ns` without modifying existing handoff deadlines (`lease_expires_at_ns`, `ready_after_ns`). |
-| `L9` (`§13.4 #6`) | `KV-08` (line `75`) | Clarifies a `halt` during `"incident"` overwrites `bus.halt` in `bus.json` while `events.jsonl` retains both events. |
-| `L10` (`§13.4 #7`) | §6 heading (line `143`) | Renamed `## 6. Formal Invariants (TLA+ & Property-Test Targets)` (dropping `"Wave A"`). |
-| `L11` (`§15.2 #1`) | §4.1 `delegate` & review `deliver` (lines `100`, `104`) | Initializes `slice_files = 0, slice_loc = 0` at `delegate` and lists `slice_files, slice_loc` on review `deliver`. |
-| `L12` (`§15.2 #2`) | §4.1 `settle` (line `107`) | Says `"on failed merge or test run"` matching `KV-19` item 1. |
-| `L13` (`§15.2 #3`) | `KV-20` (line `139`) | Replaces `"iff"` with sole `land` transition + forward implication (`KV20_SettledSoundness`). |
+| `L4` | Header & `KV-12` (lines `4`, `124`) | Pre-`claim` `expire` transitions stand whatever `claim`'s outcome. |
+| `L5` | `KV-18` (line `135`) | When `h.requires_verify` is `false`, `settled` reviews for `(h.id, h.round)` do not gate `settle(h)` regardless of `verdict`. |
+| `L6` | `KV-17` (line `134`) | Notes `h.base_commit` is unchanged on `rework` and states the actor obligation not to merge `kvasir/<stm>/integration` into a reworked slice branch. |
+| `L7` | `KV-10` (line `89`) | States `stm.owner` sets review `write_scope` at `delegate` (before reviewer writes files) to `file` or `dir/**` (such as a directory prefix under `verify.test_paths`, or `[]`). |
+| `L8` | `KV-16` (line `128`) | Clarifies `human` `reset` rebases `bus.last_now_ns` without modifying existing handoff deadlines (`lease_expires_at_ns`, `ready_after_ns`). |
+| `L9` | `KV-08` (line `75`) | Clarifies a `halt` during `"incident"` overwrites `bus.halt` in `bus.json` while `events.jsonl` retains both events. |
+| `L10` | §6 heading (line `143`) | Renamed `## 6. Formal Invariants (TLA+ & Property-Test Targets)` (dropping `"Wave A"`). |
+| `L11` | §4.1 `delegate` & review `deliver` (lines `100`, `104`) | Initializes `slice_files = 0, slice_loc = 0` at `delegate` and lists `slice_files, slice_loc` on review `deliver`. |
+| `L12` | §4.1 `settle` (line `107`) | Says `"on failed merge or test run"` matching `KV-19` item 1. |
+| `L13` | `KV-20` (line `139`) | Replaces `"iff"` with sole `land` transition + forward implication (`KV20_SettledSoundness`). |
 | `L14` (`Obs-Rework-Lease`) | §4.1 `rework` (line `108`) | `rework` sets `claimed_by = null, claimed_at_ns = null, lease_expires_at_ns = null`; modeled in `Rework(id)` and asserted by `KV21_ExclusiveHolderAndWIP` (`status == "ready" => claimed_by == null`). |
 | `TR-27`, `TR-28` | `spec/tla/verify.sh`, `KvasirProtocol.tla` | Controls run with `-workers 1 -fp 1` for reproducible temporal trace lengths (`TR-27`); `land_waiting` placed in per-action `UNCHANGED` tuples so `Next` prints named TLA+ action headers on every counterexample (`TR-28`). |
-| `TR-29` | Header & `KV-17` (lines `4`, `134`) | Non-blocking editorial polish parked per §11 item 3 for any future post-Step-3 spec revision (`0.1.2` frozen untouched). |
+| `TR-29` | Header & `KV-17` (lines `4`, `134`) | Non-blocking editorial polish parked for any future post-Step-3 spec revision (`0.1.2` frozen untouched). |

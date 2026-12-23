@@ -71,7 +71,7 @@ The two README paths shipped in [Step 4A.5](../TODO.md#step-4a-5) without depend
 
 Add a short `CONTRIBUTING.md` covering setup, verification, commit conventions, frozen files and how to report a reproducible failure. Ask the owner to choose and document the project license before inviting reuse or contributions. Check third-party notices separately.
 
-- **Acceptance** — From a clean clone, a reader can find the next milestone, run the documented checks and prepare a contribution. Public links resolve, no required step depends on `notes/`, and the owner’s licensing decision is visible at the repository root.
+- **Acceptance** — From a clean clone, a reader can find the next milestone, run the documented checks and prepare a contribution. Public links resolve, no required step depends on private files, and the owner’s licensing decision is visible at the repository root.
 - **Why wait** — Preserve useful history and avoid maintaining competing roadmaps. A license requires an explicit owner decision.
 - **Trigger** — Before inviting external contributors or when an unaided walkthrough first depends on internal context.
 
@@ -145,7 +145,7 @@ Under KV-01 the family that opens the stimulus owns delegation, settlement, rewo
 
 Surface changes, shortcuts, judgments and blind spots (`W`, `S`, `J`, `B`) at `kvasir deliver` and `kvasir status` alongside diffs and trace evidence.
 
-- **Why wait** — Use the local change cards in `notes/CHANGE-CARDS.md` to learn which spoken handles help operators spot consequential decisions before adding fields to the CLI or protocol.
+- **Why wait** — Use the local change cards to learn which spoken handles help operators spot consequential decisions before adding fields to the CLI or protocol.
 - **Trigger** — Step 3 CLI polish or Step 4 trial shows raw `deliver` commit messages/diffs hide worker shortcuts from human/owner review.
 
 <a id="cs-01"></a>

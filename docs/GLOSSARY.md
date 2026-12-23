@@ -209,8 +209,6 @@ Imagine a small software workshop staffed by **2 or 3 independent specialist tea
 
 ---
 
-<a id="7-extra-frameworks--acronyms-spotted-in-notesuseful-skillsmd"></a>
-
 ## 7. Extra Frameworks & Acronyms from Design Research
 
 - **SDD (Spec-Driven Development), ADR / MADR & NLSpec:**
