@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -562,6 +564,36 @@ func TestWatcherOnceReachesQuestionBehindOtherWakes(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A process that is being started holds a copy of every open file for a moment.
+func TestReleasedLockIsFreeDespiteCopies(t *testing.T) {
+	dir := t.TempDir()
+	release, err := watch.Lock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lock, open syscall.Stat_t
+	if err := syscall.Stat(filepath.Join(dir, "watch.lock"), &lock); err != nil {
+		t.Fatal(err)
+	}
+	copies := 0
+	for fd := range 256 {
+		if syscall.Fstat(fd, &open) != nil || open.Ino != lock.Ino || open.Dev != lock.Dev {
+			continue
+		}
+		if held, err := syscall.Dup(fd); err == nil {
+			copies++
+			defer func() { _ = syscall.Close(held) }()
+		}
+	}
+	if err := release(); err != nil || copies == 0 {
+		t.Fatalf("release: %v with %d copies", err, copies)
+	}
+	if release, err = watch.Lock(dir); err != nil {
+		t.Fatalf("the lock is still held: %v", err)
+	}
+	_ = release()
 }
 
 // questionNotifier lets the owner's turn fail or change the bus.

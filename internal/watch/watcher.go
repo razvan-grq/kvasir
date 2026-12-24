@@ -640,7 +640,8 @@ func Lock(dir string) (release func() error, err error) {
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	return f.Close, nil
+	// A process that starts at this moment can hold a copy of the file, so closing it is not enough.
+	return func() error { return errors.Join(platform.Unlock(f), f.Close()) }, nil
 }
 
 // loadQuestions restores the finished wakes and alerts that saveQuestions wrote. The first tick
