@@ -58,6 +58,8 @@ def check_claude_sessions():
                             assert rules["enabled"] and rules["failIfUnavailable"]
                             assert not rules["allowUnsandboxedCommands"]
                             assert settings["permissions"]["blockReadsOutsideWorkingDirectories"]
+                            # Without this, Claude cannot run the kvasir beside its launcher.
+                            assert str(repo.parent / "bin") in rules["filesystem"]["allowRead"]
                     count += 1
     print("PASS", count, "Claude session and scope cases")
 

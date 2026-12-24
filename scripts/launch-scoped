@@ -123,9 +123,12 @@ def provider_command(family, repo, args):
     allowed = ("--session-id", "--resume") if returning else ("--session-id",)
     require(len(tail) == 4 and tail[0] in allowed and tail[1] and not tail[1].startswith("-")
             and tail[2] == "--", "unexpected Claude session arguments")
+    # Claude's sandbox does not open these by itself: kvasir and the commit hook.
+    files = {"allowRead": [str(repo.parent / "bin"), str(repo.parent / "hooks")]}
     settings = {
         "sandbox": {"enabled": True, "failIfUnavailable": True,
-                    "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False},
+                    "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+                    "filesystem": files},
         "permissions": {"blockReadsOutsideWorkingDirectories": True},
     }
     return ["claude", "--permission-mode", "acceptEdits", "--strict-mcp-config",
