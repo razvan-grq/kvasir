@@ -444,7 +444,7 @@ func (a *WorkerAdapter) pausedNote(h model.Handoff) string {
 func questionPrompt(h model.Handoff, owner model.FamilyID) string {
 	q := h.Questions[len(h.Questions)-1]
 	return fmt.Sprintf("%s stopped work on %s (%s) with this question: %q\n", q.Family, h.ID, h.Kind, q.Question) +
-		fmt.Sprintf("If the source, the recorded decisions or the repository settle it, answer and say where the answer comes from: kvasir answer --id %s --actor %s --epoch %d --text \"<answer>\"\n", h.ID, owner, q.ClaimEpoch) +
+		fmt.Sprintf("If the source, the recorded decisions or the repository settle it, use your file tool, not the shell, to write the answer and where it comes from to a text file in the current directory. Keep it out of Git and run: kvasir answer --id %s --actor %s --epoch %d --file <answer.txt>\nThen delete that file.\n", h.ID, owner, q.ClaimEpoch) +
 		"If they do not, do not guess. Exit without answering, which leaves the question open for a person. Do not do the work yourself.\n"
 }
 

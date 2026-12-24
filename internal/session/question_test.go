@@ -31,7 +31,7 @@ func TestOwnerQuestionWake(t *testing.T) {
 	if !ok {
 		t.Fatal("an open question has no prompt")
 	}
-	assertContainsAll(t, "owner", prompt, "json or toml?", "kvasir answer --id H-1 --actor claude --epoch 1 ", "do not guess", "open for a person")
+	assertContainsAll(t, "owner", prompt, "json or toml?", "kvasir answer --id H-1 --actor claude --epoch 1 --file <answer.txt>", "delete that file", "do not guess", "open for a person")
 	if captureOwnerDecision(snap, ev) != nil {
 		t.Error("a turn that leaves the question open counts as a failed turn")
 	}
@@ -115,6 +115,6 @@ func TestWorkersAreToldToAskInsteadOfGuessing(t *testing.T) {
 		"implementer": BuildImplementPrompt(h, "gemini", brief.SourceSnapshot{}, brief.Brief{}, nil, nil, "ctx", "wt"),
 		"reviewer":    BuildReviewPrompt(r, "gemini", brief.ReviewPromptContext{}, "main", "", "ctx", "wt"),
 	} {
-		assertContainsAll(t, name, prompt, "kvasir ask --id H-1 --actor gemini --epoch 2", "do not guess")
+		assertContainsAll(t, name, prompt, "kvasir ask --id H-1 --actor gemini --epoch 2 --file <question.txt>", "delete that file", "do not guess")
 	}
 }

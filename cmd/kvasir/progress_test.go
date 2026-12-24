@@ -877,11 +877,34 @@ func TestStatusShowsOpenQuestion(t *testing.T) {
 	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "gemini")
-	mustRunOK(t, base, "ask", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--text", "json or toml?")
+	dir := t.TempDir()
+	question, blank, missing := filepath.Join(dir, "question.txt"), filepath.Join(dir, "blank.txt"), filepath.Join(dir, "missing.txt")
+	for path, text := range map[string]string{question: "json or toml?\nThe floor is permanence=automated.\n", blank: " \n"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, verb := range []string{"ask", "answer"} {
+		for _, tc := range []struct {
+			source []string
+			want   string
+		}{
+			{nil, "exactly one of --text and --file"},
+			{[]string{"--text", "json", "--file", question}, "exactly one of --text and --file"},
+			{[]string{"--file", blank}, "blank.txt is empty"},
+			{[]string{"--file", missing}, "missing.txt: no such file"},
+		} {
+			args := slices.Concat(base, []string{verb, "--id", "H-1", "--actor", "gemini", "--epoch", "1"}, tc.source)
+			if code, _, stderr := runCLI(t, args...); code != bus.ExitUsage || !strings.Contains(stderr, tc.want) {
+				t.Errorf("%s %q: exit %d, %s", verb, tc.source, code, stderr)
+			}
+		}
+	}
+	mustRunOK(t, base, "ask", "--id", "H-1", "--actor", "gemini", "--epoch", "1", "--file", question)
 
 	view := mustStatusViewJSON(t, repo)
 	hp := view.Progress.Handoffs[0]
-	if hp.State != stateBlocked || hp.Blocker != "question_open" || !strings.Contains(hp.Reason, "json or toml?") ||
+	if hp.State != stateBlocked || hp.Blocker != "question_open" || !strings.Contains(hp.Reason, "json or toml?\nThe floor is permanence=automated.") ||
 		!strings.Contains(hp.NextAction, "kvasir answer --id H-1 --actor human --epoch 1 ") || !strings.Contains(hp.Reason, "nobody is alerted") {
 		t.Fatalf("state=%s blocker=%q reason=%q next=%q", hp.State, hp.Blocker, hp.Reason, hp.NextAction)
 	}
@@ -890,12 +913,15 @@ func TestStatusShowsOpenQuestion(t *testing.T) {
 	}
 	mustRunOK(t, base, "answer", "--id", "H-1", "--actor", "human", "--epoch", "1", "--text", "json")
 	mustRunOK(t, base, "claim", "--actor", "gemini")
+	mustRunOK(t, base, "ask", "--id", "H-1", "--actor", "gemini", "--epoch", "2", "--text", "tabs?")
+	mustRunOK(t, base, "answer", "--id", "H-1", "--actor", "human", "--epoch", "2", "--file", question)
+	mustRunOK(t, base, "claim", "--actor", "gemini")
 	mustRunOK(t, base, "doctor")
 	events, err := os.ReadFile(filepath.Join(repo, ".kvasir", "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"verb":"ask"`, `"tier":1`, `"answered_by":"human"`} {
+	for _, want := range []string{`"verb":"ask"`, `"tier":1`, `"question":"tabs?"`, `"answer":"json"`, `"answer":"json or toml?\nThe floor is permanence=automated.","answered_by":"human"`} {
 		if !strings.Contains(string(events), want) {
 			t.Errorf("events lack %s", want)
 		}

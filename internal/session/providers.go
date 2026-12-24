@@ -339,9 +339,10 @@ func BuildReviewPrompt(h model.Handoff, family model.FamilyID, rc brief.ReviewPr
 // askNote keeps a worker from guessing what the owner meant (KV-26).
 func askNote(h model.Handoff, family model.FamilyID) string {
 	return "If the source, brief and decisions allow readings that lead to different results, and the repository does not settle it, do not guess. " +
-		"Commit unfinished work, then ask everything at once: " +
-		fmt.Sprintf("kvasir ask --id %s --actor %s --epoch %d --text \"<question, the readings you see and the one you would pick>\". ", h.ID, family, h.ClaimEpoch) +
-		"Then exit. The work continues in a new claim once there is an answer. Report smaller doubts under uncertainties instead.\n"
+		"Commit unfinished work. Then write everything you need to know, the readings you see and the one you would pick to one text file in your worktree. " +
+		"Use your file tool for it, because your CLI can refuse a shell command that contains the text. Keep the file out of Git and run: " +
+		fmt.Sprintf("kvasir ask --id %s --actor %s --epoch %d --file <question.txt>\n", h.ID, family, h.ClaimEpoch) +
+		"Then delete that file and exit. The work continues in a new claim once there is an answer. Report smaller doubts under uncertainties instead.\n"
 }
 
 func writeDecisions(b *strings.Builder, decisions []brief.Decision) {

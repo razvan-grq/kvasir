@@ -254,19 +254,45 @@ func cmdRelease(ctx context.Context, opts globalOpts, args []string) int {
 	return p.ok(h, fmt.Sprintf("released %s (status=%s)", h.ID, h.Status), "")
 }
 
+// textOrFile returns the text of a question or an answer. Workers pass a file, because a headless
+// provider can refuse a command line for what its quoted text contains.
+func textOrFile(text, file string) (string, error) {
+	if (text == "") == (file == "") {
+		return "", errors.New("pass exactly one of --text and --file")
+	}
+	if file == "" {
+		return text, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return "", fmt.Errorf("%s is empty", file)
+	}
+	return string(data), nil
+}
+
 func cmdAsk(ctx context.Context, opts globalOpts, args []string) int {
 	var req bus.AskRequest
+	var file string
 	if !parseSubFlags(opts, "ask", args, func(fs *flag.FlagSet) {
 		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
 		fs.StringVar((*string)(&req.Actor), "actor", "", "holder family ID")
 		fs.Uint64Var((*uint64)(&req.Epoch), "epoch", 0, "claim_epoch")
 		fs.StringVar(&req.Text, "text", "", "the question")
+		fs.StringVar(&file, "file", "", "path to a text file with the question, instead of --text")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	if req.ID == "" || req.Actor == "" || req.Text == "" {
-		return p.usageErr("--id, --actor and --text are required", `Example: kvasir ask --id H-0001 --actor gemini --epoch 1 --text "Which of the two formats?"`)
+	const example = "Example: kvasir ask --id H-0001 --actor gemini --epoch 1 --file question.txt"
+	if req.ID == "" || req.Actor == "" {
+		return p.usageErr("--id and --actor are required", example)
+	}
+	var err error
+	if req.Text, err = textOrFile(req.Text, file); err != nil {
+		return p.usageErr(err.Error(), example)
 	}
 	if n, err := strconv.Atoi(os.Getenv(session.EnvTier)); err == nil && model.Tier(n).Valid() {
 		req.Tier = model.Tier(n)
@@ -285,17 +311,24 @@ func cmdAsk(ctx context.Context, opts globalOpts, args []string) int {
 
 func cmdAnswer(ctx context.Context, opts globalOpts, args []string) int {
 	var req bus.AnswerRequest
+	var file string
 	if !parseSubFlags(opts, "answer", args, func(fs *flag.FlagSet) {
 		fs.StringVar((*string)(&req.ID), "id", "", "handoff ID")
 		fs.StringVar((*string)(&req.Actor), "actor", "", "human | owner family ID")
 		fs.Uint64Var((*uint64)(&req.Epoch), "epoch", 0, "claim_epoch of the question, as shown by kvasir status")
 		fs.StringVar(&req.Text, "text", "", "the answer")
+		fs.StringVar(&file, "file", "", "path to a text file with the answer, instead of --text")
 	}) {
 		return bus.ExitUsage
 	}
 	p := newPrinter(opts)
-	if req.ID == "" || req.Actor == "" || req.Epoch == 0 || req.Text == "" {
-		return p.usageErr("--id, --actor, --epoch and --text are required", `Example: kvasir answer --id H-0001 --actor human --epoch 1 --text "The first one"`)
+	const example = `Example: kvasir answer --id H-0001 --actor human --epoch 1 --text "The first one"`
+	if req.ID == "" || req.Actor == "" || req.Epoch == 0 {
+		return p.usageErr("--id, --actor and --epoch are required", example)
+	}
+	var err error
+	if req.Text, err = textOrFile(req.Text, file); err != nil {
+		return p.usageErr(err.Error(), example)
 	}
 	b, _, err := openBus(opts)
 	if err != nil {
