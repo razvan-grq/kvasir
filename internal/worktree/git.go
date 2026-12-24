@@ -279,6 +279,8 @@ func (g *GitAdapter) MergeInWorktree(ctx context.Context, base model.CommitHash,
 			unmerged, uErr := g.runGit(ctx, dir, "diff", "--name-only", "--diff-filter=U")
 			_, _ = g.runGit(ctx, dir, "merge", "--abort")
 			if uErr == nil && len(bytes.TrimSpace(unmerged)) > 0 {
+				// Like the output of a failed check, this is only shown, not recorded.
+				_, _ = fmt.Fprintf(os.Stderr, "merging %s conflicts in:\n%s", other, unmerged)
 				return bus.MergeResult{Conflict: true}, nil
 			}
 			return bus.MergeResult{}, fmt.Errorf("git merge %s: %w", other, err)

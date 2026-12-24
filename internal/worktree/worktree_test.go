@@ -242,12 +242,14 @@ func TestGitAdapterMergeConflictDetection(t *testing.T) {
 		t.Fatalf("Head B: %v", err)
 	}
 	runGitCmd(t, dir, "checkout", "main")
-	res, err := ga.MergeInWorktree(t.Context(), tipA, []model.CommitHash{tipB})
-	if err != nil {
-		t.Fatalf("MergeInWorktree conflict should not error, got %v", err)
-	}
-	if !res.Conflict {
-		t.Fatalf("expected Conflict=true, got %+v", res)
+	shown := captureStderr(t, func() {
+		res, err := ga.MergeInWorktree(t.Context(), tipA, []model.CommitHash{tipB})
+		if err != nil || !res.Conflict {
+			t.Fatalf("want a conflict without an error, got %+v, %v", res, err)
+		}
+	})
+	if want := "merging " + string(tipB) + " conflicts in:\na.txt\n"; shown != want {
+		t.Errorf("shown %q, want %q", shown, want)
 	}
 	// ResolveCommit accepts HEAD -> 40/64 hex and rejects option-like input.
 	resolved, err := ga.ResolveCommit(t.Context(), "HEAD")

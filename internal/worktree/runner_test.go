@@ -26,24 +26,32 @@ func TestExecRunnerOutput(t *testing.T) {
 		{"holdout", "printf secret; printf private >&2; exit 7", "", true, 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := os.CreateTemp(t.TempDir(), "output")
-			if err != nil {
-				t.Fatal(err)
-			}
-			old := os.Stderr
-			os.Stderr = f
-			defer func() { os.Stderr = old; _ = f.Close() }()
-			err = worktree.NewExecRunner(nil).Run(t.Context(), []string{"sh", "-c", tc.script}, 5*time.Second, tc.discard)
-			checkRunnerExit(t, err, tc.exit)
-			data, err := os.ReadFile(f.Name())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(data) != tc.want {
+			data := captureStderr(t, func() {
+				err := worktree.NewExecRunner(nil).Run(t.Context(), []string{"sh", "-c", tc.script}, 5*time.Second, tc.discard)
+				checkRunnerExit(t, err, tc.exit)
+			})
+			if data != tc.want {
 				t.Errorf("got %d bytes: %.100q, want %d bytes: %.100q", len(data), data, len(tc.want), tc.want)
 			}
 		})
 	}
+}
+
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old; _ = f.Close() }()
+	run()
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func checkRunnerExit(t *testing.T, err error, want int) {

@@ -53,6 +53,16 @@ func TestOwnerPromptGuidesFailedLand(t *testing.T) {
 	if !ok || !strings.Contains(prompt, guidance) || !strings.Contains(prompt, "on t1") || strings.Contains(prompt, "rework, land,") {
 		t.Fatalf("failed land prompt lacks corrective guidance: ok=%v\n%s", ok, prompt)
 	}
+	first := settledReviewSnap(model.ModeCruise, model.VerdictApprove, true).Handoffs[1]
+	second := first
+	second.ID, second.Kind, second.DeliveredCommit = "H-0003", model.KindTiebreak, new(model.CommitHash("tb"))
+	for _, reviews := range [][]model.Handoff{{first}, {first, second}} {
+		snap.Handoffs = append(snap.Handoffs[:1], reviews...)
+		prompt, _ = (&WorkerAdapter{}).ownerPrompt(snap, ev, "ctx")
+		if got := strings.Contains(prompt, "git diff "+string(*first.DeliveredCommit)+" tb"); got != (len(reviews) == 2) {
+			t.Errorf("%d approving reviews: prompt compares two: %v\n%s", len(reviews), got, prompt)
+		}
+	}
 	ev, snap = ownerWakeFixture(watch.WakeDelivered)
 	prompt, ok = resolveOwnerDecision(snap, ev, "ctx")
 	if !ok || strings.Contains(prompt, guidance) || !strings.Contains(prompt, "rework, land,") {

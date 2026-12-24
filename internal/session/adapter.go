@@ -685,17 +685,20 @@ func isActionableOwnerMode(mode model.Mode) bool {
 	return mode == "" || mode == model.ModeCruise || mode == model.ModeStrict
 }
 
-// ownerPrompt adds what the reports leave unchecked to the prompt for a live decision.
+// ownerPrompt adds what the handoffs and reports say about a live decision to its prompt.
 func (a *WorkerAdapter) ownerPrompt(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
 	prompt, ok := resolveOwnerDecision(snap, ev, ctxDir)
-	if ok && ev.Type == watch.WakeQuestion {
-		h, _ := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
-		return prompt + questionPrompt(h, ev.Family), true
-	}
-	if !ok || (ev.Type != watch.WakeDelivered && ev.Type != watch.WakeReviewSettled) {
-		return prompt, ok
-	}
 	impl, _ := findHandoffForStm(snap.Handoffs, ev.Stm, ev.HandoffID)
+	switch {
+	case !ok:
+		return prompt, false
+	case ev.Type == watch.WakeQuestion:
+		return prompt + questionPrompt(impl, ev.Family), true
+	case ev.Type == watch.WakeFailedLand:
+		return prompt + reviewClashNote(impl, snap.Handoffs), true
+	case ev.Type != watch.WakeDelivered && ev.Type != watch.WakeReviewSettled:
+		return prompt, true
+	}
 	if impl.Verdict != nil && *impl.Verdict == model.VerdictReject {
 		prompt += "If a finding is of a kind that a review reported before, also ask in the rework brief for a lint rule or test that catches that kind, with a failure message that says how to fix it.\n"
 	}
@@ -710,6 +713,17 @@ func (a *WorkerAdapter) ownerPrompt(snap bus.Snapshot, ev watch.WakeEvent, ctxDi
 		prompt += fmt.Sprintf("Left unchecked or uncertain, from the reports: %q. Before you land, settle each one or record a decision to accept it.\n", notes)
 	}
 	return prompt, true
+}
+
+// reviewClashNote names a cause of a failed land that the implementer cannot see: two approving
+// reviews that added the same file or the same top-level name.
+func reviewClashNote(impl model.Handoff, handoffs []model.Handoff) string {
+	reviews := model.ApprovingReviewCommits(impl, handoffs)
+	if len(reviews) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("The slice was merged together with the files that two approving reviews added. If both added the same file or the same top-level name, they clash with each other, and git diff %s %s shows it. "+
+		"The slice itself then needs no change. Say so in the rework brief, so that the implementer can deliver it again as it is, and ask for both reviews again.\n", reviews[0], reviews[1])
 }
 
 func resolveOwnerDecision(snap bus.Snapshot, ev watch.WakeEvent, ctxDir string) (string, bool) {
