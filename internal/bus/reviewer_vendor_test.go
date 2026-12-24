@@ -72,6 +72,14 @@ func settleReview(t *testing.T, b *bus.Bus, git *fakeGit, by model.FamilyID, ver
 	}
 }
 
+func firstReview(t *testing.T, b *bus.Bus, git *fakeGit, by model.FamilyID, verdict model.Verdict) {
+	t.Helper()
+	if _, err := b.Delegate(t.Context(), reviewRequest(model.KindVerify)); err != nil {
+		t.Fatal(err)
+	}
+	settleReview(t, b, git, by, verdict)
+}
+
 func TestComplexChangeNeedsSecondReviewFromAnotherVendor(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -96,6 +104,11 @@ func TestComplexChangeNeedsSecondReviewFromAnotherVendor(t *testing.T) {
 			if h.RequiresVerify != tc.gated || h.Complex != tc.second {
 				t.Errorf("requires_verify = %v, complex = %v, want %v, %v", h.RequiresVerify, h.Complex, tc.gated, tc.second)
 			}
+			if tc.gated {
+				if _, err := b.Land(ctx, "STM-1", "session"); bus.ExitCodeOf(err) != bus.ExitConflict {
+					t.Fatalf("landed before its review: %v", err)
+				}
+			}
 			// The author's family gives the first review of any change.
 			if v, err := b.Delegate(ctx, reviewRequest(model.KindVerify)); err != nil || len(v.ExcludeFamilies) != 0 || v.ExcludeVendor != "" {
 				t.Fatalf("first review excludes %v, %v", v.ExcludeFamilies, err)
@@ -105,6 +118,13 @@ func TestComplexChangeNeedsSecondReviewFromAnotherVendor(t *testing.T) {
 				if _, err := b.Land(ctx, "STM-1", "session"); bus.ExitCodeOf(err) != bus.ExitConflict {
 					t.Fatalf("landed after one review: %v", err)
 				}
+			}
+			if tc.small {
+				// One review is enough, also from the author's family.
+				if h, err := b.Land(ctx, "STM-1", "session"); err != nil || h.Status != model.HandoffSettled || git.refs["refs/heads/main"] == "c0" {
+					t.Fatalf("land after the review: %s, %v", h.Status, err)
+				}
+				return
 			}
 			r, err := b.Delegate(ctx, reviewRequest(model.KindTiebreak, tc.exclude...))
 			if err != nil || !slices.Equal(r.ExcludeFamilies, tc.exclude) || r.ExcludeVendor != tc.wantVendor {
@@ -123,26 +143,6 @@ func TestComplexChangeNeedsSecondReviewFromAnotherVendor(t *testing.T) {
 	}
 }
 
-func TestAuthorsFamilyCanApproveSimpleChange(t *testing.T) {
-	t.Parallel()
-	cfg := sharedVendorConfig()
-	cfg.Gate.ReviewSmall = true
-	b, git, _ := deliverBySession(t, cfg, "lib/a.go", false)
-	if _, err := b.Land(t.Context(), "STM-1", "session"); bus.ExitCodeOf(err) != bus.ExitConflict {
-		t.Fatalf("landed before its review: %v", err)
-	}
-	if _, err := b.Delegate(t.Context(), reviewRequest(model.KindVerify)); err != nil {
-		t.Fatal(err)
-	}
-	settleReview(t, b, git, "session", model.VerdictApprove)
-	if h, err := b.Land(t.Context(), "STM-1", "session"); err != nil || h.Status != model.HandoffSettled {
-		t.Fatalf("land after the review: %s, %v", h.Status, err)
-	}
-	if head := git.refs["refs/heads/main"]; head == "c0" {
-		t.Fatal("the target did not move")
-	}
-}
-
 func TestDelegateRefusesReviewWithoutIndependentReviewer(t *testing.T) {
 	t.Parallel()
 	for name, prepare := range map[string]func(model.Config, *bus.DelegateRequest){
@@ -156,10 +156,7 @@ func TestDelegateRefusesReviewWithoutIndependentReviewer(t *testing.T) {
 			cfg, req := sharedVendorConfig(), reviewRequest(model.KindTiebreak)
 			cfg.Roles.Verify = []model.FamilyID{"claude", "codex", "gemini"}
 			b, git, _ := deliverBySession(t, cfg, "auth/a.go", false)
-			if _, err := b.Delegate(t.Context(), reviewRequest(model.KindVerify)); err != nil {
-				t.Fatal(err)
-			}
-			settleReview(t, b, git, "claude", model.VerdictApprove)
+			firstReview(t, b, git, "claude", model.VerdictApprove)
 			prepare(cfg, &req)
 			if h, err := b.Delegate(t.Context(), req); bus.ExitCodeOf(err) != bus.ExitConflict {
 				t.Fatalf("got %s, %v, want a conflict", h.ID, err)
@@ -175,10 +172,7 @@ func TestDelegateRefusesReviewWithoutIndependentReviewer(t *testing.T) {
 func TestReworkKeepsComplexMark(t *testing.T) {
 	t.Parallel()
 	b, git, _ := deliverBySession(t, sharedVendorConfig(), "lib/a.go", true)
-	if _, err := b.Delegate(t.Context(), reviewRequest(model.KindVerify)); err != nil {
-		t.Fatal(err)
-	}
-	settleReview(t, b, git, "claude", model.VerdictReject)
+	firstReview(t, b, git, "claude", model.VerdictReject)
 	if _, err := b.Rework(t.Context(), "H-1", "session"); err != nil {
 		t.Fatal(err)
 	}
@@ -215,10 +209,7 @@ func TestChangedVendorsCannotGiveAuthorsVendorSecondReview(t *testing.T) {
 			if h.ClaimedVendor != "anthropic" {
 				t.Fatalf("claimed_vendor = %q", h.ClaimedVendor)
 			}
-			if _, err := b.Delegate(t.Context(), reviewRequest(model.KindVerify)); err != nil {
-				t.Fatal(err)
-			}
-			settleReview(t, b, git, "codex", model.VerdictApprove)
+			firstReview(t, b, git, "codex", model.VerdictApprove)
 			if tc.beforeDelegate != nil {
 				tc.beforeDelegate(cfg)
 			}

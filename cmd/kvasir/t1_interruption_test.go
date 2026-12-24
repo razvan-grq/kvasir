@@ -158,14 +158,11 @@ func TestT1ReviewRejectsBrokenImplementation(t *testing.T) {
 	t.Fatal("missing verification handoff")
 }
 
-func runT1Review(t *testing.T, implementation string) (t1Fixture, t1DraftReport, t1DraftReport) {
+// runT1Implement runs the implementer's turn to its delivery and returns its report.
+func runT1Implement(t *testing.T, fx t1Fixture, implementation string) t1DraftReport {
 	t.Helper()
-	bin := buildGoBinary(t, "kvasir", ".")
-	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
-	fx := setupT1Fixture(t, bin, stub)
-
-	implDraftPath := filepath.Join(t.TempDir(), "draft-impl.json")
-	implEnv := append(t1ControlStubEnv(fx, implementation, implDraftPath),
+	draftPath := filepath.Join(t.TempDir(), "draft-impl.json")
+	implEnv := append(t1ControlStubEnv(fx, implementation, draftPath),
 		"KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=gemini",
 		"KVASIR_STM="+t1StmID, "KVASIR_HANDOFF_ID="+t1ImplID,
 		"KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1",
@@ -174,7 +171,16 @@ func runT1Review(t *testing.T, implementation string) (t1Fixture, t1DraftReport,
 		"--repo", fx.repo, "wake-worker", "--provider", "gemini", "--bin", fx.stub); err != nil {
 		t.Fatalf("implement wake-worker failed: %v\n%s", err, out)
 	}
-	implDraft := readT1Draft(t, implDraftPath)
+	return readT1Draft(t, draftPath)
+}
+
+func runT1Review(t *testing.T, implementation string) (t1Fixture, t1DraftReport, t1DraftReport) {
+	t.Helper()
+	bin := buildGoBinary(t, "kvasir", ".")
+	stub := buildGoBinary(t, "t1stub", "./testdata/t1stub")
+	fx := setupT1Fixture(t, bin, stub)
+
+	implDraft := runT1Implement(t, fx, implementation)
 
 	// Delegate independent verification to codex (excluding both owner claude and implementer gemini).
 	t1MustRunOK(t, fx, "--json", "delegate", "--stm", t1StmID, "--id", t1RevID, "--dedupe", "t1-review",

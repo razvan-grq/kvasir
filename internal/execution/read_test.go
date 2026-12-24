@@ -217,7 +217,12 @@ func TestReadAttemptRejectsBrokenUnsupportedAndMismatchedRecords(t *testing.T) {
 		"zero finished_at_ns":    strings.Replace(validOutcome, `"finished_at_ns":2000`, `"finished_at_ns":0`, 1),
 		"duplicate result field": strings.Replace(validOutcome, `"result":"completed_transition"`, `"result":"completed_transition","result":"owner_exit_ok"`, 1),
 	}
-	for name, body := range outcomeCases {
+	assertOutcomesRejected(t, outcomeCases)
+}
+
+func assertOutcomesRejected(t *testing.T, cases map[string]string) {
+	t.Helper()
+	for name, body := range cases {
 		t.Run("outcome/"+name, func(t *testing.T) {
 			repo := newRepoWithKvasir(t)
 			writeSampleStart(t, repo)
@@ -227,6 +232,7 @@ func TestReadAttemptRejectsBrokenUnsupportedAndMismatchedRecords(t *testing.T) {
 			if _, err := execution.ReadAttempt(repo, sampleUUID1, 1); err == nil {
 				t.Fatalf("expected error for outcome/%s", name)
 			}
+			assertSafeLedgerErrContainsNoSecret(t, repo, "outcome/"+name)
 		})
 	}
 }

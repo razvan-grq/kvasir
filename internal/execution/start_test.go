@@ -70,7 +70,7 @@ func startPath(repo, id string, attempt int) string {
 	return filepath.Join(repo, ".kvasir", "executions", fmt.Sprintf("%s-a%d.start.json", id, attempt))
 }
 
-func assertExactJSONKeys(t *testing.T, data []byte) map[string]jsontext.Value {
+func assertExactJSONKeys(t *testing.T, data []byte, want []string) map[string]jsontext.Value {
 	t.Helper()
 	var obj map[string]jsontext.Value
 	if err := json.Unmarshal(data, &obj); err != nil {
@@ -81,8 +81,8 @@ func assertExactJSONKeys(t *testing.T, data []byte) map[string]jsontext.Value {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	if !slices.Equal(keys, expectedJSONKeys) {
-		t.Fatalf("JSON keys = %v, want %v", keys, expectedJSONKeys)
+	if !slices.Equal(keys, want) {
+		t.Fatalf("JSON keys = %v, want %v", keys, want)
 	}
 	return obj
 }
@@ -100,27 +100,19 @@ func assertNoTempFiles(t *testing.T, repo string) {
 	}
 }
 
-func TestStartStructExactFields(t *testing.T) {
-	want := []string{
-		"InvocationID",
-		"Attempt",
-		"StartedAtNS",
-		"Family",
-		"Role",
-		"Stm",
-		"HandoffID",
-		"Round",
-		"Epoch",
-		"RequestedModel",
-		"Effort",
-	}
-	rt := reflect.TypeFor[execution.Start]()
-	if rt.NumField() != len(want) {
-		t.Fatalf("Start has %d fields, want %d", rt.NumField(), len(want))
-	}
-	for i, name := range want {
-		if rt.Field(i).Name != name {
-			t.Errorf("field[%d] = %q, want %q", i, rt.Field(i).Name, name)
+func TestRecordStructExactFields(t *testing.T) {
+	for rt, want := range map[reflect.Type][]string{
+		reflect.TypeFor[execution.Start](): {
+			"InvocationID", "Attempt", "StartedAtNS", "Family", "Role", "Stm", "HandoffID", "Round", "Epoch", "RequestedModel", "Effort",
+		},
+		reflect.TypeFor[execution.Outcome](): {"InvocationID", "Attempt", "FinishedAtNS", "Started", "ExitCode", "SessionLost", "Result"},
+	} {
+		var got []string
+		for field := range rt.Fields() {
+			got = append(got, field.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s has fields %v, want %v", rt, got, want)
 		}
 	}
 }
@@ -137,7 +129,7 @@ func TestWriteStartPersistsSchemaAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read start file: %v", err)
 	}
-	obj := assertExactJSONKeys(t, data)
+	obj := assertExactJSONKeys(t, data, expectedJSONKeys)
 	if string(obj["schema_version"]) != "1" {
 		t.Fatalf("schema_version = %s, want 1", obj["schema_version"])
 	}
@@ -193,7 +185,7 @@ func TestWriteStartAllowsZeroHandoffFieldsForOwner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read owner start: %v", err)
 	}
-	obj := assertExactJSONKeys(t, data)
+	obj := assertExactJSONKeys(t, data, expectedJSONKeys)
 	if string(obj["schema_version"]) != "1" || string(obj["handoff_id"]) != `""` || string(obj["round"]) != "0" || string(obj["epoch"]) != "0" {
 		t.Fatalf("unexpected owner record: %v", obj)
 	}
@@ -289,7 +281,7 @@ func TestWriteStartConcurrentWritersSingleWinner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read winning file: %v", err)
 	}
-	assertExactJSONKeys(t, data)
+	assertExactJSONKeys(t, data, expectedJSONKeys)
 	var got execution.Start
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("unmarshal winning file: %v", err)

@@ -213,18 +213,7 @@ func TestReadAttemptV2RejectsMalformedAndMisversionedRecords(t *testing.T) {
 		"v2 unsupported schema ver": strings.Replace(validV2, `"schema_version":2`, `"schema_version":3`, 1),
 		"v2 trailing garbage":       validV2 + ` {}`,
 	}
-	for name, body := range cases {
-		t.Run(name, func(t *testing.T) {
-			repo := newRepoWithKvasir(t)
-			writeSampleStart(t, repo)
-			if err := os.WriteFile(outcomePath(repo, sampleUUID1, 1), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := execution.ReadAttempt(repo, sampleUUID1, 1); err == nil {
-				t.Fatalf("expected error for %s", name)
-			}
-		})
-	}
+	assertOutcomesRejected(t, cases)
 }
 
 func TestReadAttemptV1RemainsBackwardCompatible(t *testing.T) {

@@ -86,22 +86,9 @@ func setupTierFixture(t *testing.T) (bin, repo string) {
 	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
-	cfgPath := filepath.Join(repo, "kvasir.toml")
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := strings.Replace(string(raw), "[families.gemini]\nvendor = \"google\"\n", "[families.gemini]\nvendor = \"google\"\nwake_tier = 3\n", 1) +
-		"\n[families.gemini.tiers]\n1 = { model = \"g-small\" }\n3 = { model = \"g-large\", effort = \"high\" }\n" +
-		"\n[roles.tiers]\nimplement = 1\n"
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	changeFixtureConfig(t, repo, "[families.gemini]\nvendor = \"google\"\n", "[families.gemini]\nvendor = \"google\"\nwake_tier = 3\n",
+		"[roles]\n", "[families.gemini.tiers]\n1 = { model = \"g-small\" }\n3 = { model = \"g-large\", effort = \"high\" }\n\n[roles.tiers]\nimplement = 1\n\n[roles]\n")
+	delegateFixture(t, bin, repo)
 	return bin, repo
 }
 

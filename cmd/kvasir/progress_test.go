@@ -61,10 +61,7 @@ func TestStatusAndWakeMissingLauncherBlocker(t *testing.T) {
 
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, missingLauncher)
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	delegateFixture(t, bin, repo)
 
 	assertWakeMissingLauncherErrors(t, repo, missingLauncher)
 
@@ -420,10 +417,7 @@ func TestStatusDistinguishesRunningWaitingBlockedAndUnknown(t *testing.T) {
 	okLauncher := writeExecutableStub(t, "ok.sh", "#!/bin/sh\nexit 0\n")
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	configureFamilyWakeCmds(t, repo, bin, okLauncher, okLauncher)
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	delegateFixture(t, bin, repo)
 
 	// 1. waiting: ready handoff with valid wake_cmd and published brief.
 	assertStatusState(t, repo, stateWaiting)
@@ -468,17 +462,7 @@ func TestStatusAsksForClaimWhenFamilyIsNotLaunched(t *testing.T) {
 	repo := initFixtureGitRepo(t)
 	base := []string{"--repo", repo}
 	mustRunOK(t, base, "init", "--branch", "main", "--write-config")
-	cfgPath := filepath.Join(repo, "kvasir.toml")
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := strings.Replace(string(raw), "wake_cmd = [\"gemini-wake\"]\n", "", 1)
-	cfg = strings.Replace(cfg, `wake_cmd = ["claude-wake"]`, `wake_cmd = ["true"]`, 1)
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitFixtureFile(t, repo, "kvasir.toml", "gemini is not launched")
+	changeFixtureConfig(t, repo, "wake_cmd = [\"gemini-wake\"]\n", "", `"claude-wake"`, `"true"`)
 	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "gemini")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--exclude", "claude", "--actor", "gemini")
 
@@ -499,17 +483,8 @@ func TestStatusAfterReviewOfComplexChangeRunsOutOfAttempts(t *testing.T) {
 	repo := initFixtureGitRepo(t)
 	base := []string{"--repo", repo}
 	mustRunOK(t, base, "init", "--branch", "main", "--write-config")
-	cfgPath := filepath.Join(repo, "kvasir.toml")
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := strings.NewReplacer("max_reoffers = 3", "max_reoffers = 1", "base_backoff_s = 5", "base_backoff_s = 1",
-		`"claude-wake"`, `"true"`, `"gemini-wake"`, `"true"`).Replace(string(raw))
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	commitFixtureFile(t, repo, "kvasir.toml", "few attempts")
+	changeFixtureConfig(t, repo, "max_reoffers = 3", "max_reoffers = 1", "base_backoff_s = 5", "base_backoff_s = 1",
+		`"claude-wake"`, `"true"`, `"gemini-wake"`, `"true"`)
 	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d", "--write", "foo.go", "--complex", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "gemini")

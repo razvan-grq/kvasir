@@ -754,19 +754,7 @@ func TestReadAndListRejectMalformedAndCrossVersionIdentityRecords(t *testing.T) 
 		"v3 mismatched attempt":     strings.Replace(validOutV3, `"attempt":1`, `"attempt":5`, 1),
 		"v3 bad usage inside":       strings.Replace(validOutV3, `"usage":null`, `"usage":{"provider":"`+identitySecret+`","coverage":"unknown","attribution":"unknown","input_tokens":null,"output_tokens":null,"cached_input_tokens":null,"cache_creation_input_tokens":null,"reasoning_tokens":null,"total_tokens":null,"reported_cost_usd":null,"observed_events":0,"rejected_events":0}`, 1),
 	}
-	for name, body := range outCases {
-		t.Run("outcome/"+name, func(t *testing.T) {
-			repo := newRepoWithKvasir(t)
-			writeSampleStart(t, repo)
-			if err := os.WriteFile(outcomePath(repo, sampleUUID1, 1), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := execution.ReadAttempt(repo, sampleUUID1, 1); err == nil {
-				t.Fatalf("ReadAttempt accepted outcome/%s", name)
-			}
-			assertSafeLedgerErrContainsNoSecret(t, repo, "outcome/"+name)
-		})
-	}
+	assertOutcomesRejected(t, outCases)
 }
 
 func assertSafeLedgerErrContainsNoSecret(t *testing.T, repo, label string) {

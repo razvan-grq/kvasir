@@ -2,15 +2,12 @@ package execution_test
 
 import (
 	"bytes"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,44 +52,6 @@ func writeSampleStart(t *testing.T, repo string) execution.Start {
 	return s
 }
 
-func assertExactOutcomeJSONKeys(t *testing.T, data []byte) map[string]jsontext.Value {
-	t.Helper()
-	var obj map[string]jsontext.Value
-	if err := json.Unmarshal(data, &obj); err != nil {
-		t.Fatalf("unmarshal outcome JSON: %v (raw=%q)", err, data)
-	}
-	keys := make([]string, 0, len(obj))
-	for k := range obj {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	if !slices.Equal(keys, expectedOutcomeJSONKeys) {
-		t.Fatalf("outcome JSON keys = %v, want %v", keys, expectedOutcomeJSONKeys)
-	}
-	return obj
-}
-
-func TestOutcomeStructExactFields(t *testing.T) {
-	want := []string{
-		"InvocationID",
-		"Attempt",
-		"FinishedAtNS",
-		"Started",
-		"ExitCode",
-		"SessionLost",
-		"Result",
-	}
-	rt := reflect.TypeFor[execution.Outcome]()
-	if rt.NumField() != len(want) {
-		t.Fatalf("Outcome has %d fields, want %d", rt.NumField(), len(want))
-	}
-	for i, name := range want {
-		if rt.Field(i).Name != name {
-			t.Errorf("field[%d] = %q, want %q", i, rt.Field(i).Name, name)
-		}
-	}
-}
-
 func TestWriteOutcomeSchemaNullExitAndPermissions(t *testing.T) {
 	repo := newRepoWithKvasir(t)
 	s := writeSampleStart(t, repo)
@@ -108,7 +67,7 @@ func TestWriteOutcomeSchemaNullExitAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read outcome file: %v", err)
 	}
-	obj := assertExactOutcomeJSONKeys(t, data)
+	obj := assertExactJSONKeys(t, data, expectedOutcomeJSONKeys)
 	if string(obj["schema_version"]) != "1" {
 		t.Fatalf("schema_version = %s, want 1", obj["schema_version"])
 	}
@@ -144,7 +103,7 @@ func TestWriteOutcomePreservesExplicitZeroAndNonZeroExit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read outcome %d: %v", code, err)
 		}
-		obj := assertExactOutcomeJSONKeys(t, data)
+		obj := assertExactJSONKeys(t, data, expectedOutcomeJSONKeys)
 		if string(obj["exit_code"]) != strconv.Itoa(code) {
 			t.Fatalf("exit_code = %s, want %d", obj["exit_code"], code)
 		}
@@ -300,7 +259,7 @@ func TestWriteOutcomeConcurrentWritersSingleWinner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertExactOutcomeJSONKeys(t, data)
+	assertExactJSONKeys(t, data, expectedOutcomeJSONKeys)
 	var got execution.Outcome
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)

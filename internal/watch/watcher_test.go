@@ -443,13 +443,17 @@ func TestWatcherAsksOwnerThenPerson(t *testing.T) {
 	}
 }
 
-// An answer that arrives during the owner's turn leaves nothing to alert anybody about.
-func TestWatcherDoesNotAlertAnsweredQuestion(t *testing.T) {
-	fs := &fakeStore{cfg: sampleConfig(), snap: bus.Snapshot{
+func openQuestion() bus.Snapshot {
+	return bus.Snapshot{
 		Bus:      model.Bus{Mode: model.ModeCruise},
 		Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
 		Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1}},
-	}}
+	}
+}
+
+// An answer that arrives during the owner's turn leaves nothing to alert anybody about.
+func TestWatcherDoesNotAlertAnsweredQuestion(t *testing.T) {
+	fs := &fakeStore{cfg: sampleConfig(), snap: openQuestion()}
 	fn := &questionNotifier{onWake: func() {
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
@@ -471,14 +475,7 @@ func TestWatcherChecksQuestionAgainBeforeAlert(t *testing.T) {
 		"escalated":   func(s *bus.Snapshot) { s.Stimuli[0].Status = model.StimulusEscalated },
 	} {
 		t.Run(name, func(t *testing.T) {
-			open := func() bus.Snapshot {
-				return bus.Snapshot{
-					Bus:      model.Bus{Mode: model.ModeCruise},
-					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
-					Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Status: model.HandoffAsked, Round: 1, ClaimEpoch: 1}},
-				}
-			}
-			fs := &lateStore{fakeStore: fakeStore{cfg: sampleConfig(), snap: open()}}
+			fs := &lateStore{fakeStore: fakeStore{cfg: sampleConfig(), snap: openQuestion()}}
 			turn := make(chan struct{})
 			fn := &questionNotifier{onWake: func() { <-turn }}
 			w := watch.New(fs, fn, time.Second)
@@ -487,7 +484,7 @@ func TestWatcherChecksQuestionAgainBeforeAlert(t *testing.T) {
 			}
 			fs.afterStatus = func() {
 				fs.afterStatus = nil
-				after := open()
+				after := openQuestion()
 				change(&after)
 				fs.mu.Lock()
 				fs.snap = after

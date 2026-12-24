@@ -379,14 +379,7 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 
 	regReal, cs := mustOpenRegistryAndCtx(t, realRepo)
 	regAlias, _ := mustOpenRegistryAndCtx(t, aliasRepo)
-	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 2}}},
-		snap: bus.Snapshot{
-			Bus:      model.Bus{Mode: model.ModeCruise},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
-			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
-		},
-	}
+	fb, ev := deliveredTo("claude", model.ModeCruise, 2)
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	br := &blockingRunner{entered: entered, release: release}
@@ -396,7 +389,6 @@ func TestRepoAliasExclusivityAndIndependentForks(t *testing.T) {
 	adReal.lookPath = func(string) (string, error) { return "/bin/true", nil }
 	adAlias.lookPath = func(string) (string, error) { return "/bin/true", nil }
 
-	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	errs := make(chan error, 2)
 	go func() { errs <- adReal.HandleWake(t.Context(), ev) }()
 	select {
@@ -564,16 +556,21 @@ func TestStartupGuardProtectsCapacityBeforeChildPIDPersisted(t *testing.T) {
 	}
 }
 
-func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
-	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+// deliveredTo returns a bus with one delivered handoff that waits for owner, and the wake for it.
+func deliveredTo(owner model.FamilyID, mode model.Mode, maxWIP int) (*fakeBus, watch.WakeEvent) {
 	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
+		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{owner: {Vendor: "anthropic", MaxWIP: maxWIP}}},
 		snap: bus.Snapshot{
-			Bus:      model.Bus{Mode: model.ModeStrict},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
+			Bus:      model.Bus{Mode: mode},
+			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: owner, Status: model.StimulusActive}},
 			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
 		},
 	}
+	return fb, watch.WakeEvent{Type: watch.WakeDelivered, Family: owner, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
+}
+
+func TestStrictModeOwnerExecutionAndIncidentSuppression(t *testing.T) {
+	fb, ev := deliveredTo("claude", model.ModeStrict, 1)
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"strict-sid"}`)}}}
 	ad, _, _ := setupAdapter(t, fb, fr, "claude")
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 1 {
@@ -711,21 +708,13 @@ func TestEachProviderRebuildsOnceOnCapturedLossLine(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.fam), func(t *testing.T) {
-			fb := &fakeBus{
-				cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{tc.fam: {MaxWIP: 1}}},
-				snap: bus.Snapshot{
-					Bus:      model.Bus{Mode: model.ModeStrict},
-					Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: tc.fam, Status: model.StimulusActive}},
-					Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
-				},
-			}
+			fb, ev := deliveredTo(tc.fam, model.ModeStrict, 1)
 			fr := &fakeRunner{results: []ExecResult{
 				{Started: true, Stderr: []byte(tc.stderr), Err: errors.New("exit status 1")},
 				{Started: true, Stdout: []byte(`{"session_id":"rebuilt-1","conversation_id":"rebuilt-1","thread_id":"rebuilt-1"}`)},
 			}}
 			ad, _, reg := setupAdapter(t, fb, fr, string(tc.fam))
 			seedOwnerSessionID(t, reg, tc.fam, id)
-			ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: tc.fam, Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 			if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, ErrIncompleteOwnerDecision) || len(fr.calls) != 2 {
 				t.Fatalf("%s: expected 1 authorized rebuild (2 calls), got err=%v calls=%d", tc.fam, err, len(fr.calls))
 			}
@@ -752,14 +741,7 @@ func seedOwnerSessionID(t *testing.T, reg *Registry, fam model.FamilyID, sid str
 }
 
 func TestFailedResumePreservesStoredIDOnConflictingStdout(t *testing.T) {
-	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
-		snap: bus.Snapshot{
-			Bus:      model.Bus{Mode: model.ModeStrict},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
-			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
-		},
-	}
+	fb, ev := deliveredTo("claude", model.ModeStrict, 1)
 	failure := errors.New("exit status 1")
 	fr := &fakeRunner{results: []ExecResult{
 		{
@@ -772,7 +754,6 @@ func TestFailedResumePreservesStoredIDOnConflictingStdout(t *testing.T) {
 	}}
 	ad, _, reg := setupAdapter(t, fb, fr, "claude")
 	seedOwnerSessionID(t, reg, "claude", "saved-id")
-	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	if err := ad.HandleWake(t.Context(), ev); !errors.Is(err, failure) || len(fr.calls) != 1 {
 		t.Fatalf("first wake err=%v calls=%d", err, len(fr.calls))
 	}
@@ -834,19 +815,11 @@ func TestRebuildStartupGuardHelper(t *testing.T) {
 func buildCrashAdapter(t *testing.T, repo string, runner Runner) (*WorkerAdapter, watch.WakeEvent) {
 	t.Helper()
 	reg, cs := mustOpenRegistryAndCtx(t, repo)
-	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
-		snap: bus.Snapshot{
-			Bus:      model.Bus{Mode: model.ModeStrict},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
-			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
-		},
-	}
+	fb, ev := deliveredTo("claude", model.ModeStrict, 1)
 	p, err := BuiltinProvider("claude", filepath.Join(repo, "fake-provider"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	return NewWorkerAdapter(repo, fb, reg, cs, p, runner), ev
 }
 

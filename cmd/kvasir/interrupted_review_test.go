@@ -110,16 +110,7 @@ func TestT1RecoveryWatchHelper(t *testing.T) {
 func setupT1InterruptOnlyReview(t *testing.T, bin, stub, implementation string) (t1Fixture, string) {
 	t.Helper()
 	fx, _ := setupT1RecoveryFixture(t, bin, stub)
-	implDraftPath := filepath.Join(t.TempDir(), "draft-impl.json")
-	implEnv := append(t1ControlStubEnv(fx, implementation, implDraftPath),
-		"KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=gemini",
-		"KVASIR_STM="+t1StmID, "KVASIR_HANDOFF_ID="+t1ImplID,
-		"KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1",
-	)
-	if out, err := runCmdWithIsolatedEnv(t, 60*time.Second, implEnv, fx.bin,
-		"--repo", fx.repo, "wake-worker", "--provider", "gemini", "--bin", fx.stub); err != nil {
-		t.Fatalf("implement wake-worker failed: %v\n%s", err, out)
-	}
+	runT1Implement(t, fx, implementation)
 	t1MustRunOK(t, fx, "--json", "delegate", "--stm", t1StmID, "--id", t1RevID, "--dedupe", "t1-review",
 		"--kind", "verify", "--cap", "core", "--parent", t1ImplID, "--exclude", "gemini,claude",
 		"--write", "foo_test.go", "--actor", "claude")
@@ -130,17 +121,7 @@ func setupT1InterruptOnlyReview(t *testing.T, bin, stub, implementation string) 
 func setupT1InterruptedReview(t *testing.T, bin, stub, implementation string) t1InterruptedReview {
 	t.Helper()
 	fx, home := setupT1RecoveryFixture(t, bin, stub)
-	implDraftPath := filepath.Join(t.TempDir(), "draft-impl.json")
-	implEnv := append(t1ControlStubEnv(fx, implementation, implDraftPath),
-		"KVASIR_WAKE_TYPE=ready", "KVASIR_FAMILY=gemini",
-		"KVASIR_STM="+t1StmID, "KVASIR_HANDOFF_ID="+t1ImplID,
-		"KVASIR_HANDOFF_KIND=implement", "KVASIR_ROUND=1",
-	)
-	if out, err := runCmdWithIsolatedEnv(t, 60*time.Second, implEnv, fx.bin,
-		"--repo", fx.repo, "wake-worker", "--provider", "gemini", "--bin", fx.stub); err != nil {
-		t.Fatalf("implement wake-worker failed: %v\n%s", err, out)
-	}
-	implDraft := readT1Draft(t, implDraftPath)
+	implDraft := runT1Implement(t, fx, implementation)
 
 	t1MustRunOK(t, fx, "--json", "delegate", "--stm", t1StmID, "--id", t1RevID, "--dedupe", "t1-review",
 		"--kind", "verify", "--cap", "core", "--parent", t1ImplID, "--exclude", "gemini,claude",

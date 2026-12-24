@@ -23,19 +23,9 @@ const (
 )
 
 func listStart(id string, attempt int, ts int64) execution.Start {
-	return execution.Start{
-		InvocationID:   id,
-		Attempt:        attempt,
-		StartedAtNS:    ts,
-		Family:         "gemini",
-		Role:           "implement",
-		Stm:            "STM-2005",
-		HandoffID:      "H-2005",
-		Round:          1,
-		Epoch:          1,
-		RequestedModel: "gemini-2.5-pro",
-		Effort:         "high",
-	}
+	s := sampleWorkerStart()
+	s.InvocationID, s.Attempt, s.StartedAtNS, s.Stm, s.HandoffID = id, attempt, ts, "STM-2005", "H-2005"
+	return s
 }
 
 func listOutcome(id string, attempt int, ts int64, exit *int, result string) execution.Outcome {

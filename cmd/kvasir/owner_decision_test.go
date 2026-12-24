@@ -19,11 +19,7 @@ func setupRejectedReviewFixture(t *testing.T) (bin, repo string) {
 	bin = buildGoBinary(t, "kvasir", ".")
 	repo = initFixtureGitRepo(t)
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
-	cfgPath := filepath.Join(repo, "kvasir.toml")
-	cfgBytes, _ := os.ReadFile(cfgPath)
-	updated := strings.Replace(string(cfgBytes), "max_unverified_files = 8", "max_unverified_files = 0", 1)
-	_ = os.WriteFile(cfgPath, []byte(updated), 0o644)
-	commitFixtureFile(t, repo, "kvasir.toml", "config")
+	changeFixtureConfig(t, repo, "max_unverified_files = 8", "max_unverified_files = 0")
 	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0776", "--actor", "gemini")
 
 	src := filepath.Join(t.TempDir(), "src.json")

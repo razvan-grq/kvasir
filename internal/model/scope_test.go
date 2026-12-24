@@ -185,8 +185,8 @@ func FuzzScopeOverlapAndContainment(f *testing.F) {
 		if ea.Overlaps(eb) != eb.Overlaps(ea) {
 			t.Fatalf("asymmetric Overlaps(%q, %q)", rawA, rawB)
 		}
-		upperA, errUA := model.ParseScopeEntry(refASCIIUpper(rawA))
-		lowerB, errLB := model.ParseScopeEntry(refASCIIFold(rawB))
+		upperA, errUA := model.ParseScopeEntry(refASCIICase(rawA, 'a'))
+		lowerB, errLB := model.ParseScopeEntry(refASCIICase(rawB, 'A'))
 		if errUA == nil && errLB == nil && ea.Overlaps(eb) != upperA.Overlaps(lowerB) {
 			t.Fatalf("case-folding drift on Overlaps(%q, %q)", rawA, rawB)
 		}
@@ -202,7 +202,7 @@ func FuzzScopeOverlapAndContainment(f *testing.F) {
 }
 
 func refKV10Overlap(a, b string) bool {
-	fa, fb := refASCIIFold(a), refASCIIFold(b)
+	fa, fb := refASCIICase(a, 'A'), refASCIICase(b, 'A')
 	if fa == fb {
 		return true
 	}
@@ -221,30 +221,15 @@ func refDirCovers(dir, other string) bool {
 	return other == dir || strings.HasPrefix(other, dir+"/")
 }
 
-func refASCIIFold(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := range len(s) {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
+// refASCIICase flips the case of the 26 letters that start at first.
+func refASCIICase(s string, first byte) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= first && c < first+26 {
+			b[i] = c ^ 0x20
 		}
-		b.WriteByte(c)
 	}
-	return b.String()
-}
-
-func refASCIIUpper(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := range len(s) {
-		c := s[i]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
+	return string(b)
 }
 
 func BenchmarkParseScopeEntry(b *testing.B) {

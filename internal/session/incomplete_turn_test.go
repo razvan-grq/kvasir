@@ -196,14 +196,7 @@ func assertDiagTruncationAndRetention(t *testing.T, reg *Registry) {
 
 func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	t.Helper()
-	fb := &fakeBus{
-		cfg: model.Config{Families: map[model.FamilyID]model.FamilyConfig{"claude": {Vendor: "anthropic", MaxWIP: 1}}},
-		snap: bus.Snapshot{
-			Bus:      model.Bus{Mode: model.ModeCruise},
-			Stimuli:  []model.Stimulus{{ID: "STM-1", Owner: "claude", Status: model.StimulusActive}},
-			Handoffs: []model.Handoff{{ID: "H-1", Stm: "STM-1", Kind: model.KindImplement, Status: model.HandoffDelivered, Round: 1, ClaimEpoch: 1}},
-		},
-	}
+	fb, ev := deliveredTo("claude", model.ModeCruise, 1)
 	fr := &fakeRunner{results: []ExecResult{{Started: true, Stdout: []byte(`{"session_id":"ok-sid"}`)}}}
 	ad, _, reg2 := setupAdapter(t, fb, fr, "claude")
 	if err := os.WriteFile(reg2.DiagnosticsDir(), []byte("blocker"), 0o600); err != nil {
@@ -215,7 +208,6 @@ func assertUnwritableDiagDoesNotHideResult(t *testing.T) {
 	settled.Handoffs = []model.Handoff{fb.snap.Handoffs[0]}
 	settled.Handoffs[0].Status = model.HandoffSettled
 	ad.bus = &seqBus{fakeBus: fakeBus{cfg: fb.cfg}, snaps: []bus.Snapshot{fb.snap, fb.snap, settled}}
-	ev := watch.WakeEvent{Type: watch.WakeDelivered, Family: "claude", Stm: "STM-1", HandoffID: "H-1", Round: 1, Epoch: 1}
 	if err := ad.HandleWake(t.Context(), ev); err != nil || len(fr.calls) != 1 {
 		t.Fatalf("diagnostic write error must not hide success or replay (err=%v calls=%d)", err, len(fr.calls))
 	}

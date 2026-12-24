@@ -19,13 +19,7 @@ import (
 func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
-	repo := initFixtureGitRepo(t)
-	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
-	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	repo := setupBoundaryRepo(t, bin)
 
 	// Negative case: fake worker renews, edits foo.go, exits 0 without commit/report/deliver.
 	incomplete := filepath.Join(t.TempDir(), "incomplete.sh")
@@ -61,13 +55,7 @@ func TestWakeWorkerIncompleteTurnFailsAndPreservesEdits(t *testing.T) {
 func TestWakeWorkerCompletedDeliveryExitsZero(t *testing.T) {
 	t.Parallel()
 	bin := buildGoBinary(t, "kvasir", ".")
-	repo := initFixtureGitRepo(t)
-	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
-	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	repo := setupBoundaryRepo(t, bin)
 
 	done := filepath.Join(t.TempDir(), "done.sh")
 	script := "#!/bin/sh\nset -eu\n" +
@@ -146,15 +134,21 @@ func TestWatchRetriesOwnerFailureButNotIncompleteWorker(t *testing.T) {
 	})
 }
 
+// delegateFixture leaves one ready implement handoff, H-0001, with a published brief.
+func delegateFixture(t *testing.T, bin, repo string) {
+	t.Helper()
+	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
+	writeFixtureContext(t, bin, repo)
+	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
+		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+}
+
 func setupBoundaryRepo(t *testing.T, bin string) string {
 	t.Helper()
 	repo := initFixtureGitRepo(t)
 	runFixtureCLI(t, bin, repo, "init", "--branch", "main", "--write-config")
 	commitFixtureFile(t, repo, "kvasir.toml", "config")
-	runFixtureCLI(t, bin, repo, "open", "--stm", "STM-0001", "--actor", "claude")
-	writeFixtureContext(t, bin, repo)
-	runFixtureCLI(t, bin, repo, "delegate", "--stm", "STM-0001", "--id", "H-0001", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "foo.go", "--actor", "claude")
+	delegateFixture(t, bin, repo)
 	return repo
 }
 
@@ -287,6 +281,25 @@ func initFixtureGitRepo(t *testing.T) string {
 		}
 	}
 	return repo
+}
+
+// changeFixtureConfig replaces text in kvasir.toml, given as pairs of old and new, and commits it.
+func changeFixtureConfig(t *testing.T, repo string, oldNew ...string) {
+	t.Helper()
+	path := filepath.Join(repo, "kvasir.toml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(oldNew); i += 2 {
+		if !strings.Contains(string(raw), oldNew[i]) {
+			t.Fatalf("kvasir.toml has no %q", oldNew[i])
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.NewReplacer(oldNew...).Replace(string(raw))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFixtureFile(t, repo, "kvasir.toml", "config")
 }
 
 func commitFixtureFile(t *testing.T, repo, rel, msg string) {

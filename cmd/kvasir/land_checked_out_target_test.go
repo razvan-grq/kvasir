@@ -12,20 +12,26 @@ import (
 	"github.com/razvan-grq/kvasir/internal/model"
 )
 
-func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
-	t.Parallel()
-	dir := setupGitRepo(t)
-	base := []string{"--repo", dir, "--json"}
+// deliverHelloFix returns a repository with one delivered change, the flags to use it and the delivered commit.
+func deliverHelloFix(t *testing.T) (dir string, base []string, commit string) {
+	t.Helper()
+	dir = setupGitRepo(t)
+	base = []string{"--repo", dir, "--json"}
 	mustRunOK(t, base, "init", "--branch", "main")
 	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
 	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d1",
 		"--kind", "implement", "--cap", "core", "--write", "hello.txt,hello_test.go", "--actor", "claude")
 	mustRunOK(t, base, "claim", "--actor", "gemini")
-
 	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
-	commit := commitHelloFix(t, wt)
+	commit = commitHelloFix(t, wt)
 	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
 		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
+	return dir, base, commit
+}
+
+func TestLandRefusesCheckedOutTargetUntilFreed(t *testing.T) {
+	t.Parallel()
+	dir, base, commit := deliverHelloFix(t)
 
 	// 1. Clean primary checkout holding main -> refused, unchanged.
 	oldMain := gitOut(t, dir, "rev-parse", "refs/heads/main")
@@ -136,17 +142,7 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 }
 
 func TestLandRefusesOnSecondWorktreeInspection(t *testing.T) {
-	dir := setupGitRepo(t)
-	base := []string{"--repo", dir, "--json"}
-	mustRunOK(t, base, "init", "--branch", "main")
-	mustRunOK(t, base, "open", "--stm", "STM-1", "--actor", "claude")
-	mustRunOK(t, base, "delegate", "--stm", "STM-1", "--id", "H-1", "--dedupe", "d1",
-		"--kind", "implement", "--cap", "core", "--write", "hello.txt,hello_test.go", "--actor", "claude")
-	mustRunOK(t, base, "claim", "--actor", "gemini")
-	wt := filepath.Join(dir, ".kvasir", "worktrees", "kvasir__STM-1__H-1__e1")
-	commit := commitHelloFix(t, wt)
-	mustRunOK(t, base, "deliver", "--id", "H-1", "--actor", "gemini", "--epoch", "1",
-		"--commit", commit, "--fidelity", "reproduced", "--permanence", "automated")
+	dir, base, commit := deliverHelloFix(t)
 	oldMain := gitOut(t, dir, "rev-parse", "refs/heads/main")
 	gitOut(t, dir, "checkout", "-q", "--detach", oldMain)
 

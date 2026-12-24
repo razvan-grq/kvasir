@@ -127,17 +127,19 @@ func openProbeBus(t *testing.T) (*Bus, *probeClock, *probeGit) {
 	return b, clk, git
 }
 
+func implementRequest(id model.HandoffID, stm model.StimulusID, path string) DelegateRequest {
+	return DelegateRequest{
+		ID: id, Stm: stm, Actor: "claude", DedupeKey: model.DedupeKey(id), Kind: model.KindImplement, Capability: "core",
+		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry(path)}, Priority: model.Priority{CostOfDelay: 1, DurationEst: 1},
+	}
+}
+
 func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	b, clk, _ := openProbeBus(t)
 	ctx := t.Context()
 
 	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
-	_, _ = b.Delegate(ctx, DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
+	_, _ = b.Delegate(ctx, implementRequest("H-1", "STM-1", "a.go"))
 	_, _ = b.Claim(ctx, "gemini")
 	if _, err := b.Reset(ctx, model.ActorHuman); err != nil {
 		t.Fatalf("Reset: %v", err)
@@ -145,12 +147,7 @@ func TestDelegateAfterDrainAndReleaseBackoff(t *testing.T) {
 	// Advance past 100s drain window with no events in between.
 	clk.Advance(1000 * time.Second)
 	_, _ = b.OpenStimulus(ctx, "STM-2", "claude")
-	if _, err := b.Delegate(ctx, DelegateRequest{
-		ID: "H-2", Stm: "STM-2", Actor: "claude", DedupeKey: "k2",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("b.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	}); err != nil {
+	if _, err := b.Delegate(ctx, implementRequest("H-2", "STM-2", "b.go")); err != nil {
 		t.Fatalf("delegate after drain elapsed failed: %v", err)
 	}
 
@@ -175,12 +172,7 @@ func TestGitErrorRecordsNoFailedLand(t *testing.T) {
 	ctx := t.Context()
 
 	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
-	_, _ = b.Delegate(ctx, DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
+	_, _ = b.Delegate(ctx, implementRequest("H-1", "STM-1", "a.go"))
 	_, _ = b.Claim(ctx, "gemini")
 	_, _ = b.Deliver(ctx, DeliverRequest{
 		ID: "H-1", Actor: "gemini", Epoch: 1, DeliveredCommit: "d1",
@@ -208,12 +200,7 @@ func TestTxnCrashRecovery(t *testing.T) {
 	_, _ = b.OpenStimulus(ctx, "STM-1", "claude")
 	// Inject crash right after txn.json commit point (write #2 fails).
 	b.store.crashAfterN = 2
-	_, err := b.Delegate(ctx, DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	})
+	_, err := b.Delegate(ctx, implementRequest("H-1", "STM-1", "a.go"))
 	if !errors.Is(err, errInjectedCrash) {
 		t.Fatalf("expected injected crash, got %v", err)
 	}
@@ -265,12 +252,7 @@ func TestTornEventTailRecovery(t *testing.T) {
 
 	// Case 1: unterminated partial line (no newline).
 	appendRaw(`{"seq":2,"ts_ns":10`)
-	if _, err := b.Delegate(ctx, DelegateRequest{
-		ID: "H-1", Stm: "STM-1", Actor: "claude", DedupeKey: "k1",
-		Kind: model.KindImplement, Capability: "core",
-		WriteScope: []model.ScopeEntry{model.MustParseScopeEntry("a.go")},
-		Priority:   model.Priority{CostOfDelay: 1, DurationEst: 1},
-	}); err != nil {
+	if _, err := b.Delegate(ctx, implementRequest("H-1", "STM-1", "a.go")); err != nil {
 		t.Fatalf("Delegate after unterminated tail failed: %v", err)
 	}
 	// Case 2: terminated corrupt last line.
