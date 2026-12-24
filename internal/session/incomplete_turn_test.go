@@ -253,6 +253,7 @@ func TestPromptsSelfContainedAndRoleScoped(t *testing.T) {
 		"Source-first rule", "git diff candidate...HEAD", "GUIDE.md",
 		"kvasir context publish-report --file", "--verdict <approve|reject>", "--findings",
 		"report every defect you can reproduce", "git merge-base candidate HEAD", "list each required check you could not run",
+		"Put your handoff ID H-8", "every file you add", "every top-level test, type and function",
 		"kvasir status", "Do NOT call kvasir claim",
 	)
 	if strings.Contains(rev, "secret impl rationale") {

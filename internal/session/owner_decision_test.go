@@ -519,7 +519,7 @@ func TestComplexChangePromptsForReconcilingSecondReview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertContainsAll(t, "second review", prompt, "Finish the whole review", "keep the old flag", "kvasir context first-review --id H-0003 --actor codex --epoch 1", "proposed fix")
+		assertContainsAll(t, "second review", prompt, "Finish the whole review", "keep the old flag", "kvasir context first-review --id H-0003 --actor codex --epoch 1", "proposed fix", "Put your handoff ID H-0003")
 		for _, leak := range []string{"H-0002", "claude", string(*snap.Handoffs[1].DeliveredCommit), "the first reviewer is right", "it paused and went on", "recorded without an order"} {
 			if strings.Contains(prompt, leak) {
 				t.Errorf("the prompt gives away the first review: %q", leak)
