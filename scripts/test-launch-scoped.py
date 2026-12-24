@@ -160,8 +160,13 @@ def fake_provider(name):
     os.execlp("t1stub", "t1stub")
 
 
-def prepare(run, src, stimuli, *, rework=False):
+def prepare(run, src, stimuli, *, rework=False, linked=False):
     bindir, repo = run / "bin", run / "repo"
+    checkout, layout = repo, []
+    if linked:
+        # Like a worktree of a submodule, whose Git directory is outside the checkout too.
+        checkout, layout = run / "checkout", ["--separate-git-dir", run / "modules"]
+        checkout.mkdir()
     bindir.mkdir()
     repo.mkdir()
     goroot = Path(call("go", "env", "GOROOT", cwd=src))
@@ -208,8 +213,8 @@ fi
     for name in (*FAMILY, "kvasir", "t1stub", "launch-scoped", "golangci-lint"):
         if shutil.which(name) != str(bindir / name):
             raise RuntimeError("unexpected binary " + name)
-    os.chdir(repo)
-    call("git", "init", "-q", "--template=", "-b", "candidate")
+    os.chdir(checkout)
+    call("git", "init", "-q", "--template=", "-b", "candidate", *layout)
     call("git", "config", "user.name", "Offline")
     call("git", "config", "user.email", "fixture@example.invalid")
     Path("go.mod").write_text("module example.invalid/fixture\n\ngo 1.27.5\n")
@@ -244,6 +249,9 @@ func TestSandboxTemp(t *testing.T) {
     call("git", "add", *stimuli, "temp_test.go", "go.mod", "kvasir.toml")
     call("git", "commit", "-qm", "test(cli): set up offline rehearsal")
     call("git", "switch", "-q", "--detach")
+    if linked:
+        call("git", "worktree", "add", "-q", "--detach", repo, "candidate")
+        os.chdir(repo)
     kv("init", "--branch", "candidate")
     tools = repo / ".kvasir/go-env"
     tools.mkdir()
@@ -285,6 +293,7 @@ def check_refusals(repo):
         ({"KVASIR_REPO": str(repo.parent)}, "project mismatch"),
         ({"KVASIR_RUNNER_SHA256": "bad"}, "runner drift"),
         ({"KVASIR_FAMILY": "gemini"}, "wrong owner"),
+        ({"GIT_DIR": call("git", "rev-parse", "--absolute-git-dir")}, "Git override"),
         ({"KVASIR_WAKE_TYPE": "ready", "KVASIR_HANDOFF_KIND": "implement",
           "KVASIR_FAMILY": "gemini", "KVASIR_HANDOFF_ID": "H-1",
           "KVASIR_ROUND": "1", "KVASIR_EPOCH": "1"}, "wrong worktree"),
@@ -293,6 +302,13 @@ def check_refusals(repo):
         result = subprocess.run(["launch-scoped", "exec", "--json", "--add-dir", "/"],
                                 text=True, env=env | override, capture_output=True, timeout=5)
         assert result.returncode and reason in result.stderr, result
+    foreign = repo / ".kvasir/worktrees/kvasir__STM-1__H-1__e9"
+    call("git", "init", "-q", "--template=", foreign)
+    env.update(KVASIR_WAKE_TYPE="ready", KVASIR_HANDOFF_KIND="implement", KVASIR_FAMILY="gemini",
+               KVASIR_HANDOFF_ID="H-1", KVASIR_ROUND="1", KVASIR_EPOCH="9")
+    result = subprocess.run(["launch-scoped"], cwd=foreign, text=True, env=env, capture_output=True, timeout=5)
+    assert result.returncode and "unrelated checkout" in result.stderr, result
+    shutil.rmtree(foreign)
 
 
 def check_batch(state):
@@ -403,8 +419,8 @@ def rehearse_rework(run):
     print("PASS: returning Claude implementer rebuilt once and delivered on epoch two")
 
 
-def rehearse(run, stimuli):
-    prepare(run, Path(__file__).resolve().parents[1], stimuli)
+def rehearse(run, stimuli, linked):
+    prepare(run, Path(__file__).resolve().parents[1], stimuli, linked=linked)
     check_refusals(run / "repo")
     base = call("git", "rev-parse", "candidate")
     # Keep one watcher alive to preserve its wake deduplication between sweeps.
@@ -474,12 +490,12 @@ if __name__ == "__main__":
         start = Path.cwd()
         original_env = os.environ.copy()
         original_env.pop("TEST_INTERRUPT", None)
-        for stimuli, red in ((BATCH, ""), ((STM,), ""), ((STM,), "yes")):
+        for stimuli, red, linked in ((BATCH, "", False), ((STM,), "", True), ((STM,), "yes", False)):
             os.environ.clear()
             os.environ.update(original_env, TEST_RED=red)
             with tempfile.TemporaryDirectory(prefix="kvasir scoped ") as tmp:
                 try:
-                    rehearse(Path(tmp).resolve(), stimuli)
+                    rehearse(Path(tmp).resolve(), stimuli, linked)
                 finally:
                     os.chdir(start)
         os.environ.clear()

@@ -1,6 +1,6 @@
 # A three-family Kvasir round
 
-This opt-in example uses a separate clone with a local `candidate` branch. The [launcher](../../../scripts/launch-scoped) runs on macOS with Python 3.9+ and Git 2.47.3 or later. The [configuration](kvasir.toml) requests these assignments.
+This opt-in example uses a separate clone, or a worktree of a checkout you already have, with a local `candidate` branch. The [launcher](../../../scripts/launch-scoped) runs on macOS with Python 3.9+ and Git 2.47.3 or later. The [configuration](kvasir.toml) requests these assignments.
 
 | Role | Model requested | Effort | Capacity |
 |---|---|---|---|
@@ -72,6 +72,29 @@ golangci-lint run ./cmd/... ./internal/...
 kvasir doctor --setup
 printf 'Run directory %s\n' "$run"
 ```
+
+### Start from a checkout you already have
+
+The run can also live in a worktree of an existing checkout, including a submodule. Your checkout stays on its branch. In the commands above, replace everything from `git init` to `git config core.hooksPath` with this.
+
+```sh
+checkout=/path/to/your/checkout
+git -C "$checkout" worktree add -q -b candidate "$run/repo" HEAD
+cd "$run/repo"
+git for-each-ref --exclude=refs/heads/kvasir > "$run/refs-before"
+```
+
+Then use `git switch -q --detach` instead of creating the `operator` branch. Leave `core.hooksPath` alone, because the worktree shares its Git settings with your checkout. The hooks of your checkout apply to the workers' commits.
+
+The worktree also shares branches and tags with your checkout, and the sandboxes do not always stop a worker from moving them. After the run, list what changed.
+
+```sh
+git for-each-ref --exclude=refs/heads/kvasir | diff "$run/refs-before" -
+```
+
+Only `candidate` and branches you changed yourself should appear. `refs-before` has the old commit of each branch. The commit with `kvasir.toml` stays on `candidate`, so put only the accepted changes on your own branch.
+
+### Before the first live run
 
 Before a live dispatch, follow the [preflight](../../WORKER-PLAYBOOK.md#5-least-privilege-headless-setup--preflight). Check fresh and resumed turns in a disposable fixture, including Git staging, scoped commits, report publication and denial of a write outside the run. Check quotas. Keep `candidate` free in every worktree.
 
@@ -147,6 +170,6 @@ Check the helper itself offline with `python3 scripts/test-integration-focused.p
 
 ## Permission boundaries
 
-The launcher checks the pinned runner, active stimulus, role, context, working directory and Git common directory. Claude can also read `RUN/bin` and `RUN/hooks`. It supports the project and Kvasir worktrees under its `.kvasir/worktrees`. Each family gets a separate Go build cache. There is no per-command list. The [Codex approval reviewer](https://developers.openai.com/codex/agent-approvals-security) and [agy auto mode](https://antigravity.google/docs/sandbox/?tab=cli) can approve requests beyond their sandboxes. [Claude's Bash sandbox](https://code.claude.com/docs/en/sandbox-setup) must start and permits sandboxed commands automatically. No provider gets a blanket bypass flag.
+The launcher checks the pinned runner, active stimulus, role, context and working directory, and that each worker's worktree belongs to the same repository as `RUN/repo`. It refuses Git overrides such as `GIT_DIR` in the environment. Claude can also read `RUN/bin` and `RUN/hooks`. It supports the project and Kvasir worktrees under its `.kvasir/worktrees`. Each family gets a separate Go build cache. There is no per-command list. The [Codex approval reviewer](https://developers.openai.com/codex/agent-approvals-security) and [agy auto mode](https://antigravity.google/docs/sandbox/?tab=cli) can approve requests beyond their sandboxes. [Claude's Bash sandbox](https://code.claude.com/docs/en/sandbox-setup) must start and permits sandboxed commands automatically. No provider gets a blanket bypass flag.
 
 The checks establish where a turn starts. The project root includes the shared bus and sibling worktrees. Provider settings can still deny commands, and these options do not guarantee isolation from other files or network access. The worker's assigned write scope still applies. Use a separate VM for untrusted code or if strict host isolation is required. Keep credentials, private state and unrelated repositories out of the clone.

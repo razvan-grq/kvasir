@@ -27,9 +27,9 @@ def field(name, pattern=r"[A-Za-z0-9][A-Za-z0-9_.-]*"):
     return value
 
 
-def git_path(option):
+def git_path(option, cwd=None):
     path = subprocess.check_output(
-        ["git", "rev-parse", "--path-format=absolute", option], text=True
+        ["git", "rev-parse", "--path-format=absolute", option], cwd=cwd, text=True
     )
     return Path(path.rstrip("\n"))
 
@@ -69,9 +69,16 @@ def check_assignment(repo, family):
         require(family == "codex", "wrong owner")
         require(wake in {"delivered", "review_settled", "dlq", "failed_land", "question"}, "unexpected owner wake")
     require(Path.cwd() == expected, "wrong worktree or symlink")
+    # These would make Git answer for another repository than the one in the directory.
+    overrides = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"}
+    require(not overrides & os.environ.keys(), "Git override in the environment")
     require(git_path("--show-toplevel") == expected, "not a checkout root")
-    require(git_path("--git-common-dir").resolve() == repo / ".git", "unrelated checkout")
-    require(git_path("--git-dir").resolve().is_relative_to(repo / ".git"), "external Git metadata")
+    require(git_path("--show-toplevel", repo) == repo, "RUN/repo is not a checkout root")
+    # RUN/repo can be a linked worktree, with its Git directory outside the run.
+    common = git_path("--git-common-dir", repo).resolve()
+    require(git_path("--git-common-dir").resolve() == common, "unrelated checkout")
+    require(git_path("--git-dir").resolve().is_relative_to(common), "external Git metadata")
 
 
 def check_options(args):
@@ -123,8 +130,14 @@ def provider_command(family, repo, args):
     allowed = ("--session-id", "--resume") if returning else ("--session-id",)
     require(len(tail) == 4 and tail[0] in allowed and tail[1] and not tail[1].startswith("-")
             and tail[2] == "--", "unexpected Claude session arguments")
-    # Claude's sandbox does not open these by itself: kvasir and the commit hook.
-    files = {"allowRead": [str(repo.parent / "bin"), str(repo.parent / "hooks")]}
+    git = git_path("--git-common-dir").resolve()
+    # Claude's sandbox does not open these by itself: kvasir, the commit hook and, for a
+    # worktree of a submodule, the Git directory. Only what a commit needs is writable.
+    files = {
+        "allowRead": [str(repo.parent / "bin"), str(repo.parent / "hooks"), str(git)],
+        "allowWrite": [str(git_path("--git-dir").resolve()), str(git / "objects"),
+                       str(git / "refs/heads/kvasir"), str(git / "logs/refs/heads/kvasir")],
+    }
     settings = {
         "sandbox": {"enabled": True, "failIfUnavailable": True,
                     "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
