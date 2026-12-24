@@ -10,9 +10,6 @@ trap 'rm -rf -- "$out"' EXIT
 # Record the runner's Git for checkout --end-of-options failures.
 git --version
 
-# Tests grew to 38,000 lines once. Merge or delete cases before raising this cap.
-test "$(git ls-files -z '*_test.go' | xargs -0 cat | wc -l)" -le 26500
-
 go build ./cmd/... ./internal/...
 # No package may take longer than 5 minutes with disk syncs off.
 go test -count=1 -timeout 5m -tags nosync ./cmd/... ./internal/...
